@@ -85,6 +85,16 @@ def get_clean_policy_count(player_id, days=90):
 
 def get_loyalty_bonus(player_id):
     count = get_clean_policy_count(player_id)
+
+    def add_claim(policy_id, player_id, payout_xanax, is_manual=False):
+    with get_db() as conn:
+        c = conn.cursor()
+        c.execute(
+            "INSERT INTO claims (policy_id, player_id, payout_xanax, claimed_at, is_manual) VALUES (?, ?, ?, ?, ?)",
+            (policy_id, player_id, payout_xanax, int(time.time()), 1 if is_manual else 0)
+        )
+        conn.commit()
+        return c.lastrowid
     if count >= 20:
         return 2
     elif count >= 10:
