@@ -95,3 +95,21 @@ def add_claim(policy_id, player_id, payout_xanax, is_manual=False):
         )
         conn.commit()
         return c.lastrowid
+
+def get_admin_stats():
+    with get_db() as conn:
+        c = conn.cursor()
+        c.execute("SELECT COUNT(*) FROM policies WHERE active = 1")
+        active_policies = c.fetchone()[0]
+        c.execute("SELECT COUNT(DISTINCT player_id) FROM policies")
+        unique_customers = c.fetchone()[0]
+        c.execute("SELECT COUNT(*) FROM policies")
+        total_policies = c.fetchone()[0]
+        c.execute("SELECT COUNT(*) FROM claims")
+        total_claims = c.fetchone()[0]
+        return {
+            "active_policies": active_policies,
+            "unique_customers": unique_customers,
+            "total_policies_written": total_policies,
+            "claims_paid": total_claims
+        }
