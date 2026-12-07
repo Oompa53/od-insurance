@@ -1,0 +1,305 @@
+              "s": 1, "sec": 1, "secs": 1, "second": 1, "seconds": 1}
+
+def format_tct(ts):
+    """HH:MM:SS - DD/MM/YY in Torn City Time (UTC), matching the Events page."""
+    return time.strftime("%H:%M:%S - %d/%m/%y", time.gmtime(int(ts))) if ts else None
+
+def parse_tct_timestamp(raw):
+    """Parse '16:20:25 - 14/11/26' (TCT/UTC, day first). 2-digit years are 2000+. None if invalid."""
+    m = _RX_TCT.search(raw or "")
+    if not m:
+        return None
+    y = int(m.group("y"))
+    if y < 100:
+        y += 2000
+    try:
+        dt = datetime.datetime(y, int(m.group("mo")), int(m.group("d")),
+                               int(m.group("h")), int(m.group("min")), int(m.group("s")),
+                               tzinfo=datetime.timezone.utc)
+    except ValueError:
+        return None
+    return int(dt.timestamp())
+
+def _comma_int(v):
+    try:
+        return int(str(v).replace(",", ""))
+    except (TypeError, ValueError):
+        return None
+
+def _hospital_seconds(text):
+    if not text:
+        return None
+    total, found = 0, False
+    for n, unit in _RX_HOSP_PART.findall(text):
+        total += int(n) * _HOSP_UNIT[unit.lower()]
+        found = True
+    return total if found else None
+
+def _normalize_od_item(item):
+    words = re.sub(r"\s+", " ", (item or "").strip().strip(".,;:!") ).strip()
+    if not words:
+        return None, None
+    key = words.lower()
+    if key in DRUG_ALIASES:
+        return DRUG_ALIASES[key], words
+    # multi-word names: try the first word (e.g. "Xanax pills")
+    first = words.split()[0].lower()
+    if first in DRUG_ALIASES:
+        return DRUG_ALIASES[first], words
+    return "other", words
+
+def parse_overdose_events(raw):
+    """Parse one or more Torn 'You overdosed on ...' events from a pasted log.
+
+    Returns a list of dicts: od_time (unix, TCT/UTC, or None), drug, item, qty, hospital_seconds,
+    energy, nerve, happiness, raw. Empty list if no overdose event is present.
+    Timestamps may sit on the line above the event; extra whitespace and HTML are ignored.
+    """
+    if not raw:
+        return []
+    text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", str(raw)))).strip()
+    starts = [m.start() for m in _RX_OD_START.finditer(text)]
+    out = []
+    for i, start in enumerate(starts):
+        end = starts[i + 1] if i + 1 < len(starts) else len(text)
+        body = text[start:end].strip().rstrip(".,;:")
+        rest = _RX_OD_START.sub("", body, count=1).strip()  # after "You overdosed on"
+        qty = None
+        qm = _RX_OD_QTY.match(rest)
+        if qm:
+            q = qm.group("qty").lower().replace(",", "").replace(" ", "")
+            qty = int(q[:-1]) if q.endswith("x") else (1 if q in ("a", "an", "one") else None)
+            rest = rest[qm.end():]
+        hm = re.search(r"\s+going to the hospital(?:\s+for\s+(.*?))?(?=\s+and losing\b|$)", rest, re.I)
+        lm = re.search(r"\s+and losing\s+(.*?)$", rest, re.I)
+        hosp = hm.group(1) if hm else None
+        loss = lm.group(1) if lm else None
+        cut = min((m.start() for m in (hm, lm) if m), default=None)
+        if cut is not None:
+            rest = rest[:cut]
+        drug, item = _normalize_od_item(rest)
+        if not item:
+            continue
+        losses = {k: _comma_int(n) for n, k in _RX_LOSS_PART.findall(loss or "")}
+        # timestamp: immediately before "You overdosed", including a time left on the previous line
+        before = text[max(0, start - 80):start]
+        od_time = parse_tct_timestamp(before)
+        out.append({
+            "od_time": od_time, "drug": drug, "item": item, "qty": qty,
+            "hospital_seconds": _hospital_seconds(hosp),
+            "energy": losses.get("energy"), "nerve": losses.get("nerve"), "happiness": losses.get("happiness"),
+            "raw": (before[-40:] + body)[:300],
+        })
+    return out
+
+def parse_overdose_event(raw):
+    """The last overdose event in the paste, or None. Prefer parse_overdose_events + choose_overdose_event."""
+    evs = parse_overdose_events(raw)
+    return evs[-1] if evs else None
+
+def in_coverage(policy, od_time, slack=None):
+    """True if od_time falls in [paid_at, end_time], allowing a few minutes of clock slack."""
+    slack = CLAIM_CLOCK_SLACK if slack is None else slack
+    paid, end = policy["paid_at"], policy["end_time"]
+    if not od_time or not paid or not end:
+        return False
+    return paid - slack <= od_time <= end + slack
+
+def choose_overdose_event(events, policy, now=None):
+    """If several events were pasted, pick the one this policy covers (right drug, in coverage if dated).
+    If more than one matches, or none do, pick the latest dated event, else the last in the paste."""
+    if not events:
+        return None
+    covered = POLICY_DRUGS.get(policy["policy_type"], set()) if policy is not None else set()
+
+    def relevant(e):
+        if e.get("drug") and e["drug"] not in covered:
+            return False
+        if e.get("od_time") is not None and policy is not None and not in_coverage(policy, e["od_time"]):
+            return False
+        return True
+
+    pool = [e for e in events if relevant(e)] or list(events)
+    dated = [e for e in pool if e.get("od_time") is not None]
+    return max(dated, key=lambda e: e["od_time"]) if dated else pool[-1]
+
+def assess_manual_claim(policy, parsed, now):
+    """Validate a parsed overdose against a policy. Returns (ok, error).
+    ok=False means reject the request without saving a claim.
+
+    Out-of-coverage and wrong-drug pastes are rejected (not saved as needs_review): they would use up a
+    claim on a policy that does not cover them. A few minutes of clock slack is allowed around the
+    coverage window. A paste with no timestamp is accepted (caller still checks claimable) and stored
+    as needs_review, because the time cannot be verified.
+    """
+    if not parsed:
+        return False, NOT_AN_OD_EVENT
+    drug, covered = parsed.get("drug"), POLICY_DRUGS.get(policy["policy_type"], set())
+    if drug and drug not in covered:
+        name = DRUG_DISPLAY.get(drug, parsed.get("item") or drug)
+        return False, f"This event is an overdose on {name}, which this policy does not cover."
+    t = parsed.get("od_time")
+    if t is None:
+        return True, None
+    if t > now + CLAIM_CLOCK_SLACK:
+        return False, "This overdose event is dated in the future."
+    if now - t > CLAIM_GRACE + CLAIM_CLOCK_SLACK:
+        return False, "Manual claims must be filed within 24 hours of the overdose."
+    if not in_coverage(policy, t):
+        return False, f"This overdose was at {format_tct(t)} TCT, which is outside this policy's coverage."
+    return True, None
+
+def find_matching_auto_claim(conn, policy_id, parsed, now):
+    """An automatically filed claim for the same overdose, if any (so a manual paste does not double-count)."""
+    rows = conn.execute("""SELECT * FROM claims WHERE policy_id = ? AND source IN ('auto', 'manual+auto')
+                           AND status != 'rejected' ORDER BY id""", (policy_id,)).fetchall()
+    t = parsed.get("od_time") if parsed else None
+    if t:
+        matches = []
+        for r in rows:
+            lo = r["window_start"]
+            hi = r["od_time"] or r["created_at"]
+            if r["od_time"] and abs(r["od_time"] - t) <= CLAIM_CLOCK_SLACK:
+                matches.append(r)
+            elif lo is not None and hi is not None and lo - CLAIM_CLOCK_SLACK <= t <= hi + CLAIM_CLOCK_SLACK:
+                matches.append(r)
+        if parsed.get("drug"):
+            same = [r for r in matches if not r["drug"] or r["drug"] == parsed["drug"]]
+            if same:
+                matches = same
+        return matches[-1] if matches else None
+    # no timestamp: only link an auto claim that has not already been acknowledged
+    recents = [r for r in rows if r["manual_ack"] == 0 and r["created_at"] >= now - CLAIM_GRACE - 3600]
+    return recents[0] if recents else None
+
+def _sender_clause(p):
+    if p["sender_id"]:
+        return "player_id = ?", p["sender_id"]
+    return "LOWER(player_name) = LOWER(?)", p["sender_name"]
+
+def explain_unmatched(conn, p, ptype, ts):
+    """Human-readable reason why a received item matched no pending policy."""
+    who, arg = _sender_clause(p)
+    pend = conn.execute(f"SELECT * FROM policies WHERE status IN ('pending', 'unpaid') AND {who} ORDER BY id DESC",
+                        (arg,)).fetchall()
+    hint = f" (player has pending {pend[0]['policy_type']} policy #{pend[0]['id']}, message {pend[0]['message']})" if pend else ""
+    if p["item"].lower() != "xanax":
+        return f"{p['item']} sent instead of Xanax{hint}"
+    if not p["message"]:
+        return f"no message{hint}"
+    if not ptype:
+        return f"wrong message ({p['message'][:60]}){hint}"
+    if not p["qty"]:
+        return f"amount unclear in event{hint}"
+    same = [r for r in pend if r["policy_type"] == ptype]
+    in_window = [r for r in same if ts - PENDING_TTL <= r["created_at"] <= ts + EVENT_SLACK]
+    if in_window:
+        r = in_window[0]
+        return f"wrong amount: sent {p['qty']}, policy #{r['id']} needs {r['premium']}"
+    if any(r["created_at"] < ts - PENDING_TTL for r in same):
+        return "registration expired (payment more than 24 hours after registering)"
+    if any(r["created_at"] > ts + EVENT_SLACK for r in same):
+        return "payment sent before the policy was registered"
+    if pend:
+        return f"message {p['message']} does not match pending {pend[0]['policy_type']} policy #{pend[0]['id']}"
+    paid = conn.execute(f"SELECT * FROM policies WHERE policy_type = ? AND paid_at IS NOT NULL AND {who} "
+                        "ORDER BY id DESC LIMIT 1", (ptype, arg)).fetchone()
+    if paid:
+        return f"no pending policy (policy #{paid['id']} was already paid): possible duplicate payment"
+    return "no registered policy for this player"
+
+def process_events(conn, events, now):
+    """Match received-Xanax events to pending policies; record the rest as unmatched payments.
+    Returns list of activated policy ids."""
+    activated = []
+    done = {r[0] for r in conn.execute("SELECT event_id FROM processed_events")}
+    done |= {r[0] for r in conn.execute("SELECT event_id FROM unmatched_payments")}
+    since = int(get_setting(conn, "unmatched_since", "0") or 0)
+    for eid, ev in sorted(events.items(), key=lambda kv: int((kv[1] or {}).get("timestamp") or 0)):
+        eid = str(eid)
+        if eid in done or not isinstance(ev, dict):
+            continue
+        raw = str(ev.get("event", ""))
+        p = parse_receive_event(raw)
+        ts = int(ev.get("timestamp") or 0)
+        if not p:
+            continue
+        is_xanax = p["item"].lower() == "xanax"
+        ptype = MESSAGE_TO_TYPE.get(p["message"]) if p["message"] else None
+        if not is_xanax and not ptype:
+            continue  # unrelated item gift
+        matchable = is_xanax and p["qty"] and ptype
+        if matchable:
+            who, arg = _sender_clause(p)
+            row = conn.execute(
+                f"""SELECT * FROM policies WHERE status IN ('pending', 'unpaid') AND policy_type = ? AND premium = ?
+                    AND created_at <= ? AND created_at >= ? AND {who} ORDER BY id LIMIT 1""",
+                (ptype, p["qty"], ts + EVENT_SLACK, ts - PENDING_TTL, arg)).fetchone()
+            if row is not None:
+                ok, _ = activate(conn, row, ts, now)
+                conn.execute("INSERT INTO processed_events (event_id, policy_id, event_time, event_text, processed_at) "
+                             "VALUES (?, ?, ?, ?, ?)", (eid, row["id"], ts, raw[:1000], now))
+                done.add(eid)
+                if ok:
+                    activated.append(row["id"])
+                    log.info("Payment matched: policy %s activated (event %s)", row["id"], eid)
+                continue
+            if ts > now - EVENT_SLACK:
+                continue  # the player may still register in the next few minutes
+        if ts < since:
+            continue
+        reason = explain_unmatched(conn, p, ptype, ts)
+        conn.execute("""INSERT OR IGNORE INTO unmatched_payments (event_id, sender_id, sender_name, item, qty, message,
+                                event_time, raw_text, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                     (eid, p["sender_id"], p["sender_name"], p["item"], p["qty"], p["message"], ts, raw[:2000],
+                      reason, now))
+        done.add(eid)
+        log.info("Unmatched payment recorded (event %s): %s", eid, reason)
+    return activated
+
+# ----------------------------------------------------------------------------- overdose detection
+# Torn's personalstats expose a single total overdose counter (v1 `overdosed`, v2 `drugs.overdoses`),
+# not a per-drug overdose count. Per-drug fields are *taken* counters (xantaken / drugs.xanax, etc.).
+# A claim is confirmed only when the total OD count has risen by more than the number of non-rejected
+# claims already on the policy AND the taken counter for that claim's drug has risen since purchase.
+def _policy_label(p):
+    return f"{p['policy_type']} #{p['id']}"
+
+def _counters_from(obj):
+    """Normalise a stats dict or a policy_snapshots / od_trackers row to a counters dict."""
+    if obj is None:
+        return None
+    get = obj.get if isinstance(obj, dict) else obj.__getitem__
+    out = {}
+    for k in ("overdoses",) + DRUGS + ("total",):
+        try:
+            v = get(k)
+            out[k] = int(v) if v is not None else None
+        except (KeyError, TypeError, ValueError, IndexError):
+            out[k] = None
+    for extra in ("snapped_at", "checked_at", "source"):
+        try:
+            out[extra] = get(extra)
+        except (KeyError, IndexError, TypeError):
+            pass
+    return out
+
+def save_policy_snapshot(conn, policy_id, stats, now, source):
+    """Write the immutable purchase baseline. An 'activation' snapshot is never overwritten;
+    a later activation snapshot may replace a registration/poll fallback."""
+    existing = conn.execute("SELECT source FROM policy_snapshots WHERE policy_id = ?", (policy_id,)).fetchone()
+    if existing and existing["source"] == "activation":
+        return False
+    pol = conn.execute("SELECT policy_type FROM policies WHERE id = ?", (policy_id,)).fetchone()
+    if pol is None or not stats:
+        return False
+    c = _counters_from(stats)
+    covered = json.dumps(sorted(POLICY_DRUGS.get(pol["policy_type"], ())))
+    conn.execute("""INSERT OR REPLACE INTO policy_snapshots
+                    (policy_id, overdoses, xanax, ecstasy, lsd, vicodin, total, snapped_at, source, covered_drugs)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                 (policy_id, c["overdoses"] or 0, c["xanax"], c["ecstasy"], c["lsd"], c["vicodin"], c["total"],
+                  now, source, covered))
+    return True
+
+def _seed_missing_snapshots(conn, player_id, prev, current, now):

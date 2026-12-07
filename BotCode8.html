@@ -1,0 +1,295 @@
+        data = query_claims(conn, now, cf, which=cf["which"])
+        if name == "claims_to_pay" and not flt.get("claim_status"):
+            # already pending-only
+            pass
+        cols, rows = _rows_from_claims(data["items"])
+        totals = {"count": data["total"], "payout": sum((r["payout"] or 0) for r in rows)}
+
+    elif name in ("active_policies", "odx_policies", "policies", "payments"):
+        pf = dict(use)
+        if name == "active_policies":
+            pf["policy_status"] = pf.get("policy_status") or "active"
+        data = query_payments(conn, now, pf) if name == "payments" else query_policies(conn, now, pf)
+        items = data["items"]
+        if name == "odx_policies":
+            items = [r for r in items if r.get("has_overdose_x")]
+            # recount with a SQL filter for totals
+            params = []
+            where = _policy_where(pf, params) + " AND p.has_overdose_x = 1"
+            total = conn.execute(f"SELECT COUNT(*) FROM policies p WHERE {where}", params).fetchone()[0]
+            # re-query odx only
+            limit, offset = _page(pf)
+            rows_db = conn.execute(
+                f"SELECT * FROM policies p WHERE {where} ORDER BY p.id DESC LIMIT ? OFFSET ?",
+                params + [limit, offset]).fetchall()
+            items = [policy_dict(r, now) for r in rows_db]
+            data = _paged_result(items, total, pf)
+        cols = ["id", "player_id", "player_name", "policy_type", "premium", "status", "status_label",
+                "created_at", "paid_at", "end_time", "claims_used", "max_claims", "has_overdose_x",
+                "faction_id", "faction_name", "message"]
+        rows = [{k: r.get(k) for k in cols} for r in data["items"]]
+        totals = {"count": data["total"], "premium": sum((r["premium"] or 0) for r in rows)}
+
+    elif name == "policies_by_type_status":
+        params = []
+        where = _policy_where(use, params)
+        db_rows = conn.execute(
+            f"""SELECT p.policy_type, p.status, COUNT(*) AS count, COALESCE(SUM(p.premium), 0) AS premium
+                FROM policies p WHERE {where}
+                GROUP BY p.policy_type, p.status ORDER BY p.policy_type, p.status""", params).fetchall()
+        cols = ["policy_type", "status", "status_label", "count", "premium"]
+        rows = [{"policy_type": r["policy_type"], "status": r["status"],
+                 "status_label": STATUS_LABELS.get(r["status"], r["status"]),
+                 "count": r["count"], "premium": r["premium"]} for r in db_rows]
+        totals = {"count": sum(r["count"] for r in rows), "premium": sum(r["premium"] for r in rows)}
+
+    elif name == "revenue_vs_payouts":
+        period = use.get("period") or "day"
+        buckets = collections.OrderedDict()
+
+        def acc(key, field, amount):
+            if not key:
+                return
+            row = buckets.setdefault(key, {"period": key, "premiums": 0, "payouts": 0, "refunds": 0,
+                                           "net": 0, "loss_ratio": None})
+            row[field] += int(amount or 0)
+
+        params = []
+        # premiums received: paid policies (exclude test_mode), date = paid_at (activated)
+        pflt = dict(use)
+        if not pflt.get("date_field") or pflt.get("date_field") == "created":
+            # revenue is earned at activation unless the user picked another field
+            pass
+        # Use paid_at for premiums unless date_field is created
+        src_field = "p.created_at" if use.get("date_field") == "created" else "p.paid_at"
+        pwhere = _player_match_sql("p.player_name", "p.player_id", use.get("q"), params)
+        if use.get("policy_type"):
+            pwhere += " AND p.policy_type = ?"
+            params.append(use["policy_type"])
+        if use.get("policy_status"):
+            pwhere += " AND p.status = ?"
+            params.append(use["policy_status"])
+        pwhere += " AND p.paid_at IS NOT NULL AND p.test_mode = 0 AND " + _date_sql(src_field, use, params)
+        for r in conn.execute(f"SELECT {src_field} AS ts, p.premium FROM policies p WHERE {pwhere}", params):
+            acc(_bucket(r["ts"], period), "premiums", r["premium"])
+
+        params = []
+        cwhere = _claim_where({**use, "which": "all", "claim_status": use.get("claim_status") or "paid"}, params, which="all")
+        for r in conn.execute(f"""SELECT c.paid_at AS ts, c.payout FROM claims c
+                                  JOIN policies p ON p.id = c.policy_id WHERE {cwhere} AND c.status = 'paid'""", params):
+            acc(_bucket(r["ts"], period), "payouts", r["payout"])
+
+        params = []
+        rwhere = _policy_where(use, params, include_claim_status=False)
+        rwhere += " AND p.refund_status = 'refunded'"
+        r_expr = "p.refunded_at"
+        rwhere += " AND " + _date_sql(r_expr, use, params)
+        for r in conn.execute(f"SELECT p.refunded_at AS ts, p.premium FROM policies p WHERE {rwhere}", params):
+            acc(_bucket(r["ts"], period), "refunds", r["premium"])
+
+        params = []
+        uwhere = _player_match_sql("u.sender_name", "u.sender_id", use.get("q"), params)
+        uwhere += " AND u.status = 'refunded' AND " + _date_sql("u.resolved_at", use, params)
+        for r in conn.execute(f"SELECT u.resolved_at AS ts, u.qty FROM unmatched_payments u WHERE {uwhere}", params):
+            acc(_bucket(r["ts"], period), "refunds", r["qty"])
+
+        cols = ["period", "premiums", "payouts", "refunds", "net", "loss_ratio"]
+        rows = []
+        for key, row in buckets.items():
+            prem, pay, ref = row["premiums"], row["payouts"], row["refunds"]
+            row["net"] = prem - pay - ref
+            row["loss_ratio"] = round((pay + ref) / prem, 4) if prem else None
+            rows.append(row)
+        rows.sort(key=lambda r: r["period"] or "")
+        totals = {
+            "premiums": sum(r["premiums"] for r in rows),
+            "payouts": sum(r["payouts"] for r in rows),
+            "refunds": sum(r["refunds"] for r in rows),
+            "net": sum(r["net"] for r in rows),
+        }
+        totals["loss_ratio"] = round((totals["payouts"] + totals["refunds"]) / totals["premiums"], 4) if totals["premiums"] else None
+
+    elif name in ("unmatched_payments", "unmatched"):
+        uf = dict(use)
+        uf["which"] = "all" if name == "unmatched_payments" or use.get("which") == "all" else (use.get("which") or "open")
+        if name == "unmatched_payments":
+            uf["which"] = "all"
+        data = query_unmatched(conn, now, uf, which=uf["which"])
+        cols = ["id", "status", "sender_id", "sender_name", "item", "qty", "message", "reason",
+                "event_time", "created_at", "note"]
+        rows = [{k: r.get(k) for k in cols} for r in data["items"]]
+        totals = {"count": data["total"], "qty": sum((r.get("qty") or 0) for r in rows)}
+
+    elif name == "refunds":
+        params = []
+        where = _policy_where(use, params, include_claim_status=False)
+        where += " AND p.status = 'rejected'"
+        rows_db = conn.execute(
+            f"SELECT * FROM policies p WHERE {where} ORDER BY COALESCE(p.refunded_at, p.paid_at) DESC, p.id DESC",
+            params).fetchall()
+        cols = ["policy_id", "player_id", "player_name", "policy_type", "premium", "paid_at",
+                "refund_status", "refunded_at", "reason"]
+        rows = []
+        owed = paid = 0
+        for r in rows_db:
+            st = r["refund_status"] or "owed"
+            if st == "refunded":
+                paid += r["premium"] or 0
+            else:
+                owed += r["premium"] or 0
+            rows.append({
+                "policy_id": r["id"], "player_id": r["player_id"], "player_name": r["player_name"],
+                "policy_type": r["policy_type"], "premium": r["premium"], "paid_at": r["paid_at"],
+                "refund_status": st, "refunded_at": r["refunded_at"], "reason": r["note"],
+            })
+        # unmatched refunds already paid
+        params = []
+        uwhere = _player_match_sql("u.sender_name", "u.sender_id", use.get("q"), params)
+        uwhere += " AND u.status = 'refunded' AND " + _date_sql("COALESCE(u.resolved_at, u.event_time)", use, params)
+        for r in conn.execute(f"SELECT * FROM unmatched_payments u WHERE {uwhere}", params):
+            paid += r["qty"] or 0
+            rows.append({
+                "policy_id": None, "player_id": r["sender_id"], "player_name": r["sender_name"],
+                "policy_type": "unmatched", "premium": r["qty"], "paid_at": r["event_time"],
+                "refund_status": "refunded", "refunded_at": r["resolved_at"],
+                "reason": r["note"] or r["reason"],
+            })
+        totals = {"count": len(rows), "owed": owed, "paid": paid}
+
+    elif name == "loyalty_summary":
+        at = use.get("date_to") or now
+        params = []
+        where = _policy_where(use, params, include_claim_status=False)
+        players = conn.execute(
+            f"SELECT DISTINCT p.player_id, p.player_name FROM policies p WHERE {where} ORDER BY p.player_name COLLATE NOCASE",
+            params).fetchall()
+        cols = ["player_id", "player_name", "clean_policies", "tier", "bonus", "window_days"]
+        rows = []
+        for r in players:
+            clean, bonus = loyalty_at(conn, r["player_id"], at)
+            tier, bonus, _ = _loyalty_tier(clean)
+            rows.append({
+                "player_id": r["player_id"], "player_name": r["player_name"],
+                "clean_policies": clean, "tier": tier, "bonus": bonus,
+                "window_days": LOYALTY_WINDOW_DAYS,
+            })
+        totals = {"players": len(rows), "at": at}
+
+    elif name == "player_summary":
+        params = []
+        where = _policy_where(use, params, include_claim_status=False)
+        # Aggregate policies in the filter; claims/payouts for those players, optionally date-filtered.
+        pol_rows = conn.execute(
+            f"""SELECT p.player_id, p.player_name,
+                       COUNT(*) AS policies_bought,
+                       COALESCE(SUM(CASE WHEN p.paid_at IS NOT NULL AND p.test_mode = 0 THEN p.premium ELSE 0 END), 0) AS premiums_paid,
+                       COALESCE(SUM(CASE WHEN p.has_overdose_x = 1 THEN 1 ELSE 0 END), 0) AS odx_policies
+                FROM policies p WHERE {where}
+                GROUP BY p.player_id, p.player_name ORDER BY p.player_name COLLATE NOCASE""", params).fetchall()
+        cols = ["player_id", "player_name", "policies_bought", "premiums_paid", "claims", "payouts",
+                "refunds", "net", "odx_policies"]
+        rows = []
+        for r in pol_rows:
+            pid = r["player_id"]
+            cparams = []
+            cflt = dict(use)
+            cflt["q"] = str(pid)
+            cwhere = _claim_where({**cflt, "which": "all"}, cparams, which="all")
+            # The q filter would also match name; use player_id equality only
+            cparams = []
+            extra = "c.player_id = ?"
+            cparams.append(pid)
+            if use.get("policy_type"):
+                extra += " AND p.policy_type = ?"
+                cparams.append(use["policy_type"])
+            extra += " AND " + _date_sql(_claim_date_expr(use.get("date_field") or "claim"), use, cparams)
+            cr = conn.execute(
+                f"""SELECT COUNT(*) AS claims, COALESCE(SUM(CASE WHEN c.status = 'paid' THEN c.payout ELSE 0 END), 0) AS payouts
+                    FROM claims c JOIN policies p ON p.id = c.policy_id WHERE {extra}""", cparams).fetchone()
+            rparams = [pid]
+            refunds = conn.execute(
+                """SELECT COALESCE(SUM(premium), 0) FROM policies
+                   WHERE player_id = ? AND refund_status = 'refunded'""", rparams).fetchone()[0]
+            net = r["premiums_paid"] - cr["payouts"] - refunds
+            rows.append({
+                "player_id": pid, "player_name": r["player_name"],
+                "policies_bought": r["policies_bought"], "premiums_paid": r["premiums_paid"],
+                "claims": cr["claims"], "payouts": cr["payouts"], "refunds": refunds, "net": net,
+                "odx_policies": r["odx_policies"],
+            })
+        totals = {
+            "players": len(rows),
+            "premiums_paid": sum(r["premiums_paid"] for r in rows),
+            "payouts": sum(r["payouts"] for r in rows),
+            "refunds": sum(r["refunds"] for r in rows),
+            "net": sum(r["net"] for r in rows),
+        }
+    else:
+        raise FilterError(f"Unknown report {name!r}.")
+
+    return {
+        "name": name, "title": title, "description": desc,
+        "columns": cols, "rows": rows, "totals": totals,
+        "generated_at": now, "count": len(rows),
+    }
+
+def csv_safe(value):
+    """Guard against spreadsheet formula injection. Prefix = + - @ (and tab/CR) with a single quote."""
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return value
+    s = str(value)
+    if s and s[0] in "=+-@\t\r":
+        return "'" + s
+    return s
+
+def report_to_csv(report):
+    """UTF-8 CSV (with BOM for Excel) for a build_report() result."""
+    buf = io.StringIO()
+    cols = list(report["columns"])
+    writer = csv.writer(buf, lineterminator="\n")
+    writer.writerow(cols)
+    for row in report["rows"]:
+        writer.writerow([csv_safe(row.get(c)) for c in cols])
+    if report.get("totals"):
+        # a blank line then a totals row, keys that match columns first
+        writer.writerow([])
+        tot = report["totals"]
+        line = []
+        used = False
+        for i, c in enumerate(cols):
+            if c in tot:
+                line.append(csv_safe(tot[c]))
+                used = True
+            elif i == 0:
+                line.append("TOTAL")
+            else:
+                line.append("")
+        if used:
+            writer.writerow(line)
+        else:
+            writer.writerow(["TOTAL"] + [f"{k}={csv_safe(v)}" for k, v in tot.items()])
+    text = buf.getvalue()
+    return "\ufeff" + text  # UTF-8 BOM
+
+def csv_filename(name, now=None):
+    day = datetime.datetime.fromtimestamp(now or time.time(), tz=datetime.timezone.utc).strftime("%Y-%m-%d")
+    safe = re.sub(r"[^a-z0-9_]+", "-", name.lower()).strip("-") or "report"
+    return f"od-insurance-{safe}-{day}.csv"
+
+def parse_report_argv(argv):
+    """Parse `report <name> [--from D] [--to D] [--csv file] ...` into (name, filters, csv_path)."""
+    if not argv:
+        raise FilterError("Usage: python app.py report <name> [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--csv file]")
+    name, rest = argv[0], list(argv[1:])
+    src, csv_path = {}, None
+    while rest:
+        tok = rest.pop(0)
+        if tok in ("--from", "--to", "--csv", "--q", "--type", "--status", "--claim-status",
+                   "--date-field", "--period", "--which", "--limit", "--offset"):
+            if not rest:
+                raise FilterError(f"{tok} needs a value.")
+            val = rest.pop(0)

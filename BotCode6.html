@@ -1,0 +1,295 @@
+                           (player_id, od_count, t0, t1, drug, now))
+        if cur.rowcount == 0:
+            continue  # already handled: never file the same overdose twice
+        outcome, cid, pol, note = classify_overdose(conn, player_id, od_count, drug, candidates, t0, t1, now, stats=stats)
+        conn.execute("UPDATE overdoses SET outcome = ?, claim_id = ?, policy_id = ?, note = ? WHERE id = ?",
+                     (outcome, cid, pol, note, cur.lastrowid))
+        log.info("Overdose detected: player %s #%s drug=%s -> %s (claim %s)", player_id, od_count, drug, outcome, cid)
+        results.append((od_count, outcome, cid))
+    return results
+
+def players_due(conn, now, limit):
+    """Players whose overdose counters should be read now, most urgent first."""
+    rows = conn.execute(
+        """SELECT p.player_id, p.paid_at, p.end_time, t.checked_at FROM policies p
+           LEFT JOIN od_trackers t ON t.player_id = p.player_id
+           WHERE p.status = 'active' AND p.paid_at IS NOT NULL AND p.end_time > 0
+             AND p.claims_used < p.max_claims AND p.end_time > COALESCE(t.checked_at, 0)""").fetchall()
+    best = {}
+    for r in rows:
+        last = r["checked_at"]
+        if last is None or r["paid_at"] > last:
+            prio = 0                                   # new coverage: snapshot right away
+        elif r["end_time"] <= now:
+            prio = 1                                   # coverage ended since the last check: final check
+        elif r["end_time"] - now <= OD_PRE_END_WINDOW and now - last >= 45:
+            prio = 2                                   # last check just before the end
+        elif now - last >= OD_POLL_INTERVAL - 5:
+            prio = 3                                   # regular 5-minute check
+        else:
+            continue
+        key = (prio, last or 0)
+        if r["player_id"] not in best or key < best[r["player_id"]]:
+            best[r["player_id"]] = key
+    return [pid for pid, _ in sorted(best.items(), key=lambda kv: kv[1])][:limit]
+
+def snapshot_player(player_id, key=None, budget_timeout=0.0, purchase_policy_id=None, purchase_source=None):
+    """Read one player's counters now and process any change. Best effort; returns results or None."""
+    key = key or load_owner_key()
+    if not key:
+        return None
+    try:
+        stats = fetch_drug_stats(player_id, key, budget_timeout=budget_timeout)
+    except TornError as e:
+        log.warning("Overdose check for player %s failed: %s", player_id, e)
+        return None
+    prefetch_player_faction(player_id)
+    with _od_lock:
+        conn = db()
+        try:
+            with conn:
+                now = int(time.time())
+                if purchase_policy_id:
+                    save_policy_snapshot(conn, purchase_policy_id, stats, now, purchase_source or "registration")
+                return od_check_player(conn, player_id, stats, now)
+        finally:
+            conn.close()
+
+def poll_overdoses(max_calls=OD_MAX_CALLS_PER_CYCLE):
+    """One overdose-detection pass over due policyholders (rate limited). Returns list of results."""
+    global _last_od_poll
+    key = load_owner_key()
+    if not key or not _od_pass_lock.acquire(blocking=False):
+        return []
+    try:
+        _last_od_poll = time.time()
+        conn = db()
+        try:
+            due = players_due(conn, int(time.time()), max_calls)
+        finally:
+            conn.close()
+        results = []
+        for pid in due:
+            r = snapshot_player(pid, key, budget_timeout=20)
+            if r is None and OWNER_LIMITER.used() >= OWNER_BUDGET_PER_MIN:
+                break
+            results += [(pid,) + x for x in (r or [])]
+        return results
+    finally:
+        _od_pass_lock.release()
+
+def poll_once(blocking=True, overdoses=True):
+    """Check OompaX's events for payments, lapse unpaid policies, then (optionally) check overdoses."""
+    global _last_poll
+    if not _poll_lock.acquire(blocking=blocking):
+        return []
+    try:
+        _last_poll = time.time()
+        now = int(_last_poll)
+        conn = db()
+        activated = []
+        try:
+            key = load_owner_key()
+            if key:
+                try:
+                    events = fetch_owner_events(key)
+                    with conn:
+                        activated = process_events(conn, events, now)
+                except TornError as e:
+                    log.warning("Payment check failed: %s", e)
+            with conn:
+                expire_unpaid(conn, now)
+        finally:
+            conn.close()
+    finally:
+        _poll_lock.release()
+    if activated:
+        try:
+            snapshot_after_activation(activated)
+        except Exception:
+            log.exception("Activation snapshot failed")
+    if overdoses:
+        try:
+            poll_overdoses()  # newly activated policies get their baseline snapshot right away
+        except Exception:
+            log.exception("Overdose check error")
+    return activated
+
+def poller_loop():
+    while True:
+        try:
+            poll_once()
+        except Exception:  # keep the thread alive
+            log.exception("Payment poller error")
+        time.sleep(POLL_INTERVAL)
+
+def start_background():
+    """Start the payment/overdose poller exactly once per deployment.
+    Guarded in-process (flag) and across processes (exclusive file lock next to the database)."""
+    global _bg_started, _bg_lock_file
+    with _bg_lock:
+        if _bg_started:
+            return False
+        lock_path = os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), ".od_poller.lock")
+        try:
+            import fcntl
+            f = open(lock_path, "a+")
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                f.close()
+                log.warning("Another process already runs the poller; not starting a second one.")
+                return False
+            _bg_lock_file = f
+        except ImportError:  # non-POSIX: in-process guard only
+            pass
+        if not load_owner_key():
+            log.warning("No owner key (TORN_OWNER_KEY or owner_key.txt): payments and overdoses won't be "
+                        "auto-detected; use 'python app.py confirm <policy_id>'.")
+        threading.Thread(target=poller_loop, daemon=True, name="od-poller").start()
+        _bg_started = True
+        log.info("Background poller started (pid %s)", os.getpid())
+        return True
+
+# ----------------------------------------------------------------------------- owner actions (HTTP + CLI)
+def _profile(pid):
+    return f"https://www.torn.com/profiles.php?XID={pid}"
+
+def claim_dict(r):
+    bd = json.loads(r["payout_json"]) if r["payout_json"] else None
+    out = {
+        "id": r["id"], "status": r["status"], "status_label": CLAIM_STATUS_LABELS.get(r["status"], r["status"]),
+        "source": r["source"], "player_id": r["player_id"], "player_name": r["player_name"],
+        "profile_url": _profile(r["player_id"]), "policy_id": r["policy_id"], "policy_type": r["policy_type"],
+        "premium": r["premium"], "has_overdose_x": bool(r["has_overdose_x"]), "drug": r["drug"],
+        "od_count": r["od_count"], "od_window_start": r["window_start"], "od_time": r["od_time"] or r["created_at"],
+        "payout": r["payout"], "payout_breakdown": bd,
+        "odx_summary": format_odx_summary(bd) if bd else "",
+        "note": r["note"], "reason": r["reason"], "created_at": r["created_at"], "paid_at": r["paid_at"],
+        "event_text": (r["event_text"] or "")[:500], "manual_text": (r["manual_text"] or "")[:500] or None,
+        "verify_verdict": r["verify_verdict"] if "verify_verdict" in r.keys() else None,
+        "verify": json.loads(r["verify_json"]) if "verify_json" in r.keys() and r["verify_json"] else None,
+        "verification": format_verification(json.loads(r["verify_json"])) if "verify_json" in r.keys() and r["verify_json"] else "",
+    }
+    if r["status"] in ("pending", "needs_review") and r["payout"] is not None:
+        out.update(send_xanax_info(r["player_id"], r["player_name"], r["payout"]))
+    return out
+
+_CLAIM_SELECT = """SELECT c.*, p.player_name, p.policy_type, p.premium, p.has_overdose_x
+                   FROM claims c JOIN policies p ON p.id = c.policy_id"""
+
+def list_claims(conn, which="open", limit=200):
+    where = "c.status IN ('pending', 'needs_review')" if which == "open" else "1=1"
+    rows = conn.execute(f"{_CLAIM_SELECT} WHERE {where} ORDER BY CASE c.status WHEN 'needs_review' THEN 0 "
+                        f"WHEN 'pending' THEN 1 ELSE 2 END, c.id DESC LIMIT ?", (limit,)).fetchall()
+    return [claim_dict(r) for r in rows]
+
+def list_unmatched(conn, which="open", limit=200):
+    where = "status = 'open'" if which == "open" else "1=1"
+    rows = conn.execute(f"SELECT * FROM unmatched_payments WHERE {where} ORDER BY event_time DESC LIMIT ?",
+                        (limit,)).fetchall()
+    return [{**dict(r), "profile_url": _profile(r["sender_id"]) if r["sender_id"] else None} for r in rows]
+
+def list_refunds(conn):
+    rows = conn.execute("""SELECT * FROM policies WHERE status = 'rejected' AND refund_status IS NULL
+                           ORDER BY id DESC""").fetchall()
+    return [{"policy_id": r["id"], "player_id": r["player_id"], "player_name": r["player_name"],
+             "profile_url": _profile(r["player_id"]), "policy_type": r["policy_type"], "premium": r["premium"],
+             "message": r["message"], "paid_at": r["paid_at"], "reason": r["note"]} for r in rows]
+
+def list_overdoses(conn, limit=50):
+    rows = conn.execute("""SELECT o.*, (SELECT player_name FROM policies p WHERE p.player_id = o.player_id
+                                        ORDER BY id DESC LIMIT 1) AS player_name
+                           FROM overdoses o ORDER BY o.id DESC LIMIT ?""", (limit,)).fetchall()
+    return [{**dict(r), "profile_url": _profile(r["player_id"])} for r in rows]
+
+def list_pending_payments(conn, now):
+    rows = conn.execute("SELECT * FROM policies WHERE status = 'pending' AND created_at > ? ORDER BY id DESC",
+                        (now - PENDING_TTL,)).fetchall()
+    return [{"policy_id": r["id"], "player_id": r["player_id"], "player_name": r["player_name"],
+             "profile_url": _profile(r["player_id"]), "policy_type": r["policy_type"], "premium": r["premium"],
+             "message": r["message"], "created_at": r["created_at"],
+             "expires_at": r["created_at"] + PENDING_TTL} for r in rows]
+
+def summary(conn, now):
+    one = lambda sql, *a: conn.execute(sql, a).fetchone()
+    pend = one("SELECT COUNT(*), COALESCE(SUM(premium), 0) FROM policies WHERE status = 'pending' AND created_at > ?",
+               now - PENDING_TTL)
+    active = one("""SELECT COUNT(*) FROM policies WHERE status = 'active' AND end_time > ?
+                    AND claims_used < max_claims""", now)[0]
+    to_pay = one("SELECT COUNT(*), COALESCE(SUM(payout), 0) FROM claims WHERE status = 'pending'")
+    review = one("SELECT COUNT(*) FROM claims WHERE status = 'needs_review'")[0]
+    refunds = one("SELECT COUNT(*), COALESCE(SUM(premium), 0) FROM policies WHERE status = 'rejected' "
+                  "AND refund_status IS NULL")
+    unm = one("SELECT COUNT(*), COALESCE(SUM(qty), 0) FROM unmatched_payments WHERE status = 'open'")
+    recv_pol = one("SELECT COALESCE(SUM(premium), 0) FROM policies WHERE paid_at IS NOT NULL AND test_mode = 0")[0]
+    recv_unm = one("SELECT COALESCE(SUM(qty), 0) FROM unmatched_payments WHERE item = 'Xanax' OR LOWER(item) = 'xanax'")[0]
+    paid_out = one("SELECT COALESCE(SUM(payout), 0) FROM claims WHERE status = 'paid'")[0]
+    refunded = one("SELECT COALESCE(SUM(premium), 0) FROM policies WHERE refund_status = 'refunded'")[0] + \
+        one("SELECT COALESCE(SUM(qty), 0) FROM unmatched_payments WHERE status = 'refunded'")[0]
+    return {
+        "pending_payments": pend[0], "pending_payments_xanax": pend[1], "active_policies": active,
+        "claims_to_pay": to_pay[0], "claims_to_pay_xanax": to_pay[1], "claims_needing_review": review,
+        "refunds_owed": refunds[0], "refunds_owed_xanax": refunds[1],
+        "unmatched_open": unm[0], "unmatched_open_xanax": unm[1],
+        "xanax_owed": to_pay[1] + refunds[1],
+        "xanax_received": recv_pol + recv_unm, "xanax_paid_out": paid_out, "xanax_refunded": refunded,
+        "owner_key_configured": bool(load_owner_key()),
+        "last_payment_check": int(_last_poll) or None, "last_overdose_check": int(_last_od_poll) or None,
+    }
+
+def dashboard(conn, now):
+    return {"summary": summary(conn, now), "claims": list_claims(conn, "open"),
+            "recent_claims": [c for c in list_claims(conn, "all", 30) if c["status"] in ("paid", "rejected")],
+            "unmatched": list_unmatched(conn, "open"), "refunds": list_refunds(conn),
+            "pending_payments": list_pending_payments(conn, now), "overdoses": list_overdoses(conn, 30),
+            "generated_at": now}
+
+# ----------------------------------------------------------------------------- owner search, reports, CSV export
+# `which` is a legacy list param (open/all) and does not by itself switch the endpoint
+# to the paged envelope — existing clients expect a bare list for ?which=all.
+FILTER_PARAM_KEYS = ("q", "search", "policy_type", "policy_status", "claim_status",
+                     "from", "to", "date_from", "date_to", "date_field", "period",
+                     "limit", "offset")
+DATE_FIELDS = ("created", "activated", "claim")
+REPORT_PERIODS = ("day", "week", "month")
+PAGE_DEFAULT, PAGE_MAX = 200, 1000
+
+class FilterError(ValueError):
+    """Invalid search / date filter from the owner dashboard or CLI."""
+
+def _filter_get(src, *keys, default=None):
+    if src is None:
+        return default
+    get = src.get if hasattr(src, "get") else None
+    if get is None:
+        return default
+    for k in keys:
+        v = get(k)
+        if v is not None and v != "":
+            return v
+    return default
+
+def parse_day_bound(value, end=False):
+    """Parse YYYY-MM-DD as Torn City Time (UTC). `end=True` is 23:59:59 that day."""
+    if value in (None, ""):
+        return None
+    raw = str(value).strip()
+    try:
+        if raw.isdigit() and len(raw) >= 9:
+            return int(raw)
+        day = datetime.datetime.strptime(raw[:10], "%Y-%m-%d").replace(tzinfo=datetime.timezone.utc)
+    except ValueError:
+        raise FilterError(f"Dates must be YYYY-MM-DD (got {raw!r}).")
+    ts = int(day.timestamp())
+    return ts + 86399 if end else ts
+
+def parse_admin_filters(src=None, now=None):
+    """Read owner list/report filters from a Flask request, a dict, or CLI flags."""
+    if src is None:
+        try:
+            src = request.args
+        except Exception:
+            src = {}
+    q = str(_filter_get(src, "q", "search", default="") or "").strip()
+    ptype = str(_filter_get(src, "policy_type", "type", default="") or "").strip()

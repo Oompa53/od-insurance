@@ -1,0 +1,51 @@
+    prof = data.get("profile") if isinstance(data.get("profile"), dict) else data
+    fac = prof.get("faction") if isinstance(prof, dict) else None
+    fid = fname = None
+    if isinstance(fac, dict):
+        fid = to_int(fac.get("faction_id") if fac.get("faction_id") is not None else fac.get("id"))
+        fname = fac.get("faction_name") or fac.get("name")
+    if not fid:
+        fid = to_int(prof.get("faction_id") if isinstance(prof, dict) else None) or to_int(data.get("faction_id"))
+    if fid == 0:
+        fid = None
+    if fname:
+        fname = str(fname).strip() or None
+    return fid, fname
+
+def torn_user(api_key):
+    """Return (player_id, name, has_overdose_x, (faction_id, faction_name)) for a player's key."""
+    data = torn_get("basic,perks,profile", api_key)
+    if "player_id" not in data:
+        raise TornError("Unexpected response from the Torn API.")
+    return int(data["player_id"]), data.get("name"), has_overdose_x(data), parse_faction(data)
+
+# Best page to start a one-sided item transfer or a trade with a chosen player.
+# Torn documents no URL that prefills the item or quantity; trade.php does pre-select the player.
+TRADE_START_URL = "https://www.torn.com/trade.php#step=start&userID={id}"
+_faction_cache = {}  # player_id -> (ok, payload, fetched_at); payload is (fid, fname) or an error string
+
+def send_xanax_info(player_id, player_name, amount):
+    """Dashboard/CLI helper: 'Send N Xanax to Name [id]' plus the trade URL and copy fields."""
+    amount = int(amount or 0)
+    pid = int(player_id)
+    name = player_name or "?"
+    line = f"Send {amount} Xanax to {name} [{pid}]"
+    return {
+        "send_line": line,
+        "send_url": TRADE_START_URL.format(id=pid),
+        "profile_url": _profile(pid),
+        "send_amount": amount,
+        "send_player_id": pid,
+        "send_player_name": name,
+        "confirm_paid": f"Did you send {amount} Xanax to {name} [{pid}]?",
+    }
+
+def fetch_player_faction(player_id, key=None):
+    """Public faction of a player, using the owner key. Raises TornError on API failure.
+
+    The owner key can read /user/{{id}}/profile (public faction_id) and /faction/{{id}}/basic
+    (name). It cannot read another faction's perks: v2 /faction/upgrades requires faction
+    API access and is only for the key holder's own faction (there is no /faction/{{id}}/upgrades).
+    """
+    key = key or load_owner_key()
+    if not key:

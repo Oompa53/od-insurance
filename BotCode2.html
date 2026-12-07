@@ -1,0 +1,267 @@
+        _add_columns(conn, "claims", [
+            ("source", "TEXT"), ("drug", "TEXT"), ("od_count", "INTEGER"), ("window_start", "INTEGER"),
+            ("od_time", "INTEGER"), ("payout", "INTEGER"), ("payout_json", "TEXT"), ("note", "TEXT"),
+            ("reason", "TEXT"), ("reviewed_at", "INTEGER"), ("paid_at", "INTEGER"),
+            ("manual_ack", "INTEGER NOT NULL DEFAULT 0"), ("manual_text", "TEXT"),
+            ("verify_verdict", "TEXT"), ("verify_json", "TEXT")])
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_claims_policy ON claims(policy_id)")
+        ensure_indexes(conn)
+        # Rows from before payment tracking were created instantly active.
+        conn.execute("""UPDATE policies SET status = CASE WHEN replaced = 1 THEN 'replaced' ELSE 'active' END,
+                               paid_at = created_at WHERE status IS NULL""")
+        for legacy in LEGACY_DEFAULT_PAUSE_MESSAGES:
+            conn.execute("UPDATE settings SET value = ? WHERE key = 'pause_message' AND value = ?",
+                         (DEFAULT_PAUSE_MESSAGE, legacy))
+        for pid, cfg in POLICIES.items():
+            conn.execute("UPDATE policies SET duration_hours = ? WHERE duration_hours IS NULL AND policy_type = ?",
+                         (cfg["hours"], pid))
+        # Claims from before automatic detection were never checked: send them to owner review.
+        conn.execute("""UPDATE claims SET source = 'manual', status = CASE WHEN status = 'pending' THEN 'needs_review'
+                               ELSE status END, note = COALESCE(note, 'Filed before automatic detection; please review.')
+                        WHERE source IS NULL""")
+        # Unmatched-payment recording starts now (minus a day): old gifts in the event log are not listed.
+        conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('unmatched_since', ?)",
+                     (str(int(time.time()) - 86400),))
+        conn.execute("ANALYZE")
+    conn.close()
+
+# Indexes covering the poller, owner search/filters, reports and exports.
+# CREATE INDEX IF NOT EXISTS is safe to re-run on an existing od_insurance_v2.db.
+# policy_snapshots.policy_id and od_trackers.player_id are already primary keys.
+INDEX_SQL = [
+    # policies: player lookups, case-insensitive name search, type/status, status+time
+    "CREATE INDEX IF NOT EXISTS idx_pol_player ON policies(player_id)",
+    "CREATE INDEX IF NOT EXISTS idx_pol_player_name ON policies(player_name COLLATE NOCASE)",
+    "CREATE INDEX IF NOT EXISTS idx_pol_type_status ON policies(policy_type, status)",
+    "CREATE INDEX IF NOT EXISTS idx_pol_status_created ON policies(status, created_at)",
+    "CREATE INDEX IF NOT EXISTS idx_pol_status_paid ON policies(status, paid_at)",
+    "CREATE INDEX IF NOT EXISTS idx_pol_status_end ON policies(status, end_time)",
+    "CREATE INDEX IF NOT EXISTS idx_pol_status_refund ON policies(status, refund_status)",
+    # claims: by policy, player, status + created / od_time / paid_at
+    "CREATE INDEX IF NOT EXISTS idx_claims_policy ON claims(policy_id)",
+    "CREATE INDEX IF NOT EXISTS idx_claims_player ON claims(player_id)",
+    "CREATE INDEX IF NOT EXISTS idx_claims_status_created ON claims(status, created_at)",
+    "CREATE INDEX IF NOT EXISTS idx_claims_status_odtime ON claims(status, od_time)",
+    "CREATE INDEX IF NOT EXISTS idx_claims_status_paid ON claims(status, paid_at)",
+    # unmatched payments: open list is status + event_time; sender search
+    "CREATE INDEX IF NOT EXISTS idx_unmatched_status_time ON unmatched_payments(status, event_time)",
+    "CREATE INDEX IF NOT EXISTS idx_unmatched_sender ON unmatched_payments(sender_id)",
+    # overdoses / processed events used by the poller and the dashboard log
+    "CREATE INDEX IF NOT EXISTS idx_overdoses_player_time ON overdoses(player_id, detected_at)",
+    "CREATE INDEX IF NOT EXISTS idx_processed_policy ON processed_events(policy_id)",
+]
+
+def ensure_indexes(conn):
+    """Create the query-plan indexes if missing. Idempotent."""
+    for sql in INDEX_SQL:
+        conn.execute(sql)
+
+def get_setting(conn, key, default=None):
+    r = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    return r["value"] if r and r["value"] is not None else default
+
+def get_sales(conn):
+    """Return (sales_open, pause_message). Sales are open unless the owner turned them off."""
+    vals = {r["key"]: r["value"] for r in conn.execute(
+        "SELECT key, value FROM settings WHERE key IN ('sales_open', 'pause_message')")}
+    message = vals.get("pause_message") or DEFAULT_PAUSE_MESSAGE
+    if PAUSE_FIXED_SENTENCE not in message:  # always shown, never duplicated
+        message = f"{message.rstrip()} {PAUSE_FIXED_SENTENCE}"
+    return vals.get("sales_open", "1") != "0", message
+
+def set_sales(conn, sales_open, message=None):
+    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('sales_open', ?)", ("1" if sales_open else "0",))
+    if message is not None:
+        conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('pause_message', ?)",
+                     (str(message).strip()[:300] or DEFAULT_PAUSE_MESSAGE,))
+
+def status_of(r, now):
+    s = r["status"]
+    if s == "pending":
+        return "unpaid" if now >= r["created_at"] + PENDING_TTL else "pending"
+    if s == "active":
+        if r["claims_used"] >= r["max_claims"]:
+            return "claimed"
+        return "active" if r["end_time"] > now else "expired"
+    return s or "expired"
+
+def claimable(r, now):
+    """A manual claim may be filed while covered, or up to 24h after coverage ended, if claims are left."""
+    return (r["status"] == "active" and r["claims_used"] < r["max_claims"]
+            and r["end_time"] and now < r["end_time"] + CLAIM_GRACE)
+
+def check_rules(conn, player_id, policy_type, now, exclude_id=None):
+    """Return an error message if buying/activating policy_type now breaks a rule, else None."""
+    rows = conn.execute("SELECT * FROM policies WHERE player_id = ? AND status = 'active'", (player_id,)).fetchall()
+    live = [r for r in rows if r["id"] != exclude_id and status_of(r, now) == "active"]
+    if policy_type == "ecstasy":
+        # Full Happy Jump already covers the final Ecstasy: a second Ecstasy policy would insure the same dose twice.
+        if any(r["policy_type"] == "fulljump" for r in live):
+            return "You already have an active Full Happy Jump policy, which covers the final Ecstasy."
+        return None
+    if policy_type not in XANAX_TYPES:
+        return None  # Vicodin/LSD are independent
+    others = [r for r in live if r["policy_type"] in XANAX_TYPES and r["policy_type"] != policy_type]
+    if policy_type == "fulljump" and others:
+        return "Full Happy Jump is only available if you have no other Xanax policy active."
+    longer = [r for r in others if POLICIES[r["policy_type"]]["hours"] > POLICIES[policy_type]["hours"]]
+    if longer:
+        return (f"You already have a longer Xanax policy active ({longer[0]['policy_type']}); "
+                "a shorter one cannot replace it.")
+    return None
+
+def activate(conn, row, paid_at, now):
+    """Turn a pending policy into an active one (rules applied now). Returns (ok, message)."""
+    problem = check_rules(conn, row["player_id"], row["policy_type"], now, exclude_id=row["id"])
+    if problem:
+        # The Xanax was received, so record when: the policy shows up in the owner's refund list.
+        conn.execute("UPDATE policies SET status = 'rejected', note = ?, paid_at = ? WHERE id = ?",
+                     (problem, paid_at, row["id"]))
+        log.warning("Policy %s paid but rejected: %s", row["id"], problem)
+        return False, problem
+    conn.execute("""UPDATE policies SET status = 'replaced', replaced = 1
+                    WHERE player_id = ? AND policy_type = ? AND status = 'active' AND id != ? AND end_time > ?""",
+                 (row["player_id"], row["policy_type"], row["id"], now))
+    hours = row["duration_hours"] or POLICIES[row["policy_type"]]["hours"]
+    conn.execute("UPDATE policies SET status = 'active', paid_at = ?, end_time = ?, note = NULL WHERE id = ?",
+                 (paid_at, paid_at + hours * 3600, row["id"]))
+    return True, "activated"
+
+def expire_unpaid(conn, now):
+    conn.execute("UPDATE policies SET status = 'unpaid' WHERE status = 'pending' AND created_at <= ?",
+                 (now - PENDING_TTL,))
+
+# ----------------------------------------------------------------------------- loyalty and payouts
+def loyalty_at(conn, player_id, at, exclude_policy=None):
+    """(clean policies in the 90 days before `at`, bonus Xanax). Clean = paid, ended, no non-rejected claim."""
+    clean = conn.execute(
+        """SELECT COUNT(*) FROM policies p
+           WHERE p.player_id = ? AND p.status = 'active' AND p.created_at >= ?
+             AND p.end_time > 0 AND p.end_time <= ? AND p.id != ?
+             AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.policy_id = p.id AND c.status != 'rejected')""",
+        (player_id, at - LOYALTY_WINDOW_DAYS * 86400, at, exclude_policy or -1)).fetchone()[0]
+    return clean, next((b for need, b in LOYALTY_TIERS if clean >= need), 0)
+
+def _policy_field(policy, key, default=None):
+    """Read a column from a sqlite Row or dict without KeyError on older rows."""
+    try:
+        if hasattr(policy, "keys") and key in policy.keys():
+            val = policy[key]
+            return default if val is None else val
+    except Exception:
+        pass
+    if isinstance(policy, dict):
+        return policy.get(key, default)
+    return default
+
+def calc_payout(conn, policy, drug, at, odx=None):
+    """Server-side payout for one claim. Returns (total, breakdown dict).
+    `odx` is an optional owner override (True/False); otherwise the purchase flag is used.
+    The breakdown always includes both the standard and Overdose X totals."""
+    ptype = policy["policy_type"]
+    base = POLICIES[ptype]["base"]
+    mult = max(1, int(policy["premium"]) // base)
+    policy_odx = bool(_policy_field(policy, "has_overdose_x", 0))
+    use_odx = policy_odx if odx is None else bool(odx)
+    fulljump_ecstasy = ptype == "fulljump" and drug == "ecstasy"
+    std, odx_amt = FULLJUMP_ECSTASY_PAYOUT if fulljump_ecstasy else PAYOUTS[ptype]
+    per = odx_amt if use_odx else std
+    clean, bonus = loyalty_at(conn, policy["player_id"], at, exclude_policy=policy["id"])
+    total = per * mult + bonus
+    std_total = std * mult + bonus
+    odx_total = odx_amt * mult + bonus
+    odx_at = _policy_field(policy, "odx_detected_at") or (_policy_field(policy, "created_at") if policy_odx else None)
+    return total, {
+        "policy_type": ptype, "drug": drug, "premium": policy["premium"], "multiplier": mult,
+        "payout_kind": "overdose_x" if use_odx else "standard", "per_multiplier": per,
+        "fulljump_ecstasy": fulljump_ecstasy, "base_total": per * mult,
+        "loyalty_clean_policies": clean, "loyalty_bonus": bonus, "total": total,
+        "has_overdose_x": use_odx, "odx_at_purchase": policy_odx, "odx_detected_at": odx_at,
+        "odx_source": ("detected at purchase" if policy_odx else "not detected at purchase"),
+        "odx_override": None if odx is None else use_odx,
+        "standard_total": std_total, "odx_total": odx_total,
+        "faction_id_at_purchase": _policy_field(policy, "faction_id"),
+        "faction_name_at_purchase": _policy_field(policy, "faction_name"),
+        "formula": f"{per} x {mult}{' (Full Happy Jump Ecstasy)' if fulljump_ecstasy else ''}"
+                   f"{' (Overdose X)' if use_odx else ''} + {bonus} loyalty = {total}",
+    }
+
+def parse_odx_flag(val):
+    """Parse an Overdose X on/off override. Returns True, False, or None (keep). Raises ValueError."""
+    if val is None or val == "":
+        return None
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, (int, float)):
+        return bool(int(val))
+    s = str(val).strip().lower().replace("--", "")
+    if s.startswith("odx="):
+        s = s[4:]
+    if s in ("on", "yes", "true", "1"):
+        return True
+    if s in ("off", "no", "false", "0"):
+        return False
+    raise ValueError("Overdose X override must be on or off.")
+
+# ----------------------------------------------------------------------------- Torn API
+def torn_request(url, params, key, owner_budget=False, budget_timeout=0.0):
+    """GET a Torn API URL. Always sends User-Agent ODInsurance/1.0 and comment=ODInsurance.
+    Calls made with the owner key share a 30/minute budget."""
+    key = str(key or "").strip()
+    if not key.isalnum() or len(key) != 16:
+        raise TornError("API key must be 16 letters/numbers.")
+    if owner_budget or key == (load_owner_key() or ""):
+        if not OWNER_LIMITER.acquire(budget_timeout):
+            raise TornError("Owner key rate budget reached; will retry shortly.")
+    q = dict(params or {})
+    q["comment"] = TORN_COMMENT
+    q["key"] = key
+    req = urllib.request.Request(f"{url}?{urllib.parse.urlencode(q, safe=',')}", headers={"User-Agent": TORN_UA})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        try:
+            data = json.loads(e.read().decode("utf-8"))
+        except Exception:
+            raise TornError(f"Could not reach the Torn API (HTTP {e.code}).")
+    except (urllib.error.URLError, TimeoutError, ValueError, OSError) as e:
+        raise TornError(f"Could not reach the Torn API ({type(e).__name__}).")  # never include the URL/key
+    if isinstance(data, dict) and "error" in data:
+        e = data["error"]
+        raise TornError(f"Torn API error: {e.get('error', e) if isinstance(e, dict) else e}")
+    if not isinstance(data, dict):
+        raise TornError("Unexpected response from the Torn API.")
+    return data
+
+def torn_get(selections, key):
+    """v1 user selections for the key's owner."""
+    return torn_request(f"{TORN_V1}/user/", {"selections": selections}, key)
+
+def collect_perks(data):
+    """All perk strings from a Torn user response (v1 *_perks arrays, or a v2-style perks object)."""
+    out = []
+    for k, v in data.items():
+        if k.endswith("_perks") and isinstance(v, list):
+            out += [str(x) for x in v]
+    p = data.get("perks")
+    if isinstance(p, dict):
+        for v in p.values():
+            if isinstance(v, list):
+                out += [str(x) for x in v]
+    elif isinstance(p, list):
+        out += [str(x) for x in p]
+    return out
+
+def has_overdose_x(data):
+    for perk in collect_perks(data):
+        for pat in OVERDOSE_X_PATTERNS:
+            m = pat.search(perk)
+            if m and float(m.group(1)) >= OVERDOSE_X_MIN_PERCENT:
+                return True
+    return False
+
+def parse_faction(data):
+    """Extract (faction_id or None, faction_name or None) from a v1 or v2 user response."""
+    if not isinstance(data, dict):
+        return None, None

@@ -1,0 +1,300 @@
+    pstatus = str(_filter_get(src, "policy_status", "status", default="") or "").strip()
+    cstatus = str(_filter_get(src, "claim_status", default="") or "").strip()
+    date_field = str(_filter_get(src, "date_field", default="created") or "created").strip().lower()
+    if date_field not in DATE_FIELDS:
+        raise FilterError("date_field must be created, activated or claim.")
+    period = str(_filter_get(src, "period", default="day") or "day").strip().lower()
+    if period not in REPORT_PERIODS:
+        raise FilterError("period must be day, week or month.")
+    which = str(_filter_get(src, "which", default="") or "").strip() or None
+    date_from = parse_day_bound(_filter_get(src, "from", "date_from"), end=False)
+    date_to = parse_day_bound(_filter_get(src, "to", "date_to"), end=True)
+    limit_raw, offset_raw = _filter_get(src, "limit"), _filter_get(src, "offset")
+    limit = to_int(limit_raw) if limit_raw not in (None, "") else None
+    offset = to_int(offset_raw) if offset_raw not in (None, "") else None
+    if limit is not None and limit < 0:
+        raise FilterError("limit must be zero or a positive whole number.")
+    if offset is not None and offset < 0:
+        raise FilterError("offset must be zero or a positive whole number.")
+    requested = False
+    keys = getattr(src, "keys", lambda: src if isinstance(src, dict) else [])()
+    for k in keys:
+        if str(k) in FILTER_PARAM_KEYS:
+            requested = True
+            break
+    return {
+        "q": q, "policy_type": ptype, "policy_status": pstatus, "claim_status": cstatus,
+        "date_field": date_field, "date_from": date_from, "date_to": date_to, "period": period,
+        "which": which, "limit": limit, "offset": offset, "requested": requested,
+    }
+
+def _page(flt):
+    limit = flt.get("limit")
+    if limit is None:
+        limit = PAGE_DEFAULT
+    limit = min(max(int(limit), 0), PAGE_MAX)
+    offset = max(int(flt.get("offset") or 0), 0)
+    return limit, offset
+
+def _player_match_sql(name_expr, id_expr, q, params, name_collate=True):
+    q = (q or "").strip()
+    if not q:
+        return "1=1"
+    if name_collate:
+        bits = [f"{name_expr} COLLATE NOCASE LIKE ?"]
+    else:
+        bits = [f"{name_expr} LIKE ?"]
+    params.append(f"%{q}%")
+    pid = to_int(q)
+    if pid is not None:
+        bits.append(f"{id_expr} = ?")
+        params.append(pid)
+    return "(" + " OR ".join(bits) + ")"
+
+def _date_sql(expr, flt, params):
+    if flt.get("date_from") is None and flt.get("date_to") is None:
+        return "1=1"
+    parts = [f"{expr} IS NOT NULL"]
+    if flt.get("date_from") is not None:
+        parts.append(f"{expr} >= ?")
+        params.append(flt["date_from"])
+    if flt.get("date_to") is not None:
+        parts.append(f"{expr} <= ?")
+        params.append(flt["date_to"])
+    return "(" + " AND ".join(parts) + ")"
+
+def _policy_date_expr(alias, field):
+    if field == "activated":
+        return f"{alias}.paid_at"
+    if field == "claim":
+        return (f"(SELECT COALESCE(c.od_time, c.created_at) FROM claims c "
+                f"WHERE c.policy_id = {alias}.id ORDER BY COALESCE(c.od_time, c.created_at) DESC LIMIT 1)")
+    return f"{alias}.created_at"
+
+def _claim_date_expr(field):
+    if field == "activated":
+        return "p.paid_at"
+    if field == "claim":
+        return "COALESCE(c.od_time, c.created_at)"
+    return "c.created_at"
+
+def _policy_where(flt, params, alias="p", include_claim_status=True):
+    clauses = ["1=1"]
+    clauses.append(_player_match_sql(f"{alias}.player_name", f"{alias}.player_id", flt.get("q"), params))
+    if flt.get("policy_type"):
+        clauses.append(f"{alias}.policy_type = ?")
+        params.append(flt["policy_type"])
+    if flt.get("policy_status"):
+        clauses.append(f"{alias}.status = ?")
+        params.append(flt["policy_status"])
+    if include_claim_status and flt.get("claim_status"):
+        clauses.append(f"EXISTS (SELECT 1 FROM claims cxs WHERE cxs.policy_id = {alias}.id AND cxs.status = ?)")
+        params.append(flt["claim_status"])
+    clauses.append(_date_sql(_policy_date_expr(alias, flt.get("date_field") or "created"), flt, params))
+    return " AND ".join(clauses)
+
+def _claim_where(flt, params, which=None):
+    clauses = ["1=1"]
+    which = which if which is not None else flt.get("which")
+    if which == "open" or which is None:
+        if not flt.get("claim_status"):
+            clauses.append("c.status IN ('pending', 'needs_review')")
+    # which == "all" or a specific claim_status: no default status filter
+    clauses.append(_player_match_sql("p.player_name", "c.player_id", flt.get("q"), params))
+    if flt.get("policy_type"):
+        clauses.append("p.policy_type = ?")
+        params.append(flt["policy_type"])
+    if flt.get("policy_status"):
+        clauses.append("p.status = ?")
+        params.append(flt["policy_status"])
+    if flt.get("claim_status"):
+        clauses.append("c.status = ?")
+        params.append(flt["claim_status"])
+    clauses.append(_date_sql(_claim_date_expr(flt.get("date_field") or "claim"), flt, params))
+    return " AND ".join(clauses)
+
+def _unmatched_where(flt, params, which=None):
+    clauses = ["1=1"]
+    which = which if which is not None else flt.get("which")
+    if which != "all" and not flt.get("claim_status") and not flt.get("policy_status"):
+        # default: open items, unless the caller asked for a specific status
+        if not which or which == "open":
+            clauses.append("u.status = 'open'")
+    if flt.get("policy_status"):
+        clauses.append("u.status = ?")
+        params.append(flt["policy_status"])
+    clauses.append(_player_match_sql("u.sender_name", "u.sender_id", flt.get("q"), params))
+    expr = "u.created_at" if (flt.get("date_field") or "created") == "created" else "u.event_time"
+    clauses.append(_date_sql(expr, flt, params))
+    return " AND ".join(clauses)
+
+def _paged_result(items, total, flt):
+    limit, offset = _page(flt)
+    return {"items": items, "total": total, "limit": limit, "offset": offset, "filters": {
+        "q": flt.get("q") or "", "policy_type": flt.get("policy_type") or "",
+        "policy_status": flt.get("policy_status") or "", "claim_status": flt.get("claim_status") or "",
+        "date_field": flt.get("date_field") or "created", "date_from": flt.get("date_from"),
+        "date_to": flt.get("date_to"), "period": flt.get("period") or "day",
+    }}
+
+def policy_dict(r, now=None):
+    st = r["status"]
+    return {
+        "id": r["id"], "player_id": r["player_id"], "player_name": r["player_name"],
+        "profile_url": _profile(r["player_id"]), "policy_type": r["policy_type"],
+        "premium": r["premium"], "message": r["message"],
+        "status": st, "status_label": STATUS_LABELS.get(st, st.title() if st else st),
+        "created_at": r["created_at"], "paid_at": r["paid_at"], "end_time": r["end_time"],
+        "max_claims": r["max_claims"], "claims_used": r["claims_used"],
+        "has_overdose_x": bool(_policy_field(r, "has_overdose_x", 0)),
+        "faction_id": _policy_field(r, "faction_id"), "faction_name": _policy_field(r, "faction_name"),
+        "odx_detected_at": _policy_field(r, "odx_detected_at"),
+        "test_mode": bool(_policy_field(r, "test_mode", 0)),
+        "note": _policy_field(r, "note"), "refund_status": _policy_field(r, "refund_status"),
+        "refunded_at": _policy_field(r, "refunded_at"),
+    }
+
+def query_policies(conn, now, flt):
+    params = []
+    where = _policy_where(flt, params)
+    total = conn.execute(f"SELECT COUNT(*) FROM policies p WHERE {where}", params).fetchone()[0]
+    limit, offset = _page(flt)
+    rows = conn.execute(
+        f"SELECT * FROM policies p WHERE {where} ORDER BY p.id DESC LIMIT ? OFFSET ?",
+        params + [limit, offset]).fetchall()
+    return _paged_result([policy_dict(r, now) for r in rows], total, flt)
+
+def query_claims(conn, now, flt, which=None):
+    params = []
+    where = _claim_where(flt, params, which=which)
+    total = conn.execute(f"SELECT COUNT(*) FROM claims c JOIN policies p ON p.id = c.policy_id WHERE {where}",
+                         params).fetchone()[0]
+    limit, offset = _page(flt)
+    rows = conn.execute(
+        f"{_CLAIM_SELECT} WHERE {where} ORDER BY CASE c.status WHEN 'needs_review' THEN 0 "
+        f"WHEN 'pending' THEN 1 ELSE 2 END, c.id DESC LIMIT ? OFFSET ?",
+        params + [limit, offset]).fetchall()
+    return _paged_result([claim_dict(r) for r in rows], total, flt)
+
+def query_payments(conn, now, flt):
+    """Pending and paid policy payments (premiums sent / waiting)."""
+    params = []
+    clauses = [_policy_where(flt, params, include_claim_status=True)]
+    if not flt.get("policy_status"):
+        clauses.append("p.status IN ('pending', 'active', 'expired', 'claimed', 'rejected')")
+    where = " AND ".join(clauses)
+    total = conn.execute(f"SELECT COUNT(*) FROM policies p WHERE {where}", params).fetchone()[0]
+    limit, offset = _page(flt)
+    rows = conn.execute(
+        f"SELECT * FROM policies p WHERE {where} ORDER BY COALESCE(p.paid_at, p.created_at) DESC, p.id DESC "
+        f"LIMIT ? OFFSET ?", params + [limit, offset]).fetchall()
+    items = []
+    for r in rows:
+        d = policy_dict(r, now)
+        d["expires_at"] = (r["created_at"] + PENDING_TTL) if r["status"] == "pending" else None
+        items.append(d)
+    return _paged_result(items, total, flt)
+
+def unmatched_dict(r):
+    return {**dict(r), "profile_url": _profile(r["sender_id"]) if r["sender_id"] else None}
+
+def query_unmatched(conn, now, flt, which=None):
+    params = []
+    where = _unmatched_where(flt, params, which=which)
+    total = conn.execute(f"SELECT COUNT(*) FROM unmatched_payments u WHERE {where}", params).fetchone()[0]
+    limit, offset = _page(flt)
+    rows = conn.execute(
+        f"SELECT * FROM unmatched_payments u WHERE {where} ORDER BY u.event_time DESC LIMIT ? OFFSET ?",
+        params + [limit, offset]).fetchall()
+    return _paged_result([unmatched_dict(r) for r in rows], total, flt)
+
+def _bucket(ts, period):
+    if not ts:
+        return None
+    day = datetime.datetime.fromtimestamp(int(ts), tz=datetime.timezone.utc).date()
+    if period == "month":
+        return f"{day.year:04d}-{day.month:02d}"
+    if period == "week":
+        iso = day.isocalendar()
+        return f"{iso[0]:04d}-W{iso[1]:02d}"
+    return day.isoformat()
+
+def _loyalty_tier(clean):
+    bonus = next((b for need, b in LOYALTY_TIERS if clean >= need), 0)
+    if bonus == 0:
+        next_need = min(need for need, _ in LOYALTY_TIERS)
+        return "none", bonus, next_need
+    # highest matching tier label
+    for need, b in LOYALTY_TIERS:
+        if clean >= need:
+            return f"{need}+ clean", b, None
+    return "none", 0, None
+
+def report_spec():
+    """Name, title and description for every report and searchable-list export."""
+    return [
+        ("claims_to_pay", "Claims to pay", "Open claims waiting to be paid, with the Send Xanax line and payout breakdown."),
+        ("all_claims", "All claims", "Every claim and its outcome (to pay, needs review, paid, denied)."),
+        ("active_policies", "Active policies", "Policies that are currently in coverage."),
+        ("policies_by_type_status", "Policies by type and status", "Counts and premium totals grouped by policy type and status."),
+        ("revenue_vs_payouts", "Revenue vs payouts", "Premiums received, payouts paid, refunds, net and loss ratio by day, week or month."),
+        ("unmatched_payments", "Unmatched payments", "Xanax (or other items) received that matched no policy."),
+        ("refunds", "Refunds owed and paid", "Rejected paid policies awaiting a refund, and refunds already marked paid."),
+        ("loyalty_summary", "Loyalty summary", "Clean policies in the 90-day window, current tier and bonus per player."),
+        ("player_summary", "Per-player summary", "Policies bought, premiums paid, claims, payouts and net per player."),
+        ("odx_policies", "Overdose X policies", "Policies where Overdose X was detected at purchase."),
+        ("claims", "Claims list", "Searchable claims list (same filters as the dashboard)."),
+        ("policies", "Policies list", "Searchable policies list."),
+        ("payments", "Payments list", "Searchable policy payments (pending and received)."),
+        ("unmatched", "Unmatched-payments list", "Searchable unmatched-payments list."),
+    ]
+
+REPORT_NAMES = [n for n, _, _ in report_spec()]
+
+def _rows_from_claims(items, include_outcome=True):
+    rows, cols = [], ["claim_id", "status", "status_label", "player_id", "player_name", "policy_id",
+                      "policy_type", "drug", "od_time", "payout", "formula", "send_line", "send_url",
+                      "odx_summary", "verification", "note", "source", "created_at", "paid_at"]
+    if include_outcome:
+        pass
+    for c in items:
+        bd = c.get("payout_breakdown") or {}
+        rows.append({
+            "claim_id": c["id"], "status": c["status"], "status_label": c["status_label"],
+            "player_id": c["player_id"], "player_name": c["player_name"], "policy_id": c["policy_id"],
+            "policy_type": c["policy_type"], "drug": c.get("drug"), "od_time": c.get("od_time"),
+            "payout": c.get("payout"), "formula": bd.get("formula"),
+            "send_line": c.get("send_line") or "", "send_url": c.get("send_url") or "",
+            "odx_summary": c.get("odx_summary") or "", "verification": c.get("verification") or "",
+            "note": c.get("note") or "", "source": c.get("source"),
+            "created_at": c.get("created_at"), "paid_at": c.get("paid_at"),
+        })
+    return cols, rows
+
+def build_report(conn, name, flt, now):
+    """Return {name, title, columns, rows, totals, generated_at} for a report or list export."""
+    specs = {n: (title, desc) for n, title, desc in report_spec()}
+    if name not in specs:
+        raise FilterError(f"Unknown report {name!r}. Use one of: {', '.join(REPORT_NAMES)}.")
+    title, desc = specs[name]
+    totals = {}
+    # Widen pages for reports (still capped).
+    use = dict(flt)
+    if use.get("limit") is None:
+        use["limit"] = PAGE_MAX
+
+    if name in ("claims_to_pay", "all_claims", "claims"):
+        which = "open" if name == "claims_to_pay" else "all"
+        cf = dict(use)
+        if name == "claims_to_pay":
+            cf["claim_status"] = cf.get("claim_status") or "pending"
+            # include needs_review too if no explicit status? The report is "claims to pay"
+            # with send line. I'll include pending only by default; if they set claim_status, honor it.
+            if not flt.get("claim_status"):
+                # pending only for "to pay"; also show needs_review? Title says "to pay".
+                cf["claim_status"] = "pending"
+                cf["which"] = "all"
+        else:
+            cf["which"] = "all"
+            if name == "claims" and flt.get("which") == "open":
+                cf["which"] = "open"

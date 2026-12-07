@@ -1,0 +1,289 @@
+#!/usr/bin/env python3
+"""OompaX's Torn City OD Insurance - Flask + SQLite backend for index.html.
+
+Run the server:          python app.py            ->  http://localhost:5000  (PORT env var to change)
+Production (Railway):    gunicorn -c gunicorn.conf.py app:app   (one worker + threads; see README-DEPLOY.md)
+Confirm a payment:       python app.py confirm <policy_id>
+Check payments + ODs:    python app.py poll       |  python app.py odcheck
+Sales switch:            python app.py sales on | off | status
+Owner lists/actions:     python app.py summary | claims [all] | unmatched [all] | refunds | overdoses
+                         python app.py pay <claim_id> | reject|deny <claim_id> <reason>
+                         python app.py approve <claim_id> [drug] [payout] [odx=on|off]
+                         python app.py refund-unmatched <id> [note] | ignore-unmatched <id> [note] | refunded <policy_id>
+
+Payment checking and overdose detection need OompaX's Torn API key (Limited access is enough), given either as
+the environment variable TORN_OWNER_KEY or in owner_key.txt next to this file (chmod 600).
+The key is never logged, never sent to the browser, and never served. Players' keys are never stored.
+
+Data: od_insurance_v2.db in DATA_DIR (default: this folder; on Railway mount a volume and set DATA_DIR=/data),
+or an explicit DB_PATH. Existing databases are migrated in place.
+"""
+import collections
+import csv
+import datetime
+import hashlib
+import io
+import hmac
+import html
+import json
+import logging
+import os
+import re
+import sqlite3
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from flask import Flask, Response, jsonify, request, send_from_directory
+
+# ----------------------------------------------------------------------------- config
+# Server-side policy config, mirroring `const policies` in index.html.
+# Keys are the page's policy ids. Cost in Xanax = base * multiplier.
+# Client-sent duration/max_claims are ignored; these values are authoritative.
+POLICIES = {
+    "ecstasy":  {"base": 1,  "mults": [1, 2, 3, 4, 5], "hours": 2,   "message": "OD ECSTASY",  "max_claims": 1},
+    "vicodin":  {"base": 1,  "mults": [1, 2],          "hours": 2,   "message": "OD VICODIN",  "max_claims": 1},
+    "lsd":      {"base": 1,  "mults": [1, 2],          "hours": 2,   "message": "OD LSD",      "max_claims": 1},
+    "stack48":  {"base": 2,  "mults": [1, 2, 3, 4],    "hours": 48,  "message": "OD STACK",    "max_claims": 2},
+    "fulljump": {"base": 2,  "mults": [1, 2, 3, 4],    "hours": 72,  "message": "OD FULL",     "max_claims": 1},
+    "weekly":   {"base": 10, "mults": [1, 2, 3],       "hours": 168, "message": "OD WEEKLY",   "max_claims": 2},
+    "monthly":  {"base": 40, "mults": [1, 2],          "hours": 720, "message": "OD MONTHLY",  "max_claims": 4},
+}
+XANAX_TYPES = {"stack48", "fulljump", "weekly", "monthly"}  # policies covering Xanax
+MESSAGE_TO_TYPE = {cfg["message"]: pid for pid, cfg in POLICIES.items()}
+
+# Payouts per 1x multiplier, (Standard, Overdose X) - mirror standardPayout/odxPayout in index.html.
+PAYOUTS = {
+    "ecstasy": (20, 26), "vicodin": (30, 38), "lsd": (12, 16), "stack48": (11, 14),
+    "fulljump": (7, 9), "weekly": (16, 20), "monthly": (16, 20),
+}
+FULLJUMP_ECSTASY_PAYOUT = (20, 24)  # ecstasyPayout / ecstasyOdxPayout in index.html
+# Which drug overdoses each policy covers.
+POLICY_DRUGS = {
+    "ecstasy": {"ecstasy"}, "vicodin": {"vicodin"}, "lsd": {"lsd"},
+    "stack48": {"xanax"}, "weekly": {"xanax"}, "monthly": {"xanax"}, "fulljump": {"xanax", "ecstasy"},
+}
+DRUGS = ("xanax", "ecstasy", "lsd", "vicodin")
+CLAIM_DRUGS = DRUGS + ("other",)
+
+# Torn overdose-event item names -> policy drug ids. Anything else is "other".
+DRUG_ALIASES = {
+    "xanax": "xanax", "ecstasy": "ecstasy", "lsd": "lsd", "vicodin": "vicodin",
+    "cannabis": "other", "ketamine": "other", "opium": "other", "shrooms": "other",
+    "speed": "other", "pcp": "other",
+}
+DRUG_DISPLAY = {"xanax": "Xanax", "ecstasy": "Ecstasy", "lsd": "LSD", "vicodin": "Vicodin"}
+NOT_AN_OD_EVENT = ("That doesn't look like a Torn overdose event. Paste the event from your Events page "
+                   "(for example: 'You overdosed on some Xanax going to the hospital...').")
+
+OWNER_ID = 4504627            # OompaX: receives premiums; may use Test Purchase mode
+PENDING_TTL = 24 * 3600       # unpaid pending policies lapse after 24h
+EVENT_SLACK = 600             # a payment may arrive up to 10 min before the policy was registered
+POLL_INTERVAL = 60            # background loop: payment check every minute
+ON_DEMAND_MIN_GAP = 20        # min seconds between checks triggered by history requests
+CLAIM_GRACE = 24 * 3600       # manual claims may be filed up to 24h after coverage ends (Key Rules)
+CLAIM_CLOCK_SLACK = 300       # ±5 min clock/TCT tolerance around coverage start/end and filing window
+STATS_FRESH_SECONDS = 60     # reuse a counters fetch less than a minute old (claim-time check)
+OD_POLL_INTERVAL = 300        # each covered player's overdose counter is checked every 5 minutes
+OD_PRE_END_WINDOW = 90        # extra check shortly before a policy ends, to narrow the end-of-coverage gap
+OD_MAX_CALLS_PER_CYCLE = 20   # overdose checks per 60s loop (on top of 1 payment check)
+OWNER_BUDGET_PER_MIN = 30     # hard cap on Torn calls made with the owner key (Torn allows 100/min)
+ADMIN_TOKEN_TTL = 1800        # owner dashboard session, seconds
+PAUSE_FIXED_SENTENCE = "Existing policies, payment checks, and claims continue to work normally."
+DEFAULT_PAUSE_MESSAGE = "New policy sales are temporarily paused. " + PAUSE_FIXED_SENTENCE
+# Earlier default wordings: if one is stored in the DB it is treated as the default and migrated on startup.
+LEGACY_DEFAULT_PAUSE_MESSAGES = (
+    DEFAULT_PAUSE_MESSAGE.replace("New policy sales", "Sales", 1),
+    DEFAULT_PAUSE_MESSAGE.replace("New policy sales", "Sales", 1).replace(PAUSE_FIXED_SENTENCE, "Existing policies and claims are not affected."),
+)
+LOYALTY_WINDOW_DAYS = 90
+LOYALTY_TIERS = [(20, 2), (10, 1)]  # (clean policies needed, bonus Xanax)
+
+# Overdose X = Toleration > Overdosing upgrade X. Torn's API lists it in faction_perks as
+# "+ 30% drug overdose risk reduction" (the wiki phrases it "Reduces overdose chance by 30%").
+# Keep in sync with OVERDOSE_X_PATTERNS / OVERDOSE_X_MIN_PERCENT in index.html.
+OVERDOSE_X_PATTERNS = [
+    re.compile(r"(\d+(?:\.\d+)?)\s*%\s*(?:drug\s+)?overdose\s+(?:risk|chance)\s+reduction", re.I),
+    re.compile(r"overdose\s+(?:risk|chance)\s+by\s+(\d+(?:\.\d+)?)\s*%", re.I),
+]
+OVERDOSE_X_MIN_PERCENT = 30
+
+TORN_V1 = "https://api.torn.com"
+TORN_V2 = "https://api.torn.com/v2"
+TORN_UA = "ODInsurance/1.0"     # the default urllib UA gets 403
+TORN_COMMENT = "ODInsurance"
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DATA_DIR = os.environ.get("DATA_DIR") or os.environ.get("RAILWAY_VOLUME_MOUNT_PATH") or BASE_DIR
+DB_PATH = os.environ.get("DB_PATH") or os.path.join(DATA_DIR, "od_insurance_v2.db")
+OWNER_KEY_FILE = os.path.join(BASE_DIR, "owner_key.txt")
+
+STATUS_LABELS = {"active": "Active", "pending": "Pending payment", "expired": "Expired", "replaced": "Replaced",
+                 "claimed": "Claimed (max claims used)", "unpaid": "Unpaid", "rejected": "Rejected"}
+CLAIM_STATUS_LABELS = {"pending": "To pay", "needs_review": "Needs review", "paid": "Paid", "rejected": "Denied"}
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+log = logging.getLogger("od-insurance")
+app = Flask(__name__, static_folder=None)
+_poll_lock = threading.Lock()
+_od_lock = threading.RLock()
+_od_pass_lock = threading.Lock()   # one overdose pass at a time (poller vs. "check now")
+_last_poll = 0.0
+_last_od_poll = 0.0
+_bg_lock = threading.Lock()
+_bg_started = False
+_bg_lock_file = None
+_stats_api = "v2"              # switches to "v1" automatically if v2 personalstats stops working
+_ADMIN_SECRET = (os.environ.get("ADMIN_SECRET") or os.urandom(32).hex()).encode()
+
+class TornError(Exception):
+    pass
+
+class RateLimiter:
+    """Sliding-window limiter: at most `limit` calls per `window` seconds."""
+
+    def __init__(self, limit, window=60.0):
+        self.limit, self.window = limit, window
+        self.calls = collections.deque()
+        self.lock = threading.Lock()
+
+    def acquire(self, timeout=0.0):
+        deadline = time.monotonic() + max(0.0, timeout)
+        while True:
+            with self.lock:
+                now = time.monotonic()
+                while self.calls and now - self.calls[0] >= self.window:
+                    self.calls.popleft()
+                if len(self.calls) < self.limit:
+                    self.calls.append(now)
+                    return True
+                wait = self.window - (now - self.calls[0])
+            if time.monotonic() + wait > deadline:
+                return False
+            time.sleep(min(wait, 1.0) + 0.01)
+
+    def used(self):
+        with self.lock:
+            now = time.monotonic()
+            return sum(1 for t in self.calls if now - t < self.window)
+
+OWNER_LIMITER = RateLimiter(OWNER_BUDGET_PER_MIN)
+
+# ----------------------------------------------------------------------------- database
+def db():
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+def _add_columns(conn, table, columns):
+    cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+    for name, ddl in columns:
+        if name not in cols:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
+
+def init_db():
+    """Create tables, and migrate an existing od_insurance_v2.db in place (keeps old rows)."""
+    d = os.path.dirname(DB_PATH)
+    if d:
+        os.makedirs(d, exist_ok=True)
+    conn = db()
+    with conn:
+        conn.executescript("""
+            CREATE TABLE IF NOT EXISTS policies (
+                id             INTEGER PRIMARY KEY AUTOINCREMENT,
+                player_id      INTEGER NOT NULL,
+                player_name    TEXT,
+                policy_type    TEXT NOT NULL,
+                message        TEXT NOT NULL,
+                premium        INTEGER NOT NULL,            -- Xanax amount
+                xanax_sent     INTEGER NOT NULL,
+                created_at     INTEGER NOT NULL,            -- unix seconds
+                end_time       INTEGER NOT NULL DEFAULT 0,  -- 0 until paid
+                max_claims     INTEGER NOT NULL,
+                claims_used    INTEGER NOT NULL DEFAULT 0,
+                replaced       INTEGER NOT NULL DEFAULT 0,
+                has_overdose_x INTEGER NOT NULL DEFAULT 0   -- verified server-side
+            );
+            CREATE INDEX IF NOT EXISTS idx_pol_player ON policies(player_id);
+            CREATE TABLE IF NOT EXISTS claims (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                policy_id  INTEGER NOT NULL REFERENCES policies(id),
+                player_id  INTEGER NOT NULL,
+                event_text TEXT NOT NULL,
+                status     TEXT NOT NULL DEFAULT 'pending',
+                created_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS settings (
+                key   TEXT PRIMARY KEY,
+                value TEXT
+            );
+            CREATE TABLE IF NOT EXISTS processed_events (
+                event_id     TEXT PRIMARY KEY,
+                policy_id    INTEGER NOT NULL,
+                event_time   INTEGER NOT NULL,
+                event_text   TEXT,
+                processed_at INTEGER NOT NULL
+            );
+            -- last seen public drug counters per player (owner-key personalstats)
+            CREATE TABLE IF NOT EXISTS od_trackers (
+                player_id  INTEGER PRIMARY KEY,
+                overdoses  INTEGER NOT NULL,
+                xanax      INTEGER, ecstasy INTEGER, lsd INTEGER, vicodin INTEGER, total INTEGER,
+                checked_at INTEGER NOT NULL,
+                source     TEXT
+            );
+            -- Immutable per-policy purchase baseline (total overdoses + taken counters for covered drugs).
+            -- Torn exposes only one total overdose counter (overdosed/overdoses), not per-drug overdoses;
+            -- 'per drug' means that total plus the drug's taken counter (xantaken, exttaken, lsdtaken, victaken).
+            CREATE TABLE IF NOT EXISTS policy_snapshots (
+                policy_id     INTEGER PRIMARY KEY REFERENCES policies(id),
+                overdoses     INTEGER NOT NULL,
+                xanax         INTEGER,
+                ecstasy       INTEGER,
+                lsd           INTEGER,
+                vicodin       INTEGER,
+                total         INTEGER,
+                snapped_at    INTEGER NOT NULL,
+                source        TEXT,          -- activation (official) / registration (fallback) / poll
+                covered_drugs TEXT           -- JSON list of policy drug ids
+            );
+            -- one row per overdose counter increment: guarantees an overdose is never filed twice
+            CREATE TABLE IF NOT EXISTS overdoses (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                player_id    INTEGER NOT NULL,
+                od_count     INTEGER NOT NULL,     -- the player's overdose counter after this overdose
+                window_start INTEGER NOT NULL,     -- happened after this time ...
+                window_end   INTEGER NOT NULL,     -- ... and no later than this time
+                drug         TEXT,
+                outcome      TEXT,                 -- claim_filed / needs_review / not_covered / max_claims / unverified
+                claim_id     INTEGER,
+                policy_id    INTEGER,
+                note         TEXT,
+                detected_at  INTEGER NOT NULL,
+                UNIQUE (player_id, od_count)
+            );
+            -- Xanax (or OD-message items) received that matched no pending policy
+            CREATE TABLE IF NOT EXISTS unmatched_payments (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_id    TEXT NOT NULL UNIQUE,
+                sender_id   INTEGER,
+                sender_name TEXT,
+                item        TEXT,
+                qty         INTEGER,
+                message     TEXT,
+                event_time  INTEGER NOT NULL,
+                raw_text    TEXT,
+                reason      TEXT,
+                status      TEXT NOT NULL DEFAULT 'open',   -- open / refunded / ignored
+                note        TEXT,
+                created_at  INTEGER NOT NULL,
+                resolved_at INTEGER
+            );
+        """)
+        _add_columns(conn, "policies", [
+            ("status", "TEXT"), ("paid_at", "INTEGER"), ("duration_hours", "INTEGER"), ("note", "TEXT"),
+            ("has_overdose_x", "INTEGER NOT NULL DEFAULT 0"), ("test_mode", "INTEGER NOT NULL DEFAULT 0"),
+            ("refund_status", "TEXT"), ("refunded_at", "INTEGER"),
+            ("faction_id", "INTEGER"), ("faction_name", "TEXT"), ("odx_detected_at", "INTEGER")])

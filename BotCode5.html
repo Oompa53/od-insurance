@@ -1,0 +1,268 @@
+    """For active policies that still have no baseline, record one (prev counters if we have them)."""
+    rows = conn.execute("""SELECT id FROM policies WHERE player_id = ? AND status = 'active'
+                           AND paid_at IS NOT NULL AND id NOT IN (SELECT policy_id FROM policy_snapshots)""",
+                        (player_id,)).fetchall()
+    src_stats, source = (prev, "poll-prev") if prev is not None else (current, "poll")
+    if src_stats is None:
+        return
+    for r in rows:
+        save_policy_snapshot(conn, r["id"], src_stats, (prev["checked_at"] if prev and "checked_at" in prev.keys() else now)
+                             if prev is not None else now, source)
+
+def read_fresh_stats(player_id, now, stats=None):
+    """Return (stats, error). Reuse a fetch from the last minute; otherwise call Torn with the owner key."""
+    if stats:
+        return _counters_from(stats), None
+    conn = db()
+    try:
+        tr = conn.execute("SELECT * FROM od_trackers WHERE player_id = ?", (player_id,)).fetchone()
+    finally:
+        conn.close()
+    if tr and now - tr["checked_at"] <= STATS_FRESH_SECONDS:
+        c = _counters_from(tr)
+        c["checked_at"] = tr["checked_at"]
+        c["source"] = tr["source"] or "cache"
+        return c, None
+    key = load_owner_key()
+    if not key:
+        return None, "could not verify"
+    try:
+        fetched = fetch_drug_stats(player_id, key, budget_timeout=10)
+        c = _counters_from(fetched)
+        c["checked_at"] = now
+        c["source"] = fetched.get("source")
+        return c, None
+    except TornError:
+        return None, "could not verify"
+
+def prior_claim_count(conn, policy_id, exclude_id=None):
+    return conn.execute("""SELECT COUNT(*) FROM claims WHERE policy_id = ? AND status != 'rejected' AND id != ?""",
+                        (policy_id, exclude_id or -1)).fetchone()[0]
+
+def verify_claim_counters(conn, policy, drug, now, stats=None, exclude_claim_id=None, fetch_error=None):
+    """Compare current public counters to the policy's purchase baseline.
+
+    Confirmed only if (current overdoses - baseline overdoses) > non-rejected claims already on the
+    policy, AND the taken counter for `drug` has risen since the baseline. Torn has no per-drug
+    overdose counter, so both signals together stand in for a per-drug overdose.
+
+    Returns (verdict, info) where verdict is 'confirmed', 'unconfirmed', or 'could_not_verify'.
+    """
+    snap = conn.execute("SELECT * FROM policy_snapshots WHERE policy_id = ?", (policy["id"],)).fetchone()
+    baseline = _counters_from(snap)
+    if baseline:
+        baseline["snapped_at"] = snap["snapped_at"]
+        baseline["source"] = snap["source"]
+        baseline["covered_drugs"] = json.loads(snap["covered_drugs"] or "[]")
+    current, err = (stats, fetch_error)
+    if current is not None and not isinstance(current, dict):
+        current = _counters_from(current)
+    if current is None and not err:
+        current, err = read_fresh_stats(policy["player_id"], now, None)
+    elif current is not None:
+        current = _counters_from(current)
+    prior = prior_claim_count(conn, policy["id"], exclude_claim_id)
+    covered = sorted(POLICY_DRUGS.get(policy["policy_type"], ()))
+    info = {"verdict": None, "reason": None, "baseline": baseline, "current": current,
+            "od_delta": None, "drug_delta": None, "prior_claims": prior, "drug": drug,
+            "covered_drugs": covered}
+    if err or current is None:
+        info["verdict"] = "could_not_verify"
+        info["reason"] = "could not verify"
+        return info["verdict"], info
+    if baseline is None or baseline.get("overdoses") is None:
+        info["verdict"] = "could_not_verify"
+        info["reason"] = "could not verify (no purchase snapshot)"
+        return info["verdict"], info
+    od_delta = current["overdoses"] - baseline["overdoses"]
+    info["od_delta"] = od_delta
+    if drug:
+        b_d, c_d = baseline.get(drug), current.get(drug)
+        if b_d is None or c_d is None:
+            info["verdict"] = "could_not_verify"
+            info["reason"] = f"could not verify (no {DRUG_DISPLAY.get(drug, drug)} taken counter)"
+            return info["verdict"], info
+        info["drug_delta"] = c_d - b_d
+    if od_delta <= prior:
+        info["verdict"] = "unconfirmed"
+        info["reason"] = (f"no new overdose since purchase (overdoses {baseline['overdoses']}→{current['overdoses']}, "
+                          f"{prior} claim(s) already filed)")
+        return info["verdict"], info
+    if not drug:
+        info["verdict"] = "unconfirmed"
+        info["reason"] = "drug unclear; cannot confirm a per-drug taken increase"
+        return info["verdict"], info
+    if info["drug_delta"] <= 0:
+        info["verdict"] = "unconfirmed"
+        name = DRUG_DISPLAY.get(drug, drug)
+        info["reason"] = (f"overdose count rose, but the {name} taken counter did not rise since purchase "
+                          f"({name} {baseline.get(drug)}→{current.get(drug)})")
+        return info["verdict"], info
+    if drug not in covered:
+        info["verdict"] = "unconfirmed"
+        info["reason"] = f"this policy does not cover {DRUG_DISPLAY.get(drug, drug)}"
+        return info["verdict"], info
+    info["verdict"] = "confirmed"
+    name = DRUG_DISPLAY.get(drug, drug)
+    info["reason"] = (f"confirmed: overdoses {baseline['overdoses']}→{current['overdoses']} "
+                      f"(delta {od_delta}, {prior} prior claim(s)); {name} taken "
+                      f"{baseline.get(drug)}→{current.get(drug)}")
+    return info["verdict"], info
+
+def format_verification(info):
+    if not info:
+        return ""
+    verdict = info.get("verdict") or ""
+    label = {"confirmed": "Confirmed", "unconfirmed": "Needs review", "could_not_verify": "Could not verify"}.get(verdict, verdict)
+    reason = info.get("reason") or ""
+    return f"{label}: {reason}" if reason else label
+
+def _apply_verification(status, note, verdict, info):
+    """Never auto-pay. Unconfirmed / unverifiable claims are sent to review; confirmed may stay 'pending'."""
+    extra = info.get("reason") if info else None
+    if verdict != "confirmed" and status == "pending":
+        status = "needs_review"
+    if extra and extra not in (note or ""):
+        note = f"{note} {extra}".strip() if note else extra
+    return status, note
+
+def snapshot_after_activation(policy_ids):
+    """Fetch current counters and store an official activation baseline for each newly activated policy."""
+    ids = [int(x) for x in (policy_ids or []) if x]
+    if not ids:
+        return
+    conn = db()
+    try:
+        rows = conn.execute(f"SELECT id, player_id FROM policies WHERE status = 'active' AND id IN ({','.join('?' * len(ids))})",
+                            ids).fetchall()
+    finally:
+        conn.close()
+    by_player = {}
+    for r in rows:
+        by_player.setdefault(r["player_id"], []).append(r["id"])
+    now = int(time.time())
+    for player_id, pols in by_player.items():
+        stats, err = read_fresh_stats(player_id, now)
+        if stats is None:
+            log.warning("Activation snapshot for player %s failed: %s", player_id, err)
+            continue
+        prefetch_player_faction(player_id, now)
+        with _od_lock:
+            conn = db()
+            try:
+                with conn:
+                    for pol_id in pols:
+                        save_policy_snapshot(conn, pol_id, stats, now, "activation")
+                    od_check_player(conn, player_id, stats, now)
+            finally:
+                conn.close()
+
+def _file_claim(conn, policy, status, drug, od_count, t0, t1, now, note, stats=None):
+    """Create (or link to an existing manual) claim for one detected overdose. Returns claim id.
+    Runs the purchase-baseline counter check; never marks a claim paid."""
+    payout, breakdown = calc_payout(conn, policy, drug or next(iter(sorted(POLICY_DRUGS[policy["policy_type"]]))), now)
+    manual = conn.execute(
+        """SELECT * FROM claims WHERE policy_id = ? AND source = 'manual' AND od_count IS NULL
+           AND status IN ('needs_review', 'pending') ORDER BY id LIMIT 1""", (policy["id"],)).fetchone()
+    text = f"Automatic: overdose #{od_count} detected between {t0} and {t1} (unix time)"
+    exclude = manual["id"] if manual else None
+    verdict, info = verify_claim_counters(conn, policy, drug, now, stats=stats, exclude_claim_id=exclude)
+    status, note = _apply_verification(status, note, verdict, info)
+    fac, ferr = read_player_faction(policy["player_id"], now)
+    status, note, breakdown = apply_odx_check(status, note, breakdown, policy, faction=fac, fetch_error=ferr)
+    vjson = json.dumps(info)
+    if manual:  # the player already filed this overdose by hand: verify that claim instead of adding one
+        conn.execute("""UPDATE claims SET source = 'manual+auto', status = ?, drug = ?, od_count = ?, window_start = ?,
+                               od_time = ?, payout = ?, payout_json = ?, note = ?, manual_ack = 1,
+                               verify_verdict = ?, verify_json = ? WHERE id = ?""",
+                     (status, drug, od_count, t0, t1, payout, json.dumps(breakdown), note, verdict, vjson, manual["id"]))
+        return manual["id"]
+    cur = conn.execute(
+        """INSERT INTO claims (policy_id, player_id, event_text, status, created_at, source, drug, od_count,
+                               window_start, od_time, payout, payout_json, note, verify_verdict, verify_json)
+           VALUES (?, ?, ?, ?, ?, 'auto', ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (policy["id"], policy["player_id"], text, status, now, drug, od_count, t0, t1, payout,
+         json.dumps(breakdown), note, verdict, vjson))
+    conn.execute("UPDATE policies SET claims_used = claims_used + 1 WHERE id = ?", (policy["id"],))
+    return cur.lastrowid
+
+def classify_overdose(conn, player_id, od_count, drug, candidates, t0, t1, now, stats=None):
+    """Decide what one overdose (counter value od_count, happened in (t0, t1]) means.
+    Returns (outcome, claim_id, policy_id, note)."""
+    pols = conn.execute("""SELECT * FROM policies WHERE player_id = ? AND status = 'active' AND paid_at IS NOT NULL
+                           AND end_time > 0 AND paid_at < ? AND end_time > ? ORDER BY end_time, id""",
+                        (player_id, t1, t0)).fetchall()
+    if not pols:
+        return "not_covered", None, None, "No policy was active at that time."
+    full = [p for p in pols if p["paid_at"] <= t0 and p["end_time"] >= t1]
+    partial = [p for p in pols if p not in full]
+    has_slot = lambda p: p["claims_used"] < p["max_claims"]
+    covers = lambda p, d: d in POLICY_DRUGS[p["policy_type"]]
+    if not full and t0 < min(p["created_at"] for p in partial) - EVENT_SLACK:
+        return ("unverified", None, partial[0]["id"],
+                "No stats snapshot between registration and the start of coverage; the overdose may be older. "
+                "The player can file manually.")
+    if drug:
+        match = [p for p in full if covers(p, drug) and has_slot(p)]
+        if match:
+            p = match[0]
+            cid = _file_claim(conn, p, "pending", drug, od_count, t0, t1, now, f"Overdose on {drug} during coverage.", stats=stats)
+            return "claim_filed", cid, p["id"], f"Covered by {_policy_label(p)}."
+        match = [p for p in partial if covers(p, drug) and has_slot(p)]
+        if match:
+            p = match[0]
+            edge = "started" if p["paid_at"] > t0 else "ended"
+            note = (f"Overdose on {drug} between {t0} and {t1}; coverage {edge} inside that window, "
+                    "so it may not be covered.")
+            cid = _file_claim(conn, p, "needs_review", drug, od_count, t0, t1, now, note, stats=stats)
+            return "needs_review", cid, p["id"], note
+        if any(covers(p, drug) for p in pols):
+            return "max_claims", None, pols[0]["id"], f"Overdose on {drug}, but the policy has no claims left."
+        anyp = [p for p in full + partial if has_slot(p)]
+        if anyp:
+            p = anyp[0]
+            note = f"Overdose on {drug}, which {_policy_label(p)} does not cover."
+            cid = _file_claim(conn, p, "needs_review", drug if drug in DRUGS else "other", od_count, t0, t1, now, note, stats=stats)
+            return "needs_review", cid, p["id"], note
+        return "max_claims", None, pols[0]["id"], "Overdose detected, but no claims are left."
+    anyp = [p for p in full if has_slot(p)] + [p for p in partial if has_slot(p)]
+    anyp.sort(key=lambda p: (not any(covers(p, d) for d in candidates), p not in full))
+    if not anyp:
+        return "max_claims", None, pols[0]["id"], "Overdose detected, but no claims are left."
+    p = anyp[0]
+    what = ", ".join(candidates) if candidates else "no drug counter rose"
+    note = f"Drug unclear ({what}) for overdose between {t0} and {t1}."
+    if p not in full:
+        note += " Coverage started or ended inside that window."
+    cid = _file_claim(conn, p, "needs_review", None, od_count, t0, t1, now, note, stats=stats)
+    return "needs_review", cid, p["id"], note
+
+def od_check_player(conn, player_id, stats, now):
+    """Compare fresh counters with the last snapshot; file claims for new overdoses. Call inside a transaction.
+    Returns a list of (od_count, outcome, claim_id)."""
+    prev = conn.execute("SELECT * FROM od_trackers WHERE player_id = ?", (player_id,)).fetchone()
+    _seed_missing_snapshots(conn, player_id, prev, stats, now)
+    conn.execute("""INSERT OR REPLACE INTO od_trackers (player_id, overdoses, xanax, ecstasy, lsd, vicodin, total,
+                                                        checked_at, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                 (player_id, stats["overdoses"], stats.get("xanax"), stats.get("ecstasy"), stats.get("lsd"),
+                  stats.get("vicodin"), stats.get("total"), now, stats.get("source")))
+    if prev is None:
+        return []  # first snapshot = baseline
+    rises = stats["overdoses"] - prev["overdoses"]
+    if rises <= 0:
+        if rises < 0:
+            log.warning("Overdose counter for %s went down (%s -> %s); new baseline", player_id,
+                        prev["overdoses"], stats["overdoses"])
+        return []
+    deltas = {d: (stats.get(d) - prev[d]) if stats.get(d) is not None and prev[d] is not None else 0 for d in DRUGS}
+    candidates = [d for d in DRUGS if deltas[d] > 0]
+    if stats.get("total") is not None and prev["total"] is not None:
+        if (stats["total"] - prev["total"]) - sum(max(0, v) for v in deltas.values()) > 0:
+            candidates.append("other")
+    drug = candidates[0] if len(candidates) == 1 else None
+    t0, t1 = prev["checked_at"], now
+    results = []
+    for k in range(rises):
+        od_count = prev["overdoses"] + k + 1
+        cur = conn.execute("""INSERT OR IGNORE INTO overdoses (player_id, od_count, window_start, window_end, drug,
+                                     detected_at) VALUES (?, ?, ?, ?, ?, ?)""",

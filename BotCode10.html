@@ -1,0 +1,302 @@
+def admin_unmatched_action(item_id, action):
+    if action not in ("refunded", "ignored"):
+        return err("Not found", 404)
+    return _admin_action(action_unmatched, item_id, action, (json_body() or {}).get("note"))
+
+@app.post("/api/admin/refunds/<int:policy_id>/refunded")
+def admin_refund_action(policy_id):
+    return _admin_action(action_refund_policy, policy_id)
+
+@app.post("/api/admin/check-now")
+def admin_check_now():
+    problem = require_owner()
+    if problem:
+        return problem
+    activated = poll_once(blocking=False, overdoses=False)
+    threading.Thread(target=poll_overdoses, daemon=True).start()
+    return jsonify({"success": True, "activated": activated,
+                    "message": "Payment check done; overdose check started."})
+
+@app.get("/api/loyalty/<player_id>")
+def loyalty(player_id):
+    pid = to_int(player_id)
+    clean, bonus = 0, 0
+    if pid is not None:
+        conn = db()
+        clean, bonus = loyalty_at(conn, pid, int(time.time()))
+        conn.close()
+    return jsonify({"clean_policies_90d": clean, "bonus_xanax": bonus})
+
+@app.get("/api/history/<player_id>")
+def history(player_id):
+    """Bare JSON array (the page uses history.length / history.map). Newest first."""
+    pid = to_int(player_id)
+    if pid is None:
+        return jsonify([])
+    conn = db()
+    has_pending = conn.execute("SELECT 1 FROM policies WHERE player_id = ? AND status = 'pending' LIMIT 1",
+                               (pid,)).fetchone()
+    conn.close()
+    if has_pending and load_owner_key() and time.time() - _last_poll >= ON_DEMAND_MIN_GAP:
+        poll_once(blocking=False, overdoses=False)  # on-demand payment check, rate limited
+    now = int(time.time())
+    conn = db()
+    rows = conn.execute("SELECT * FROM policies WHERE player_id = ? ORDER BY id DESC", (pid,)).fetchall()
+    conn.close()
+    out = []
+    for r in rows:
+        st = status_of(r, now)
+        out.append({
+            "id": r["id"], "policy_type": r["policy_type"], "message": r["message"],
+            "premium": r["premium"], "xanax_sent": r["xanax_sent"],
+            "created_at": r["created_at"], "paid_at": r["paid_at"], "end_time": r["end_time"] or None,
+            "max_claims": r["max_claims"], "claims_used": r["claims_used"],
+            "has_overdose_x": bool(r["has_overdose_x"]),
+            "status": st, "status_label": STATUS_LABELS.get(st, st.title()), "note": r["note"],
+            "active": int(st == "active"), "claimable": int(bool(claimable(r, now))),
+        })
+    return jsonify(out)
+
+@app.post("/api/register")
+def register():
+    """Create a policy. Normal players: status 'pending' until the Xanax payment is seen.
+    OompaX with test_mode: instantly active (Test Purchase)."""
+    data = json_body()
+    if data is None:
+        return err("Request body must be JSON.")
+    policy_type = data.get("policy_type")
+    cfg = POLICIES.get(policy_type)
+    if cfg is None:
+        return err(f"Unknown policy type. Valid: {', '.join(POLICIES)}.")
+    if str(data.get("message", "")).strip() != cfg["message"]:
+        return err(f"Wrong message. Required message: {cfg['message']}")
+    premium = to_int(data.get("premium"))
+    allowed = [cfg["base"] * m for m in cfg["mults"]]
+    if premium not in allowed:
+        return err(f"Invalid Xanax amount for {policy_type}. Allowed: {', '.join(map(str, allowed))}.")
+    if "xanax_sent" in data and to_int(data.get("xanax_sent")) != premium:
+        return err("xanax_sent must equal premium.")
+    player_id = to_int(data.get("player_id"))
+    if player_id is None or player_id <= 0:
+        return err("Invalid player_id.")
+    test_mode = bool(data.get("test_mode")) and player_id == OWNER_ID
+    conn = db()
+    sales_open, pause_message = get_sales(conn)
+    conn.close()
+    if not sales_open and not test_mode:  # owner's Test Purchase still works while paused
+        return err(pause_message, 503)
+    try:
+        key_player, name, odx, faction = torn_user(data.get("api_key"))  # raw key is never stored
+    except TornError as e:
+        return err(str(e))
+    if key_player != player_id:
+        return err("API key does not belong to this player.", 403)
+    fac_id, fac_name = faction if faction else (None, None)
+
+    now = int(time.time())
+    conn = db()
+    try:
+        with conn:
+            problem = check_rules(conn, player_id, policy_type, now)
+            if problem:
+                return err(problem, 409)
+            cur = conn.execute(
+                """INSERT INTO policies (player_id, player_name, policy_type, message, premium, xanax_sent,
+                                         created_at, end_time, max_claims, has_overdose_x, status, duration_hours,
+                                         test_mode, faction_id, faction_name, odx_detected_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'pending', ?, ?, ?, ?, ?)""",
+                (player_id, name, policy_type, cfg["message"], premium, premium, now,
+                 cfg["max_claims"], int(odx), cfg["hours"], int(test_mode),
+                 fac_id, fac_name, now if odx else None))
+            policy_id = cur.lastrowid
+            if test_mode:
+                row = conn.execute("SELECT * FROM policies WHERE id = ?", (policy_id,)).fetchone()
+                activate(conn, row, now, now)
+            row = conn.execute("SELECT * FROM policies WHERE id = ?", (policy_id,)).fetchone()
+    finally:
+        conn.close()
+    # Purchase baseline + rolling tracker: snapshot the player's public counters now (owner key, best effort).
+    try:
+        src = "activation" if status_of(row, now) == "active" else "registration"
+        snapshot_player(player_id, budget_timeout=0, purchase_policy_id=policy_id, purchase_source=src)
+    except Exception:
+        log.exception("Registration snapshot failed")
+    return jsonify({"success": True, "policy_id": policy_id, "policy_type": policy_type,
+                    "status": status_of(row, now), "required_message": cfg["message"], "premium_xanax": premium,
+                    "send_to": f"OompaX [{OWNER_ID}]", "pay_within_hours": PENDING_TTL // 3600,
+                    "has_overdose_x": odx, "end_time": row["end_time"] or None, "max_claims": cfg["max_claims"]})
+
+def file_manual_claim(conn, policy, event_text, now, stats=None, fetch_error=None, faction=None, faction_error=None):
+    """Core of POST /api/claim/manual. Call inside a transaction. Returns
+    ('already', claim_id, message) | ('ok', claim_id, message) | ('error', message, http_status).
+
+    `now` and `stats` are injectable so tests can use the real November 2026 event strings.
+    """
+    events = parse_overdose_events(event_text)
+    if not events:
+        return "error", NOT_AN_OD_EVENT, 400
+    parsed = choose_overdose_event(events, policy, now)
+    auto = find_matching_auto_claim(conn, policy["id"], parsed, now)
+    if auto:  # this overdose was already filed automatically: link, don't count it twice
+        updates = ["manual_ack = 1", "manual_text = ?"]
+        args = [event_text[:5000]]
+        if parsed.get("od_time") and (not auto["od_time"] or auto["window_start"]):
+            updates.append("od_time = ?")
+            args.append(parsed["od_time"])
+        if parsed.get("drug") and not auto["drug"]:
+            updates.append("drug = ?")
+            args.append(parsed["drug"])
+        args.append(auto["id"])
+        conn.execute(f"UPDATE claims SET {', '.join(updates)} WHERE id = ?", args)
+        return ("already", auto["id"],
+                f"Claim #{auto['id']} for this overdose was already filed automatically. "
+                "Payouts are sent within 8 hours.")
+    ok, problem = assess_manual_claim(policy, parsed, now)
+    if not ok:
+        return "error", problem, 409
+    if not claimable(policy, now):
+        return "error", "This policy is not active or has no claims left.", 409
+    drug = parsed.get("drug") or ("xanax" if policy["policy_type"] in XANAX_TYPES else policy["policy_type"])
+    display = DRUG_DISPLAY.get(drug, parsed.get("item") or drug)
+    if parsed.get("od_time"):
+        note = f"Manual claim: overdose on {display} at {format_tct(parsed['od_time'])} TCT."
+    else:
+        note = f"Manual claim: overdose on {display} (no time in the pasted event)."
+        if policy["end_time"] and policy["end_time"] <= now:
+            note += " Filed after coverage ended."
+    at = parsed.get("od_time") or now
+    payout, breakdown = calc_payout(conn, policy, drug, at)
+    # Confirm only when counters support the claim AND the event has a time inside coverage.
+    # No timestamp: still saved, but as needs_review (the time cannot be verified).
+    # Counters that don't support the claim, or a failed fetch: also needs_review. Never auto-pay.
+    verdict, info = verify_claim_counters(conn, policy, drug, now, stats=stats, fetch_error=fetch_error)
+    if parsed.get("od_time") and verdict == "confirmed":
+        status = "pending"
+    else:
+        status = "needs_review"
+        if parsed.get("od_time") is None and verdict == "confirmed":
+            info = dict(info)
+            info["reason"] = (info.get("reason") or "") + "; no time in the pasted event, so this still needs review"
+    status, note = _apply_verification(status, note, verdict, info)
+    if faction is None and faction_error is None:
+        faction, faction_error = read_player_faction(policy["player_id"], now)
+    status, note, breakdown = apply_odx_check(status, note, breakdown, policy, faction=faction, fetch_error=faction_error)
+    cur = conn.execute(
+        """INSERT INTO claims (policy_id, player_id, event_text, status, created_at, source, drug,
+                               od_time, payout, payout_json, note, verify_verdict, verify_json)
+           VALUES (?, ?, ?, ?, ?, 'manual', ?, ?, ?, ?, ?, ?, ?)""",
+        (policy["id"], policy["player_id"], event_text[:5000], status, now, drug, parsed.get("od_time"),
+         payout, json.dumps(breakdown), note, verdict, json.dumps(info)))
+    conn.execute("UPDATE policies SET claims_used = claims_used + 1 WHERE id = ?", (policy["id"],))
+    return "ok", cur.lastrowid, f"Claim #{cur.lastrowid} submitted. Payouts are sent within 8 hours."
+
+@app.post("/api/claim/manual")
+def manual_claim():
+    """Body: {api_key, policy_id, event_text}. The paste must be a Torn overdose event.
+    Parsed drug, time and payout are stored for the owner; counters are checked against the
+    purchase baseline. Already auto-filed overdoses are linked, not double-counted."""
+    data = json_body()
+    if data is None:
+        return err("Request body must be JSON.")
+    policy_id = to_int(data.get("policy_id"))
+    if policy_id is None:
+        return err("Please select an active policy.")
+    event_text = str(data.get("event_text") or "").strip()
+    if not event_text:
+        return err("Please paste your overdose event.")
+    try:
+        player_id, _, *_ = torn_user(data.get("api_key"))
+    except TornError as e:
+        return err(str(e))
+
+    now = int(time.time())
+    conn = db()
+    try:
+        row = conn.execute("SELECT * FROM policies WHERE id = ?", (policy_id,)).fetchone()
+        if row is None or row["player_id"] != player_id:
+            return err("Policy not found for this player.", 404)
+        # Fetch counters (and faction, if needed) before the write transaction so a slow Torn
+        # call doesn't hold the DB lock.
+        stats, fetch_error = read_fresh_stats(player_id, now)
+        prefetch_player_faction(player_id, now)
+        with conn:
+            kind, a, b = file_manual_claim(conn, row, event_text, now, stats=stats, fetch_error=fetch_error)
+    finally:
+        conn.close()
+    if kind == "error":
+        return err(a, b)
+    if kind == "already":
+        return jsonify({"success": True, "claim_id": a, "already_filed": True, "message": b})
+    return jsonify({"success": True, "claim_id": a, "message": b})
+
+# ----------------------------------------------------------------------------- CLI
+def cli_confirm(policy_id):
+    """Owner fallback: mark a pending/unpaid policy as paid now."""
+    now = int(time.time())
+    conn = db()
+    try:
+        with conn:
+            row = conn.execute("SELECT * FROM policies WHERE id = ?", (policy_id,)).fetchone()
+            if row is None:
+                print(f"No policy with id {policy_id}.")
+                return 1
+            if row["status"] not in ("pending", "unpaid", "rejected"):
+                print(f"Policy {policy_id} is '{status_of(row, now)}', not awaiting payment.")
+                return 1
+            ok, msg = activate(conn, row, now, now)
+    finally:
+        conn.close()
+    if ok:
+        try:
+            snapshot_after_activation([policy_id])
+        except Exception:
+            log.exception("Activation snapshot failed")
+    print(f"Policy {policy_id} ({row['policy_type']}, player {row['player_id']}): "
+          + ("activated." if ok else f"NOT activated: {msg}"))
+    return 0 if ok else 1
+
+def cli_sales(arg):
+    conn = db()
+    with conn:
+        if arg in ("on", "off"):
+            set_sales(conn, arg == "on")
+        sales_open, message = get_sales(conn)
+    conn.close()
+    print("Sales are " + ("ON (open)." if sales_open else f"OFF (paused). Message: {message}"))
+    return 0
+
+def _ts(t):
+    return time.strftime("%Y-%m-%d %H:%M", time.gmtime(t)) + " TCT" if t else "-"
+
+def cli_owner(args):
+    """Owner lists and actions from the terminal. Returns an exit code."""
+    cmd, rest = args[0], args[1:]
+    now = int(time.time())
+    conn = db()
+    try:
+        if cmd == "summary":
+            for k, v in summary(conn, now).items():
+                print(f"{k:24} {_ts(v) if k.startswith('last_') else v}")
+            return 0
+        if cmd == "claims":
+            rows = list_claims(conn, "all" if rest[:1] == ["all"] else "open")
+            print(f"{len(rows)} claim(s)" + ("" if rest[:1] == ["all"] else " to pay or review"))
+            for c in rows:
+                print(f"#{c['id']:<5} {c['status_label']:13} {c['player_name'] or '?'} [{c['player_id']}] "
+                      f"{c['policy_type']} #{c['policy_id']} drug={c['drug'] or '?'} OD {_ts(c['od_time'])} "
+                      f"payout={c['payout'] if c['payout'] is not None else '?'} ({c['source']})")
+                if c["payout_breakdown"]:
+                    print(f"       {c['payout_breakdown'].get('formula', '')}")
+                if c.get("verification"):
+                    print(f"       {c['verification']}")
+                if c.get("odx_summary"):
+                    print(f"       {c['odx_summary']}")
+                if c.get("send_line"):
+                    print(f"       {c['send_line']}")
+                    print(f"       {c['send_url']}")
+                if c["note"]:
+                    print(f"       {c['note']}")
+                print(f"       {c['profile_url']}")
+            return 0
+        if cmd == "unmatched":
+            rows = list_unmatched(conn, "all" if rest[:1] == ["all"] else "open")

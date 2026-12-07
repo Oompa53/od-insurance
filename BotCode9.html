@@ -1,0 +1,351 @@
+            key = {"--from": "from", "--to": "to", "--csv": None, "--q": "q", "--type": "policy_type",
+                   "--status": "policy_status", "--claim-status": "claim_status",
+                   "--date-field": "date_field", "--period": "period", "--which": "which",
+                   "--limit": "limit", "--offset": "offset"}[tok]
+            if tok == "--csv":
+                csv_path = val
+            else:
+                src[key] = val
+        elif tok.startswith("--") and "=" in tok:
+            k, val = tok.split("=", 1)
+            rest = [k, val] + rest
+        else:
+            raise FilterError(f"Unknown argument {tok!r}.")
+    return name, parse_admin_filters(src), csv_path
+
+def format_report_text(report):
+    cols = report["columns"]
+    lines = [f"{report['title']} ({report['name']})  {report.get('count', len(report['rows']))} row(s)"]
+    if report.get("description"):
+        lines.append(report["description"])
+    lines.append("\t".join(cols))
+    for row in report["rows"]:
+        lines.append("\t".join("" if row.get(c) is None else str(row.get(c)) for c in cols))
+    if report.get("totals"):
+        lines.append("totals: " + ", ".join(f"{k}={v}" for k, v in report["totals"].items()))
+    return "\n".join(lines) + "\n"
+
+def action_pay_claim(conn, claim_id, now):
+    r = conn.execute("SELECT * FROM claims WHERE id = ?", (claim_id,)).fetchone()
+    if r is None:
+        return False, "Claim not found."
+    if r["status"] != "pending":
+        return False, f"Claim #{claim_id} is '{r['status']}'; only claims to pay can be marked paid."
+    conn.execute("UPDATE claims SET status = 'paid', paid_at = ? WHERE id = ?", (now, claim_id))
+    name = conn.execute("SELECT player_name FROM policies WHERE id = ?", (r["policy_id"],)).fetchone()
+    info = send_xanax_info(r["player_id"], name["player_name"] if name else None, r["payout"])
+    return True, f"Claim #{claim_id} marked paid ({r['payout']} Xanax). {info['send_line']}\n{info['send_url']}"
+
+def action_reject_claim(conn, claim_id, reason, now):
+    reason = str(reason or "").strip()[:300]
+    if not reason:
+        return False, "A reason is required."
+    r = conn.execute("SELECT * FROM claims WHERE id = ?", (claim_id,)).fetchone()
+    if r is None:
+        return False, "Claim not found."
+    if r["status"] not in ("pending", "needs_review"):
+        return False, f"Claim #{claim_id} is '{r['status']}' and can't be denied."
+    conn.execute("UPDATE claims SET status = 'rejected', reason = ?, reviewed_at = ? WHERE id = ?",
+                 (reason, now, claim_id))
+    # a rejected claim gives the policy its claim back
+    conn.execute("UPDATE policies SET claims_used = MAX(0, claims_used - 1) WHERE id = ?", (r["policy_id"],))
+    return True, f"Claim #{claim_id} denied."
+
+def action_approve_claim(conn, claim_id, now, drug=None, payout=None, odx=None):
+    r = conn.execute("SELECT * FROM claims WHERE id = ?", (claim_id,)).fetchone()
+    if r is None:
+        return False, "Claim not found."
+    if r["status"] != "needs_review":
+        return False, f"Claim #{claim_id} is '{r['status']}'; only claims needing review can be approved."
+    pol = conn.execute("SELECT * FROM policies WHERE id = ?", (r["policy_id"],)).fetchone()
+    drug = (str(drug).strip().lower() or None) if drug else (r["drug"] or None)
+    if drug and drug not in CLAIM_DRUGS:
+        return False, f"Unknown drug. Use one of: {', '.join(CLAIM_DRUGS)}."
+    if not drug:
+        drug = "xanax" if pol["policy_type"] in XANAX_TYPES else pol["policy_type"]
+    try:
+        odx_flag = parse_odx_flag(odx)
+    except ValueError as e:
+        return False, str(e)
+    total, breakdown = calc_payout(conn, pol, drug, r["created_at"], odx=odx_flag)
+    if payout is not None:
+        p = to_int(payout)
+        if p is None or p < 0:
+            return False, "Payout override must be a whole number of Xanax."
+        breakdown["override"] = p
+        breakdown["calculated_total"] = total
+        total = breakdown["total"] = p
+    conn.execute("""UPDATE claims SET status = 'pending', drug = ?, payout = ?, payout_json = ?, reviewed_at = ?
+                    WHERE id = ?""", (drug, total, json.dumps(breakdown), now, claim_id))
+    return True, f"Claim #{claim_id} approved: {total} Xanax to pay."
+
+def action_unmatched(conn, item_id, new_status, note, now):
+    r = conn.execute("SELECT * FROM unmatched_payments WHERE id = ?", (item_id,)).fetchone()
+    if r is None:
+        return False, "Unmatched payment not found."
+    if r["status"] != "open":
+        return False, f"Unmatched payment #{item_id} is already '{r['status']}'."
+    conn.execute("UPDATE unmatched_payments SET status = ?, note = ?, resolved_at = ? WHERE id = ?",
+                 (new_status, (str(note or "").strip()[:300] or None), now, item_id))
+    return True, f"Unmatched payment #{item_id} marked {new_status}."
+
+def action_refund_policy(conn, policy_id, now):
+    r = conn.execute("SELECT * FROM policies WHERE id = ?", (policy_id,)).fetchone()
+    if r is None:
+        return False, "Policy not found."
+    if r["status"] != "rejected" or r["refund_status"]:
+        return False, f"Policy #{policy_id} is not a rejected policy awaiting a refund."
+    conn.execute("UPDATE policies SET refund_status = 'refunded', refunded_at = ? WHERE id = ?", (now, policy_id))
+    return True, f"Policy #{policy_id} marked refunded ({r['premium']} Xanax)."
+
+# ----------------------------------------------------------------------------- HTTP helpers
+def err(message, status=400):
+    return jsonify({"error": message}), status
+
+def to_int(value):
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+
+def json_body():
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else None
+
+def make_admin_token(player_id, now=None):
+    exp = int(now or time.time()) + ADMIN_TOKEN_TTL
+    msg = f"{player_id}.{exp}"
+    sig = hmac.new(_ADMIN_SECRET, msg.encode(), hashlib.sha256).hexdigest()
+    return f"{msg}.{sig}", exp
+
+def verify_admin_token(token):
+    try:
+        pid, exp, sig = str(token).split(".")
+        good = hmac.new(_ADMIN_SECRET, f"{pid}.{exp}".encode(), hashlib.sha256).hexdigest()
+        if hmac.compare_digest(sig, good) and int(exp) > time.time() and int(pid) == OWNER_ID:
+            return int(pid)
+    except (ValueError, TypeError):
+        pass
+    return None
+
+def require_owner():
+    """Owner check for admin routes: a signed session token (Authorization: Bearer ...), or the owner's
+    Torn key in the JSON body (verified with Torn, never stored). Returns None if OK, else an error response."""
+    auth = request.headers.get("Authorization", "")
+    token = auth[7:].strip() if auth.lower().startswith("bearer ") else request.headers.get("X-Admin-Token")
+    if token:
+        if verify_admin_token(token):
+            return None
+        return err("Owner session expired. Validate your API key again.", 401)
+    data = json_body() or {}
+    if not data.get("api_key"):
+        return err("Owner authentication required.", 401)
+    try:
+        player_id, _, *_ = torn_user(data.get("api_key"))
+    except TornError as e:
+        return err(str(e))
+    if player_id != OWNER_ID:
+        return err("Only the owner can do this.", 403)
+    return None
+
+@app.after_request
+def cors(resp):
+    resp.headers["Access-Control-Allow-Origin"] = "*"
+    resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+    resp.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
+    return resp
+
+@app.errorhandler(404)
+def not_found(_e):
+    return err("Not found", 404)
+
+@app.errorhandler(405)
+def bad_method(_e):
+    return err("Method not allowed", 405)
+
+@app.errorhandler(500)
+def server_error(_e):
+    return err("Internal server error", 500)
+
+# ----------------------------------------------------------------------------- routes
+@app.get("/")
+def index():
+    return send_from_directory(BASE_DIR, "index.html")
+
+def public_api_base():
+    v = os.environ.get("PUBLIC_API_BASE", "").strip().rstrip("/")
+    return v if re.match(r"^https?://[^\s\"'<>]+$", v) else ""
+
+@app.get("/config.js")
+def config_js():
+    """Optional API_BASE override for the page (env PUBLIC_API_BASE). Empty = same origin as the page."""
+    body = "window.OD_CONFIG = " + json.dumps({"apiBase": public_api_base()}) + ";\n"
+    return Response(body, mimetype="application/javascript", headers={"Cache-Control": "no-store"})
+
+@app.get("/healthz")
+def healthz():
+    try:
+        conn = db()
+        conn.execute("SELECT 1").fetchone()
+        conn.close()
+        ok = True
+    except sqlite3.Error:
+        ok = False
+    return jsonify({"ok": ok, "poller_running": _bg_started, "owner_key_configured": bool(load_owner_key()),
+                    "last_payment_check": int(_last_poll) or None, "last_overdose_check": int(_last_od_poll) or None,
+                    "stats_api": _stats_api}), (200 if ok else 503)
+
+@app.get("/api/status")
+def sales_status():
+    conn = db()
+    sales_open, message = get_sales(conn)
+    conn.close()
+    return jsonify({"sales_open": sales_open, "message": "" if sales_open else message})
+
+@app.post("/api/admin/sales")
+def admin_sales():
+    """Owner-only sales switch. Body: {api_key, sales_open: bool, message?} (or an owner session token)."""
+    data = json_body()
+    if data is None:
+        return err("Request body must be JSON.")
+    if not isinstance(data.get("sales_open"), bool):
+        return err("sales_open must be true or false.")
+    problem = require_owner()  # key is never stored or logged
+    if problem:
+        if problem[1] == 403:
+            return err("Only the owner can change sales.", 403)
+        return problem
+    conn = db()
+    with conn:
+        set_sales(conn, data["sales_open"], data.get("message"))
+        sales_open, message = get_sales(conn)
+    conn.close()
+    log.info("Sales turned %s from the page", "ON" if sales_open else "OFF")
+    return jsonify({"success": True, "sales_open": sales_open, "message": "" if sales_open else message})
+
+@app.post("/api/admin/login")
+def admin_login():
+    """Body: {api_key}. Verifies the key belongs to OompaX with Torn and returns a 30-minute session token."""
+    data = json_body()
+    if data is None or not data.get("api_key"):
+        return err("api_key is required.")
+    try:
+        player_id, _, *_ = torn_user(data.get("api_key"))
+    except TornError as e:
+        return err(str(e))
+    if player_id != OWNER_ID:
+        return err("Only the owner can open the dashboard.", 403)
+    token, exp = make_admin_token(player_id)
+    return jsonify({"success": True, "token": token, "expires_at": exp})
+
+def _admin_action(fn, *args):
+    problem = require_owner()
+    if problem:
+        return problem
+    now = int(time.time())
+    conn = db()
+    try:
+        with conn:
+            ok, msg = fn(conn, *args, now) if fn is not action_approve_claim else fn(conn, args[0], now, *args[1:])
+    finally:
+        conn.close()
+    return (jsonify({"success": True, "message": msg}) if ok else err(msg, 409 if "not found" not in msg.lower() else 404))
+
+@app.route("/api/admin/dashboard", methods=["GET", "POST"])
+def admin_dashboard():
+    problem = require_owner()
+    if problem:
+        return problem
+    conn = db()
+    try:
+        return jsonify(dashboard(conn, int(time.time())))
+    finally:
+        conn.close()
+
+@app.route("/api/admin/<what>", methods=["GET", "POST"])
+def admin_list(what):
+    lists = {"claims": lambda c, n: list_claims(c, request.args.get("which", "open")),
+             "unmatched": lambda c, n: list_unmatched(c, request.args.get("which", "open")),
+             "refunds": lambda c, n: list_refunds(c), "overdoses": lambda c, n: list_overdoses(c, 200),
+             "pending": list_pending_payments, "summary": summary}
+    paged = {"claims": query_claims, "unmatched": query_unmatched, "policies": query_policies,
+             "payments": query_payments, "pending": query_payments}
+    if what not in lists and what not in paged:
+        return err("Not found", 404)
+    problem = require_owner()
+    if problem:
+        return problem
+    now = int(time.time())
+    conn = db()
+    try:
+        try:
+            flt = parse_admin_filters(request.args, now=now)
+        except FilterError as e:
+            return err(str(e))
+        if flt["requested"] and what in paged:
+            which = flt.get("which") or ("open" if what in ("claims", "unmatched") else None)
+            if what in ("claims", "unmatched"):
+                return jsonify(paged[what](conn, now, flt, which=which))
+            return jsonify(paged[what](conn, now, flt))
+        if what in lists:
+            return jsonify(lists[what](conn, now))
+        return jsonify(paged[what](conn, now, flt))
+    finally:
+        conn.close()
+
+@app.route("/api/admin/reports", methods=["GET", "POST"])
+def admin_reports_index():
+    problem = require_owner()
+    if problem:
+        return problem
+    return jsonify({"reports": [{"name": n, "title": t, "description": d} for n, t, d in report_spec()]})
+
+@app.route("/api/admin/reports/<name>", methods=["GET", "POST"])
+def admin_report(name):
+    problem = require_owner()
+    if problem:
+        return problem
+    now = int(time.time())
+    conn = db()
+    try:
+        try:
+            flt = parse_admin_filters(request.args, now=now)
+            return jsonify(build_report(conn, name, flt, now))
+        except FilterError as e:
+            return err(str(e), 404 if "Unknown report" in str(e) else 400)
+    finally:
+        conn.close()
+
+@app.route("/api/admin/export/<name>.csv", methods=["GET", "POST"])
+def admin_export_csv(name):
+    problem = require_owner()
+    if problem:
+        return problem
+    now = int(time.time())
+    conn = db()
+    try:
+        try:
+            flt = parse_admin_filters(request.args, now=now)
+            report = build_report(conn, name, flt, now)
+        except FilterError as e:
+            return err(str(e), 404 if "Unknown report" in str(e) else 400)
+        body = report_to_csv(report)
+        fname = csv_filename(name, now)
+        return Response(body, mimetype="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{fname}"',
+                                 "Cache-Control": "no-store"})
+    finally:
+        conn.close()
+
+@app.post("/api/admin/claims/<int:claim_id>/<action>")
+def admin_claim_action(claim_id, action):
+    data = json_body() or {}
+    if action == "paid":
+        return _admin_action(action_pay_claim, claim_id)
+    if action in ("reject", "deny"):
+        return _admin_action(action_reject_claim, claim_id, data.get("reason"))
+    if action == "approve":
+        return _admin_action(action_approve_claim, claim_id, data.get("drug"), data.get("payout"), data.get("odx"))
+    return err("Not found", 404)
+
+@app.post("/api/admin/unmatched/<int:item_id>/<action>")

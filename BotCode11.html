@@ -1,0 +1,141 @@
+            print(f"{len(rows)} unmatched payment(s)")
+            for u in rows:
+                print(f"#{u['id']:<5} {u['status']:8} {_ts(u['event_time'])} {u['sender_name']} "
+                      f"[{u['sender_id'] or '?'}] {u['qty'] or '?'}x {u['item']} msg={u['message']!r}: {u['reason']}")
+            return 0
+        if cmd == "refunds":
+            rows = list_refunds(conn)
+            print(f"{len(rows)} rejected paid policie(s) awaiting refund")
+            for r in rows:
+                print(f"policy #{r['policy_id']:<5} {r['player_name']} [{r['player_id']}] {r['policy_type']} "
+                      f"{r['premium']} Xanax paid {_ts(r['paid_at'])}: {r['reason']}")
+            return 0
+        if cmd == "overdoses":
+            for o in list_overdoses(conn, 50):
+                print(f"{_ts(o['detected_at'])} {o['player_name'] or '?'} [{o['player_id']}] OD#{o['od_count']} "
+                      f"drug={o['drug'] or '?'} -> {o['outcome']} claim={o['claim_id'] or '-'}: {o['note']}")
+            return 0
+        if cmd == "reports":
+            print("Reports and list exports:")
+            for n, title, desc in report_spec():
+                print(f"  {n:28} {title} — {desc}")
+            print("Usage: python app.py report <name> [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--csv file]")
+            return 0
+        if cmd == "report":
+            try:
+                name, flt, csv_path = parse_report_argv(rest)
+                report = build_report(conn, name, flt, now)
+            except FilterError as e:
+                print(e)
+                return 2
+            text = format_report_text(report)
+            if csv_path:
+                with open(csv_path, "w", encoding="utf-8") as f:
+                    f.write(report_to_csv(report))
+                print(f"Wrote {csv_path}")
+            print(text, end="")
+            return 0
+        def _approve():
+            # approve <id> [drug] [payout] [odx=on|off]
+            drug = payout = odx = None
+            for tok in rest[1:]:
+                try:
+                    flag = parse_odx_flag(tok)
+                except ValueError:
+                    flag = None
+                    looks_odx = tok.lower() in ("on", "off") or tok.lower().startswith("odx=")
+                    if looks_odx:
+                        print("Overdose X override must be on or off.")
+                        return False, "Overdose X override must be on or off."
+                else:
+                    if flag is not None or tok.lower() in ("on", "off") or tok.lower().startswith("odx="):
+                        odx = flag
+                        continue
+                if drug is None and tok.lower() in CLAIM_DRUGS:
+                    drug = tok.lower()
+                    continue
+                if payout is None and to_int(tok) is not None:
+                    payout = tok
+                    continue
+                return False, f"Unknown approve argument {tok!r}."
+            return action_approve_claim(conn, to_int(rest[0]), now, drug, payout, odx)
+        actions = {
+            "pay": (1, lambda: action_pay_claim(conn, to_int(rest[0]), now)),
+            "reject": (2, lambda: action_reject_claim(conn, to_int(rest[0]), " ".join(rest[1:]), now)),
+            "deny": (2, lambda: action_reject_claim(conn, to_int(rest[0]), " ".join(rest[1:]), now)),
+            "approve": (1, _approve),
+            "refund-unmatched": (1, lambda: action_unmatched(conn, to_int(rest[0]), "refunded", " ".join(rest[1:]), now)),
+            "ignore-unmatched": (1, lambda: action_unmatched(conn, to_int(rest[0]), "ignored", " ".join(rest[1:]), now)),
+            "refunded": (1, lambda: action_refund_policy(conn, to_int(rest[0]), now)),
+        }
+        if cmd in actions:
+            need, fn = actions[cmd]
+            if len(rest) < need or to_int(rest[0]) is None:
+                print(CLI_USAGE)
+                return 2
+            with conn:
+                ok, msg = fn()
+            print(msg)
+            return 0 if ok else 1
+        print(CLI_USAGE)
+        return 2
+    finally:
+        conn.close()
+
+CLI_USAGE = """Usage: python app.py <command>
+  (no command)                     run the server
+  sales on|off|status              sales switch
+  confirm <policy_id>              activate a paid policy by hand
+  poll                             check payments and overdoses now
+  odcheck                          check overdoses now
+  summary                          totals: pending, active, Xanax owed/received
+  claims [all]                     claims to pay / to review (all = include paid and denied)
+  pay <claim_id>                   mark a claim paid
+  reject <claim_id> <reason>       deny a claim (alias: deny)
+  deny <claim_id> <reason>         deny a claim
+  approve <claim_id> [drug] [payout] [odx=on|off]
+                                   approve a claim that needs review
+  unmatched [all]                  Xanax received that matched no policy
+  refund-unmatched <id> [note]     mark an unmatched payment refunded
+  ignore-unmatched <id> [note]     mark an unmatched payment ignored
+  refunds                          rejected paid policies awaiting a refund
+  refunded <policy_id>             mark a rejected policy refunded
+  overdoses                        recent detected overdoses
+  reports                          list owner reports and CSV exports
+  report <name> [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--csv file]
+                                   print (or save) a report; also --q --type --status
+                                   --claim-status --date-field --period"""
+
+OWNER_COMMANDS = {"summary", "claims", "unmatched", "refunds", "overdoses", "pay", "reject", "deny", "approve",
+                  "refund-unmatched", "ignore-unmatched", "refunded", "reports", "report"}
+
+init_db()
+
+if __name__ == "__main__":
+    if len(sys.argv) >= 2 and sys.argv[1] in ("-h", "--help", "help"):
+        print(CLI_USAGE)
+        sys.exit(0)
+    if len(sys.argv) >= 2 and sys.argv[1] == "sales":
+        if len(sys.argv) != 3 or sys.argv[2] not in ("on", "off", "status"):
+            sys.exit("Usage: python app.py sales on|off|status")
+        sys.exit(cli_sales(sys.argv[2]))
+    if len(sys.argv) >= 2 and sys.argv[1] == "confirm":
+        if len(sys.argv) != 3 or to_int(sys.argv[2]) is None:
+            sys.exit("Usage: python app.py confirm <policy_id>")
+        sys.exit(cli_confirm(to_int(sys.argv[2])))
+    if len(sys.argv) >= 2 and sys.argv[1] in ("poll", "odcheck"):
+        if not load_owner_key():
+            sys.exit("No owner key configured (TORN_OWNER_KEY or owner_key.txt).")
+        if sys.argv[1] == "poll":
+            print("Activated policies:", poll_once(overdoses=False) or "none")
+        res = poll_overdoses()
+        print("Overdoses detected:", ", ".join(f"player {r[0]} #{r[1]} -> {r[2]}" for r in res) or "none")
+        sys.exit(0)
+    if len(sys.argv) >= 2 and sys.argv[1] in OWNER_COMMANDS:
+        sys.exit(cli_owner(sys.argv[1:]))
+    if len(sys.argv) >= 2:
+        sys.exit(CLI_USAGE)
+    start_background()
+    port = int(os.environ.get("PORT", "5000"))
+    print(f"OD Insurance running at http://localhost:{port}")
+    app.run(host="0.0.0.0", port=port, debug=False, threaded=True)
