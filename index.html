@@ -1,1 +1,1052 @@
-404: Not Found
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OompaX's Torn City OD Insurance</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { background: #0f1117; color: #e2e8f0; font-family: system-ui, sans-serif; }
+    .card { background: #1f2937; border: 1px solid #374151; }
+    .btn { transition: all 0.15s; }
+    .btn:hover { transform: translateY(-1px); }
+  </style>
+</head>
+<body class="p-4 md:p-8 max-w-6xl mx-auto">
+
+  <header class="text-center mb-10">
+    <h1 class="text-4xl md:text-5xl font-bold text-sky-400">OompaX's Torn City OD Insurance</h1>
+    <p class="text-lg mt-2 text-slate-300">Underwritten by: Torn City Property & Casualty (TCP&C)</p>
+    <p class="text-xl font-semibold text-sky-300 mt-1">You take the drugs. We take the risk.</p>
+  </header>
+
+  <section class="card rounded-xl p-6 mb-8">
+    <p class="text-lg leading-relaxed text-slate-200">
+      OD Insurance allows you to transfer the financial risk of an overdose to an insurance provider. For a small cost, you receive a guaranteed payout if a covered overdose occurs, helping you recover lost resources and get back to training sooner. It's a simple way to protect your investment and turn an unexpected loss into a manageable expense.
+    </p>
+  </section>
+
+  <section class="card rounded-xl p-6 mb-8">
+    <h2 class="text-2xl font-bold text-sky-400 mb-6">How it works</h2>
+    <p class="text-slate-300 mb-6">Three steps.</p>
+    <div class="space-y-6">
+      <div class="flex gap-4">
+        <div class="flex-shrink-0 w-10 h-10 rounded-full bg-sky-600 flex items-center justify-center font-bold text-white">1</div>
+        <div>
+          <h3 class="font-semibold text-sky-300">Buy the policy first</h3>
+          <p class="text-sm text-slate-300 mt-1">
+            Send the correct number of Xanax to <a href="https://www.torn.com/profiles.php?XID=4504627" target="_blank" class="text-sky-400 underline">OompaX [4504627]</a> with the exact message shown on the policy card. Coverage starts when the Xanax is received. You must do this before you take the drug.
+          </p>
+        </div>
+      </div>
+      <div class="flex gap-4">
+        <div class="flex-shrink-0 w-10 h-10 rounded-full bg-sky-600 flex items-center justify-center font-bold text-white">2</div>
+        <div>
+          <h3 class="font-semibold text-sky-300">Use the drug inside the policy time frame</h3>
+          <p class="text-sm text-slate-300 mt-1">
+            Take the covered drug within the time shown on the card. If you do not overdose, the policy expires.
+          </p>
+        </div>
+      </div>
+      <div class="flex gap-4">
+        <div class="flex-shrink-0 w-10 h-10 rounded-full bg-sky-600 flex items-center justify-center font-bold text-white">3</div>
+        <div>
+          <h3 class="font-semibold text-sky-300">Get paid if you overdose</h3>
+          <p class="text-sm text-slate-300 mt-1">
+            All payouts are sent in Xanax. Payouts are sent within 8 hours (frequently within 2 hours).
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card rounded-xl p-6 mb-8">
+    <h2 class="text-2xl font-bold text-sky-400 mb-4">Your Policy History</h2>
+    <div id="policy-history">
+      <p class="text-slate-400">Validate your API key to load history.</p>
+    </div>
+  </section>
+
+  <section class="card rounded-xl p-6 mb-8">
+    <h2 class="text-2xl font-bold text-sky-400 mb-4">Key Rules</h2>
+    <ul class="space-y-2 text-sm text-slate-200">
+      <li>• You must purchase the policy <strong>before</strong> taking the drug. Coverage starts when the Xanax is received.</li>
+      <li>• You must send the exact number of Xanax shown on the card and use the exact message. Wrong amount or wrong message = no coverage (Xanax is not refunded).</li>
+      <li>• All claim payouts are made in Xanax.</li>
+      <li>• Payouts are sent within 8 hours (frequently within 2 hours).</li>
+      <li>• We automatically detect overdoses through the Torn API and file claims for you. Manual filing is rarely needed, but you can submit the event below if required (within 24 hours).</li>
+      <li>• If you already have a longer policy, buying a shorter one for the same drug will not replace it.</li>
+      <li>• Full Happy Jump is only available if you have no other Xanax policy active.</li>
+      <li>• 48-hour policies: maximum 2 claims per policy purchased.</li>
+      <li>• 7-day policies: maximum 2 claims per policy purchased.</li>
+      <li>• 30-day policies: maximum 4 claims per policy purchased.</li>
+    </ul>
+  </section>
+
+  <section class="card rounded-xl p-6 mb-8">
+    <h2 class="text-2xl font-bold text-sky-400 mb-4">Customer Bonuses</h2>
+    <div class="space-y-4">
+      <div>
+        <h3 class="font-semibold text-sky-300">Overdose X Perk</h3>
+        <p class="text-sm text-slate-200">Players with the verified Overdose X faction perk receive higher payouts on all policies. (Verified via API)</p>
+      </div>
+      <div>
+        <h3 class="font-semibold text-sky-300">Loyalty Bonus</h3>
+        <p class="text-sm text-slate-200">Clean policies (no claims) in the last 90 days:</p>
+        <ul class="text-sm ml-4 text-slate-200">
+          <li>• 10+ clean policies → +1 Xanax on claims</li>
+          <li>• 20+ clean policies → +2 Xanax on claims</li>
+        </ul>
+        <p id="loyalty-text" class="mt-2 text-sky-200 font-medium">Validate API key to check your loyalty status.</p>
+      </div>
+    </div>
+  </section>
+
+  <div id="sales-banner" class="hidden bg-amber-900/40 border border-amber-700 rounded-xl p-4 mb-6 text-center">
+    <p class="text-lg font-bold text-amber-300">Sales paused</p>
+    <p id="sales-banner-text" class="text-sm text-amber-200 mt-1"></p>
+  </div>
+
+  <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-6 mb-10" id="policy-cards"></div>
+
+  <section class="card rounded-xl p-6 mb-8">
+    <h2 class="text-2xl font-bold text-sky-400 mb-4">Claim Bot</h2>
+    <p class="mb-4 text-sm text-slate-200">File a claim manually if auto-claim did not trigger. Paste your overdose event log below.<br>
+    <strong>Please wait at least 5 minutes from the time of your OD to submit a claim manually.</strong></p>
+    <select id="claim-policy" class="w-full bg-slate-800 border border-slate-600 rounded p-3 text-sm mb-4 text-slate-100">
+      <option value="">Validate your API key to load your active policies</option>
+    </select>
+    <textarea id="claim-log" rows="5" class="w-full bg-slate-800 border border-slate-600 rounded p-3 text-sm mb-4 text-slate-100" placeholder="Paste overdose log here..."></textarea>
+    <button id="submit-claim" class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-2 px-6 rounded btn">Submit Manual Claim</button>
+    <p id="claim-message" class="mt-3 text-sm text-sky-200"></p>
+  </section>
+
+  <section id="owner-dashboard" class="hidden card rounded-xl p-6 mb-8">
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+      <h2 class="text-2xl font-bold text-sky-400">Owner Dashboard</h2>
+      <div class="flex gap-2">
+        <button type="button" id="dash-tab-ops" onclick="showDashTab('ops')" class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-1 px-3 rounded btn text-sm">Operations</button>
+        <button type="button" id="dash-tab-reports" onclick="showDashTab('reports')" class="bg-slate-700 hover:bg-slate-600 text-white font-bold py-1 px-3 rounded btn text-sm">Reports</button>
+        <button id="dash-refresh" onclick="loadDashboard()" class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-1 px-3 rounded btn text-sm">Refresh</button>
+        <button id="dash-check" onclick="checkNow()" class="bg-amber-700 hover:bg-amber-600 text-white font-bold py-1 px-3 rounded btn text-sm">Check payments &amp; ODs now</button>
+      </div>
+    </div>
+    <p id="dash-message" class="text-sm text-sky-200 mb-3"></p>
+    <p id="dash-status" class="text-xs text-slate-400 mb-3"></p>
+    <div id="dash-summary" class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6"></div>
+    <form id="dash-filters" class="grid md:grid-cols-3 lg:grid-cols-6 gap-2 mb-4 text-sm items-end" onsubmit="applyDashFilters(event)">
+      <label class="block">Search
+        <input id="flt-q" type="text" placeholder="Player name or id" class="mt-1 w-full px-2 py-1 rounded bg-slate-800 border border-slate-600 text-slate-100">
+      </label>
+      <label class="block">Policy type
+        <select id="flt-type" class="mt-1 w-full px-2 py-1 rounded bg-slate-800 border border-slate-600 text-slate-100">
+          <option value="">All types</option>
+        </select>
+      </label>
+      <label class="block">Policy status
+        <select id="flt-pstatus" class="mt-1 w-full px-2 py-1 rounded bg-slate-800 border border-slate-600 text-slate-100">
+          <option value="">All</option>
+          <option value="pending">Pending payment</option>
+          <option value="active">Active</option>
+          <option value="expired">Expired</option>
+          <option value="claimed">Claimed</option>
+          <option value="unpaid">Unpaid</option>
+          <option value="rejected">Rejected</option>
+        </select>
+      </label>
+      <label class="block">Claim status
+        <select id="flt-cstatus" class="mt-1 w-full px-2 py-1 rounded bg-slate-800 border border-slate-600 text-slate-100">
+          <option value="">All</option>
+          <option value="pending">To pay</option>
+          <option value="needs_review">Needs review</option>
+          <option value="paid">Paid</option>
+          <option value="rejected">Denied</option>
+        </select>
+      </label>
+      <label class="block">Date field
+        <select id="flt-datefield" class="mt-1 w-full px-2 py-1 rounded bg-slate-800 border border-slate-600 text-slate-100">
+          <option value="created">Created</option>
+          <option value="activated">Activated</option>
+          <option value="claim">Claim time</option>
+        </select>
+      </label>
+      <div class="flex gap-2">
+        <label class="block flex-1">From
+          <input id="flt-from" type="date" class="mt-1 w-full px-2 py-1 rounded bg-slate-800 border border-slate-600 text-slate-100">
+        </label>
+        <label class="block flex-1">To
+          <input id="flt-to" type="date" class="mt-1 w-full px-2 py-1 rounded bg-slate-800 border border-slate-600 text-slate-100">
+        </label>
+      </div>
+      <div class="lg:col-span-6 flex flex-wrap gap-2">
+        <button type="submit" class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-1 px-3 rounded btn text-sm">Apply filters</button>
+        <button type="button" onclick="clearDashFilters()" class="bg-slate-700 hover:bg-slate-600 text-white font-bold py-1 px-3 rounded btn text-sm">Clear</button>
+      </div>
+    </form>
+    <div id="dash-ops">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <h3 class="font-semibold text-sky-300">Claims to pay and review</h3>
+        <button type="button" onclick="downloadExport('claims')" class="text-xs text-sky-300 underline">Export CSV</button>
+      </div>
+      <div id="dash-claims" class="overflow-x-auto mb-2"></div>
+      <div id="dash-claims-page" class="text-xs text-slate-400 mb-6"></div>
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <h3 class="font-semibold text-sky-300">Policies</h3>
+        <button type="button" onclick="downloadExport('policies')" class="text-xs text-sky-300 underline">Export CSV</button>
+      </div>
+      <div id="dash-policies" class="overflow-x-auto mb-2"></div>
+      <div id="dash-policies-page" class="text-xs text-slate-400 mb-6"></div>
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <h3 class="font-semibold text-sky-300">Unmatched payments</h3>
+        <button type="button" onclick="downloadExport('unmatched')" class="text-xs text-sky-300 underline">Export CSV</button>
+      </div>
+      <div id="dash-unmatched" class="overflow-x-auto mb-6"></div>
+      <h3 class="font-semibold text-sky-300 mb-2">Rejected paid policies (refunds owed)</h3>
+      <div id="dash-refunds" class="overflow-x-auto mb-6"></div>
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <h3 class="font-semibold text-sky-300">Pending payments</h3>
+        <button type="button" onclick="downloadExport('payments')" class="text-xs text-sky-300 underline">Export CSV</button>
+      </div>
+      <div id="dash-pending" class="overflow-x-auto mb-6"></div>
+      <h3 class="font-semibold text-sky-300 mb-2">Recent overdoses detected</h3>
+      <div id="dash-overdoses" class="overflow-x-auto"></div>
+    </div>
+    <div id="dash-reports" class="hidden">
+      <div class="flex flex-wrap items-end gap-2 mb-4 text-sm">
+        <label class="block">Report
+          <select id="report-name" class="mt-1 px-2 py-1 rounded bg-slate-800 border border-slate-600 text-slate-100"></select>
+        </label>
+        <label class="block">Period (revenue)
+          <select id="report-period" class="mt-1 px-2 py-1 rounded bg-slate-800 border border-slate-600 text-slate-100">
+            <option value="day">Day</option>
+            <option value="week">Week</option>
+            <option value="month">Month</option>
+          </select>
+        </label>
+        <button type="button" onclick="loadReport()" class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-1 px-3 rounded btn">Run report</button>
+        <button type="button" onclick="downloadExport(document.getElementById('report-name').value)" class="bg-slate-700 hover:bg-slate-600 text-white font-bold py-1 px-3 rounded btn">Export CSV</button>
+      </div>
+      <p id="report-desc" class="text-xs text-slate-400 mb-2"></p>
+      <p id="report-totals" class="text-sm text-sky-200 mb-2"></p>
+      <div id="report-table" class="overflow-x-auto"></div>
+    </div>
+  </section>
+
+  <section class="card rounded-xl p-6 mb-8 text-center">
+    <h2 class="text-xl font-bold text-sky-400 mb-2">Contact / Support</h2>
+    <p class="text-slate-200">Message <strong>OompaX [4504627]</strong> on Torn for support or questions.</p>
+  </section>
+
+  <footer class="text-center text-slate-500 text-sm mt-12 pb-8">
+    Underwritten by Torn City Property & Casualty.<br>
+    An independent, player-operated insurance provider. Established 2026.
+  </footer>
+
+  <script src="config.js"></script>
+  <script>
+    // Same origin as the page (Flask serves it) unless PUBLIC_API_BASE is set on the server (config.js).
+    // Opened as a local file, it falls back to the Chromebook server.
+    const API_BASE = ((window.OD_CONFIG && window.OD_CONFIG.apiBase) ||
+      (/^https?:$/.test(location.protocol) ? location.origin : "http://localhost:5000")).replace(/\/+$/, "");
+
+    const policies = [
+      { id: "ecstasy", name: "Ecstasy", premiumBase: 1, standardPayout: 20, odxPayout: 26, duration: "2 hours", message: "OD ECSTASY", maxClaims: null, multipliers: [1,2,3,4,5] },
+      { id: "vicodin", name: "Vicodin", premiumBase: 1, standardPayout: 30, odxPayout: 38, duration: "2 hours", message: "OD VICODIN", maxClaims: null, multipliers: [1,2] },
+      { id: "lsd", name: "LSD", premiumBase: 1, standardPayout: 12, odxPayout: 16, duration: "2 hours", message: "OD LSD", maxClaims: null, multipliers: [1,2] },
+      { id: "stack48", name: "48-hour Xanax Stack", premiumBase: 2, standardPayout: 11, odxPayout: 14, duration: "48 hours", message: "OD STACK", maxClaims: 2, multipliers: [1,2,3,4] },
+      { id: "fulljump", name: "Full Happy Jump (3 days)", premiumBase: 2, standardPayout: 7, odxPayout: 9, ecstasyPayout: 20, ecstasyOdxPayout: 24, duration: "3 days", message: "OD FULL", maxClaims: 1, isFullJump: true, multipliers: [1,2,3,4] },
+      { id: "weekly", name: "7-day Xanax", premiumBase: 10, standardPayout: 16, odxPayout: 20, duration: "7 days", message: "OD WEEKLY", maxClaims: 2, multipliers: [1,2,3] },
+      { id: "monthly", name: "30-day Xanax", premiumBase: 40, standardPayout: 16, odxPayout: 20, duration: "30 days", message: "OD MONTHLY", maxClaims: 4, multipliers: [1,2] }
+    ];
+
+    // Overdose X = Toleration > Overdosing upgrade X. Torn's API lists it in faction_perks as
+    // "+ 30% drug overdose risk reduction" (wiki: "Reduces overdose chance by 30%").
+    // Keep in sync with OVERDOSE_X_PATTERNS / OVERDOSE_X_MIN_PERCENT in app.py.
+    const OVERDOSE_X_PATTERNS = [
+      /(\d+(?:\.\d+)?)\s*%\s*(?:drug\s+)?overdose\s+(?:risk|chance)\s+reduction/i,
+      /overdose\s+(?:risk|chance)\s+by\s+(\d+(?:\.\d+)?)\s*%/i
+    ];
+    const OVERDOSE_X_MIN_PERCENT = 30;
+
+    function collectPerks(data) {
+      let out = [];
+      Object.keys(data || {}).forEach(k => {
+        if (k.endsWith("_perks") && Array.isArray(data[k])) out = out.concat(data[k].map(String));
+      });
+      const p = data && data.perks;
+      if (Array.isArray(p)) out = out.concat(p.map(String));
+      else if (p && typeof p === "object") Object.values(p).forEach(v => { if (Array.isArray(v)) out = out.concat(v.map(String)); });
+      return out;
+    }
+
+    function detectOverdoseX(data) {
+      return collectPerks(data).some(perk => OVERDOSE_X_PATTERNS.some(re => {
+        const m = perk.match(re);
+        return m && parseFloat(m[1]) >= OVERDOSE_X_MIN_PERCENT;
+      }));
+    }
+
+    const STATUS_LABELS = { active: "Active", pending: "Pending payment", expired: "Expired", replaced: "Replaced",
+      claimed: "Claimed (max claims used)", unpaid: "Unpaid", rejected: "Rejected" };
+
+    function formatTimeLeft(endTime) {
+      const diff = (endTime || 0) - Math.floor(Date.now() / 1000);
+      if (diff <= 0) return "Expired";
+      const d = Math.floor(diff / 86400), h = Math.floor((diff % 86400) / 3600), m = Math.floor((diff % 3600) / 60);
+      if (d > 0) return `${d}d ${h}h`;
+      if (h > 0) return `${h}h ${m}m`;
+      return `${Math.max(m, 1)}m`;
+    }
+
+    function timeLeftFor(p) {
+      if (p.status === "active") return formatTimeLeft(p.end_time);
+      if (p.status === "expired") return "Expired";
+      return "—";
+    }
+
+    let currentPlayerId = null;
+    let hasOdx = false;
+    let salesOpen = true;   // if /api/status can't be reached, don't block on the client (the server still enforces)
+    let salesMessage = "";
+    const SALES_PAUSED_DEFAULT = "New policy sales are temporarily paused. Existing policies, payment checks, and claims continue to work normally.";
+    let selectedMultipliers = JSON.parse(localStorage.getItem("selectedMultipliers") || "{}");
+    let currentApiKey = null;
+
+    function getDurationHours(p) {
+      if (p.id === "ecstasy" || p.id === "vicodin" || p.id === "lsd") return 2;
+      if (p.id === "stack48") return 48;
+      if (p.id === "fulljump") return 72;
+      if (p.id === "weekly") return 168;
+      if (p.id === "monthly") return 720;
+      return 2;
+    }
+
+    function getExample(p, mult) {
+      const cost = p.premiumBase * mult;
+      const odx = p.odxPayout * mult;
+      if (p.id === "ecstasy") return `Cost ${cost} Xanax → Get up to ${odx} Xanax if you OD on Ecstasy`;
+      if (p.id === "stack48") return `Cost ${cost} Xanax → Get up to ${odx} Xanax if you OD`;
+      if (p.id === "fulljump") return `Covers the 4 Xanax + final Ecstasy of a happy jump`;
+      if (p.id === "weekly") return `Cost ${cost} Xanax → Get up to ${odx} Xanax per OD (max 2 claims)`;
+      if (p.id === "monthly") return `Cost ${cost} Xanax → Get up to ${odx} Xanax per OD (max 4 claims)`;
+      if (p.id === "vicodin") return `Cost ${cost} Xanax → Get up to ${odx} Xanax if you OD on Vicodin`;
+      if (p.id === "lsd") return `Cost ${cost} Xanax → Get up to ${odx} Xanax if you OD on LSD`;
+      return "";
+    }
+
+    function renderPolicies() {
+      const container = document.getElementById("policy-cards");
+      container.innerHTML = policies.map(p => {
+        const mult = selectedMultipliers[p.id] || 1;
+        const cost = p.premiumBase * mult;
+
+        let std = p.standardPayout * mult;
+        let odx = p.odxPayout * mult;
+
+        const maxText = p.maxClaims ? ` (max ${p.maxClaims} claims per policy purchased)` : "";
+        const example = getExample(p, mult);
+
+        let fullJumpExtra = "";
+        if (p.isFullJump) {
+          const ecstasyStd = p.ecstasyPayout * mult;
+          const ecstasyOdx = p.ecstasyOdxPayout * mult;
+          fullJumpExtra = `
+            <div class="text-xs text-slate-300 mt-1 space-y-1 bg-slate-800/50 p-2 rounded">
+              <p><strong>If you OD on Xanax:</strong> ${std} Xanax (Standard) / ${odx} Xanax (Overdose X)</p>
+              <p><strong>If you OD on Ecstasy:</strong> ${ecstasyStd} Xanax (Standard) / ${ecstasyOdx} Xanax (Overdose X)</p>
+            </div>
+          `;
+        }
+
+        const isOwner = currentPlayerId === 4504627;
+        const buttonText = isOwner ? "Test Purchase" : (salesOpen ? "Send Xanax" : "Sales paused");
+        const buyDisabled = !salesOpen && !isOwner;  // owner's Test Purchase keeps working while paused
+
+        return `
+          <div class="card rounded-xl p-5 flex flex-col">
+            <h3 class="text-xl font-bold text-sky-300">${p.name}</h3>
+            <p class="text-sm text-slate-300 mb-1">Coverage: ${p.duration}${maxText}</p>
+            <p class="text-xs text-sky-200 mb-3">${example}</p>
+            <div class="mb-4">
+              <p class="text-sm font-medium mb-1 text-slate-200">Cost (Xanax):</p>
+              <div class="flex flex-wrap gap-2">
+                ${p.multipliers.map(m => {
+                  const c = p.premiumBase * m;
+                  return `
+                    <button onclick="selectMultiplier('${p.id}', ${m})" class="px-3 py-1 rounded border text-sm ${mult === m ? 'bg-sky-600 text-white border-sky-600' : 'border-slate-500 text-slate-200'}">${c}</button>
+                  `;
+                }).join("")}
+              </div>
+            </div>
+            <div class="mt-auto space-y-2 text-sm">
+              ${p.isFullJump ? fullJumpExtra : `
+                <p class="text-slate-200"><strong>Claim Payout (Standard):</strong> ${std} Xanax</p>
+                <p class="text-slate-200"><strong>Claim Payout (Overdose X):</strong> ${odx} Xanax</p>
+              `}
+              <p class="text-xs text-slate-400">All payouts are sent in Xanax.</p>
+              <p class="text-sky-300 font-medium">Cost: ${cost} Xanax</p>
+              <div class="bg-amber-900/40 border border-amber-700 rounded p-2 text-center">
+                <p class="text-xs text-amber-200">REQUIRED MESSAGE</p>
+                <p class="text-lg font-bold text-amber-300 font-mono">${p.message}</p>
+              </div>
+              <button onclick="sendPremium('${p.id}')" ${buyDisabled ? "disabled" : ""} class="w-full mt-2 ${buyDisabled ? 'bg-slate-600 text-slate-300 cursor-not-allowed opacity-60' : 'bg-sky-600 hover:bg-sky-500 text-white btn'} font-bold py-2 rounded">${buttonText}</button>
+              ${currentPlayerId ? "" : `<p class="text-xs text-slate-400 text-center">Must validate API to send Xanax</p>`}
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function selectMultiplier(id, mult) {
+      selectedMultipliers[id] = mult;
+      localStorage.setItem("selectedMultipliers", JSON.stringify(selectedMultipliers));
+      renderPolicies();
+    }
+
+    async function loadSalesStatus() {
+      try {
+        const res = await fetch(`${API_BASE}/api/status`);
+        const data = await res.json();
+        salesOpen = data.sales_open !== false;
+        salesMessage = data.message || SALES_PAUSED_DEFAULT;
+      } catch (e) {
+        salesOpen = true;
+      }
+      document.getElementById("sales-banner").classList.toggle("hidden", salesOpen);
+      document.getElementById("sales-banner-text").textContent = salesMessage;
+      const toggle = document.getElementById("sales-toggle");
+      if (toggle) toggle.textContent = `Sales: ${salesOpen ? "ON" : "OFF"}`;
+      renderPolicies();
+    }
+
+    async function toggleSales() {
+      try {
+        const res = await fetch(`${API_BASE}/api/admin/sales`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ api_key: currentApiKey, sales_open: !salesOpen })
+        });
+        const data = await res.json();
+        if (!data.success) alert("Failed: " + (data.error || "Unknown error"));
+      } catch (e) {
+        alert("Could not reach the server.");
+      }
+      loadSalesStatus();
+    }
+
+    async function validateApi() {
+      const key = document.getElementById("api-key")?.value?.trim();
+      if (!key || key.length < 10) {
+        alert("Please enter a valid Torn API key.");
+        return;
+      }
+      try {
+        const res = await fetch(`https://api.torn.com/user/?selections=basic,perks&comment=ODInsurance&key=${encodeURIComponent(key)}`);
+        const data = await res.json();
+        if (data.error) {
+          alert("Invalid API key: " + data.error.error);
+          return;
+        }
+        currentPlayerId = data.player_id;
+        currentApiKey = key;
+        hasOdx = detectOverdoseX(data);
+        alert(`API validated for ${data.name} [${currentPlayerId}]${hasOdx ? " (Overdose X detected)" : ""}`);
+        document.getElementById("owner-controls").classList.toggle("hidden", currentPlayerId !== 4504627);
+        if (currentPlayerId === 4504627) ownerLogin(); else hideDashboard();
+        renderPolicies();
+        loadSalesStatus();
+        loadHistory();
+        loadLoyalty();
+      } catch (e) {
+        alert("API validation failed. Check your key and connection.");
+      }
+    }
+
+    async function loadHistory() {
+      if (!currentPlayerId) return;
+      const el = document.getElementById("policy-history");
+      try {
+        const res = await fetch(`${API_BASE}/api/history/${currentPlayerId}`);
+        const history = await res.json();
+        if (!history || history.length === 0) {
+          el.innerHTML = `<p class="text-slate-400">No policies found.</p>`;
+          fillClaimPolicies([]);
+          return;
+        }
+        fillClaimPolicies(history);
+        let rows = history.map(p => `
+          <tr class="border-b border-slate-700">
+            <td class="py-2">${p.policy_type}</td>
+            <td>${p.xanax_sent}</td>
+            <td>${p.claims_used ?? 0} / ${p.max_claims ?? "—"}</td>
+            <td class="${p.active ? 'text-green-400' : (p.status === 'pending' ? 'text-amber-300' : 'text-slate-400')}">${p.status_label || STATUS_LABELS[p.status] || (p.active ? 'Active' : 'Expired')}</td>
+            <td>${timeLeftFor(p)}</td>
+          </tr>
+        `).join("");
+        el.innerHTML = `
+          <table class="w-full text-sm text-slate-200">
+            <thead>
+              <tr class="text-left border-b border-slate-600">
+                <th class="pb-2">Policy</th>
+                <th class="pb-2">Cost</th>
+                <th class="pb-2">Claims</th>
+                <th class="pb-2">Status</th>
+                <th class="pb-2">Time Left</th>
+              </tr>
+            </thead>
+            <tbody>${rows}</tbody>
+          </table>
+        `;
+      } catch (e) {
+        el.innerHTML = `<p class="text-slate-400">Could not load history.</p>`;
+      }
+    }
+
+    function fillClaimPolicies(history) {
+      const select = document.getElementById("claim-policy");
+      const previous = select.value;
+      const active = (Array.isArray(history) ? history : []).filter(p => (p.claimable ?? p.active) === 1);
+      select.innerHTML = active.length
+        ? active.map(p => `<option value="${p.id}">${p.policy_type} (ID ${p.id}) - claims ${p.claims_used ?? 0} / ${p.max_claims}, ${p.active === 1 ? formatTimeLeft(p.end_time) + " left" : "coverage ended"}</option>`).join("")
+        : `<option value="">No active policies</option>`;
+      if (active.some(p => String(p.id) === previous)) select.value = previous;
+    }
+
+    async function loadLoyalty() {
+      if (!currentPlayerId) return;
+      try {
+        const res = await fetch(`${API_BASE}/api/loyalty/${currentPlayerId}`);
+        const data = await res.json();
+        document.getElementById("loyalty-text").textContent =
+          `Loyalty Bonus: ${data.clean_policies_90d || 0} clean policies (last 90 days). ` +
+          (data.bonus_xanax > 0 ? `+${data.bonus_xanax} Xanax on claims.` : "Reach 10 for +1 Xanax.");
+      } catch (e) {
+        document.getElementById("loyalty-text").textContent = "Loyalty Bonus: Validate API to check status.";
+      }
+    }
+
+    async function sendPremium(policyId) {
+      if (!currentPlayerId) {
+        alert("Must validate API to send Xanax");
+        return;
+      }
+      if (!salesOpen && currentPlayerId !== 4504627) {
+        alert(salesMessage || SALES_PAUSED_DEFAULT);
+        return;
+      }
+      const p = policies.find(x => x.id === policyId);
+      const mult = selectedMultipliers[policyId] || 1;
+      const cost = p.premiumBase * mult;
+
+      // Temporary test purchase for your account only (instantly active)
+      const testMode = currentPlayerId === 4504627 && confirm(`TEST MODE: Create ${p.name} policy for yourself?`);
+
+      // Everyone: register the policy as pending; it activates when the Xanax is received.
+      try {
+        const res = await fetch(`${API_BASE}/api/register`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            player_id: currentPlayerId,
+            message: p.message,
+            xanax_sent: cost,
+            api_key: currentApiKey,
+            policy_type: p.id,
+            premium: cost,
+            duration_hours: getDurationHours(p),
+            max_claims: p.maxClaims || 0,
+            has_overdose_x: hasOdx,
+            test_mode: testMode
+          })
+        });
+        const result = await res.json();
+        if (!result.success) {
+          alert("Failed: " + (result.error || "Unknown error"));
+          return;
+        }
+      } catch (e) {
+        alert("Error creating policy. Could not reach the server.");
+        return;
+      }
+      loadHistory();
+
+      if (testMode) {
+        alert(`Test policy created: ${p.name} (${cost} Xanax)`);
+        return;
+      }
+
+      alert(`Send ${cost} Xanax to OompaX [4504627] with message: ${p.message}\n\nYour policy shows as "Pending payment" until the Xanax is received (send within 24 hours).`);
+      window.open("https://www.torn.com/item.php", "_blank");
+    }
+
+    document.getElementById("submit-claim").addEventListener("click", async () => {
+      if (!currentPlayerId) {
+        alert("Validate your API key first.");
+        return;
+      }
+      const log = document.getElementById("claim-log").value.trim();
+      if (!log) {
+        alert("Please paste your overdose log.");
+        return;
+      }
+      const msgEl = document.getElementById("claim-message");
+      const policyId = document.getElementById("claim-policy").value;
+      if (!policyId) {
+        msgEl.textContent = "Please select an active policy.";
+        return;
+      }
+      try {
+        const res = await fetch(`${API_BASE}/api/claim/manual`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ api_key: currentApiKey, policy_id: parseInt(policyId, 10), event_text: log })
+        });
+        const data = await res.json();
+        if (data.success) {
+          msgEl.textContent = data.message || "Manual claim submitted successfully.";
+          document.getElementById("claim-log").value = "";
+        } else {
+          msgEl.textContent = data.error || "Could not submit claim.";
+        }
+      } catch (e) {
+        msgEl.textContent = "Could not reach the server.";
+      }
+      loadHistory();
+    });
+
+    // ---------------------------------------------------------------- owner dashboard (OompaX only)
+    // The key is sent once to /api/admin/login, verified with Torn by the server and never stored;
+    // the server returns a 30-minute signed session token kept only in this page's memory.
+    let adminToken = null;
+
+    function esc(v) {
+      return String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+    function fmtTime(ts) { return ts ? new Date(ts * 1000).toISOString().slice(0, 16).replace("T", " ") + " TCT" : "—"; }
+    function playerLink(id, name) {
+      if (!id) return esc(name || "?");
+      return `<a href="https://www.torn.com/profiles.php?XID=${encodeURIComponent(id)}" target="_blank" class="text-sky-400 underline">${esc(name || "?")} [${esc(id)}]</a>`;
+    }
+    function dashTable(headers, rows, empty) {
+      if (!rows.length) return `<p class="text-slate-400 text-sm">${esc(empty)}</p>`;
+      const ths = headers.map((h, i) => {
+        const label = (h && h.label) ? h.label : h;
+        const sortable = !h || h.sort !== false;
+        return sortable
+          ? `<th class="pb-2 pr-3 cursor-pointer select-none hover:text-sky-300" data-col="${i}" onclick="sortDashTable(this)">${label} <span class="sort-ind text-slate-500">↕</span></th>`
+          : `<th class="pb-2 pr-3">${label}</th>`;
+      }).join("");
+      return `<table class="w-full text-sm text-slate-200 dash-sort"><thead><tr class="text-left border-b border-slate-600">${ths}</tr></thead><tbody>${rows.join("")}</tbody></table>`;
+    }
+    function sortDashTable(th) {
+      const table = th.closest("table");
+      const col = parseInt(th.getAttribute("data-col"), 10);
+      const tbody = table.querySelector("tbody");
+      const rows = Array.from(tbody.querySelectorAll("tr"));
+      const cur = th.getAttribute("data-dir") === "asc" ? "desc" : "asc";
+      table.querySelectorAll("th[data-col]").forEach(h => { h.removeAttribute("data-dir"); const s = h.querySelector(".sort-ind"); if (s) s.textContent = "↕"; });
+      th.setAttribute("data-dir", cur);
+      const ind = th.querySelector(".sort-ind");
+      if (ind) ind.textContent = cur === "asc" ? "↑" : "↓";
+      const val = (row) => {
+        const cell = row.children[col];
+        if (!cell) return "";
+        const n = Number(String(cell.textContent).replace(/[^0-9.+-]/g, ""));
+        return Number.isFinite(n) && String(cell.textContent).search(/[0-9]/) >= 0 ? n : cell.textContent.trim().toLowerCase();
+      };
+      rows.sort((a, b) => {
+        const av = val(a), bv = val(b);
+        if (av < bv) return cur === "asc" ? -1 : 1;
+        if (av > bv) return cur === "asc" ? 1 : -1;
+        return 0;
+      });
+      rows.forEach(r => tbody.appendChild(r));
+    }
+    function actBtn(label, onclick, color) {
+      return `<button onclick="${onclick}" class="${color || "bg-sky-600 hover:bg-sky-500"} text-white font-bold py-1 px-2 rounded btn text-xs mr-1 mb-1">${label}</button>`;
+    }
+    function copyText(text, ev) {
+      if (ev) ev.preventDefault();
+      const value = String(text ?? "");
+      const done = () => { const el = document.getElementById("dash-message"); if (el) el.textContent = "Copied " + value; };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(value).then(done).catch(() => { window.prompt("Copy:", value); });
+      } else {
+        window.prompt("Copy:", value);
+      }
+    }
+    function sendBlock(c) {
+      if (!c.send_line) return "";
+      return `<div class="text-xs text-sky-200 mt-1">${esc(c.send_line)}`
+        + `<button type="button" class="underline ml-1" onclick='copyText(${JSON.stringify(String(c.send_amount))}, event)'>Copy amount</button>`
+        + `<button type="button" class="underline ml-1" onclick='copyText(${JSON.stringify(String(c.send_player_id))}, event)'>Copy ID</button>`
+        + (c.send_url ? `<a href="${esc(c.send_url)}" target="_blank" rel="noopener" class="ml-1 underline font-bold">Send Xanax</a>` : "")
+        + `</div>`;
+    }
+    let dashTab = "ops";
+    let dashPages = { claims: 0, policies: 0 };
+    const DASH_PAGE = 200;
+    function showDashTab(tab) {
+      dashTab = tab;
+      document.getElementById("dash-ops").classList.toggle("hidden", tab !== "ops");
+      document.getElementById("dash-reports").classList.toggle("hidden", tab !== "reports");
+      document.getElementById("dash-tab-ops").className = (tab === "ops" ? "bg-sky-600 hover:bg-sky-500" : "bg-slate-700 hover:bg-slate-600") + " text-white font-bold py-1 px-3 rounded btn text-sm";
+      document.getElementById("dash-tab-reports").className = (tab === "reports" ? "bg-sky-600 hover:bg-sky-500" : "bg-slate-700 hover:bg-slate-600") + " text-white font-bold py-1 px-3 rounded btn text-sm";
+      if (tab === "reports") loadReportList();
+    }
+    function currentFilters() {
+      return {
+        q: (document.getElementById("flt-q") || {}).value || "",
+        policy_type: (document.getElementById("flt-type") || {}).value || "",
+        policy_status: (document.getElementById("flt-pstatus") || {}).value || "",
+        claim_status: (document.getElementById("flt-cstatus") || {}).value || "",
+        date_field: (document.getElementById("flt-datefield") || {}).value || "created",
+        from: (document.getElementById("flt-from") || {}).value || "",
+        to: (document.getElementById("flt-to") || {}).value || "",
+        period: (document.getElementById("report-period") || {}).value || "day",
+      };
+    }
+    function filtersActive(f) {
+      f = f || currentFilters();
+      return !!(f.q || f.policy_type || f.policy_status || f.claim_status || f.from || f.to);
+    }
+    function filterQuery(extra) {
+      const f = currentFilters();
+      const params = new URLSearchParams();
+      Object.entries(Object.assign({}, f, extra || {})).forEach(([k, v]) => {
+        if (v !== "" && v !== undefined && v !== null) params.set(k, v);
+      });
+      return params.toString();
+    }
+    function asItems(data) {
+      if (Array.isArray(data)) return { items: data, total: data.length, limit: data.length, offset: 0 };
+      if (data && Array.isArray(data.items)) return data;
+      return { items: [], total: 0, limit: 0, offset: 0 };
+    }
+    function renderPager(elId, data, key) {
+      const el = document.getElementById(elId);
+      if (!el) return;
+      const total = data.total ?? (data.items || []).length;
+      const limit = data.limit || DASH_PAGE;
+      const offset = data.offset || 0;
+      if (total <= limit) { el.innerHTML = total ? `${total} row(s)` : ""; return; }
+      const page = Math.floor(offset / limit) + 1;
+      const pages = Math.max(1, Math.ceil(total / limit));
+      el.innerHTML = `${total} row(s) — page ${page} of ${pages} `
+        + (offset > 0 ? `<button type="button" class="underline" onclick="dashPages.${key}=${Math.max(0, offset - limit)}; loadDashboard()">Prev</button> ` : "")
+        + (offset + limit < total ? `<button type="button" class="underline" onclick="dashPages.${key}=${offset + limit}; loadDashboard()">Next</button>` : "");
+    }
+    function applyDashFilters(ev) {
+      if (ev) ev.preventDefault();
+      dashPages = { claims: 0, policies: 0 };
+      if (dashTab === "reports") loadReport();
+      else loadDashboard();
+    }
+    function clearDashFilters() {
+      ["flt-q","flt-type","flt-pstatus","flt-cstatus","flt-from","flt-to"].forEach(id => {
+        const el = document.getElementById(id); if (el) el.value = "";
+      });
+      const df = document.getElementById("flt-datefield"); if (df) df.value = "created";
+      applyDashFilters();
+    }
+    function fillFilterTypes() {
+      const sel = document.getElementById("flt-type");
+      if (!sel || sel.options.length > 1) return;
+      policies.forEach(p => {
+        const o = document.createElement("option");
+        o.value = p.id; o.textContent = p.name;
+        sel.appendChild(o);
+      });
+    }
+    async function downloadExport(name) {
+      if (!name) return;
+      try {
+        const qs = filterQuery();
+        const res = await fetch(`${API_BASE}/api/admin/export/${encodeURIComponent(name)}.csv${qs ? "?" + qs : ""}`, {
+          headers: { "Authorization": `Bearer ${adminToken}` }
+        });
+        if (res.status === 401) { document.getElementById("dash-message").textContent = "Owner session expired. Validate your API key again."; adminToken = null; return; }
+        if (!res.ok) {
+          let msg = "Export failed.";
+          try { const j = await res.json(); msg = j.error || msg; } catch (e) {}
+          document.getElementById("dash-message").textContent = msg;
+          return;
+        }
+        const blob = await res.blob();
+        const disp = res.headers.get("Content-Disposition") || "";
+        const m = /filename="?([^"]+)"?/.exec(disp);
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = m ? m[1] : `od-insurance-${name}.csv`;
+        document.body.appendChild(a); a.click(); a.remove();
+      } catch (e) {
+        document.getElementById("dash-message").textContent = "Could not reach the server.";
+      }
+    }
+    let reportCatalog = [];
+    async function loadReportList() {
+      fillFilterTypes();
+      if (reportCatalog.length) return;
+      try {
+        const data = await adminFetch("/api/admin/reports");
+        reportCatalog = data.reports || [];
+        const sel = document.getElementById("report-name");
+        sel.innerHTML = reportCatalog.map(r => `<option value="${esc(r.name)}">${esc(r.title)}</option>`).join("");
+      } catch (e) {}
+    }
+    async function loadReport() {
+      fillFilterTypes();
+      const name = document.getElementById("report-name").value;
+      if (!name) { await loadReportList(); }
+      const n = document.getElementById("report-name").value;
+      if (!n) return;
+      const spec = reportCatalog.find(r => r.name === n);
+      document.getElementById("report-desc").textContent = spec ? spec.description : "";
+      try {
+        const data = await adminFetch("/api/admin/reports/" + encodeURIComponent(n) + "?" + filterQuery());
+        if (data.error) { document.getElementById("report-totals").textContent = data.error; document.getElementById("report-table").innerHTML = ""; return; }
+        const tot = data.totals || {};
+        document.getElementById("report-totals").textContent = Object.keys(tot).length
+          ? "Totals: " + Object.entries(tot).map(([k,v]) => k + " " + v).join(" · ") : "";
+        const cols = data.columns || [];
+        const rows = (data.rows || []).map(r => `<tr class="border-b border-slate-700 align-top">${cols.map(c => `<td class="py-2 pr-3">${esc(r[c])}</td>`).join("")}</tr>`);
+        document.getElementById("report-table").innerHTML = dashTable(cols, rows, "No rows for this report.");
+      } catch (e) {
+        document.getElementById("report-totals").textContent = "Could not reach the server.";
+      }
+    }
+    function hideDashboard() {
+      adminToken = null;
+      document.getElementById("owner-dashboard").classList.add("hidden");
+    }
+
+    async function ownerLogin() {
+      try {
+        const res = await fetch(`${API_BASE}/api/admin/login`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ api_key: currentApiKey })
+        });
+        const data = await res.json();
+        if (!data.success) { hideDashboard(); return; }
+        adminToken = data.token;
+        document.getElementById("owner-dashboard").classList.remove("hidden");
+        loadDashboard();
+      } catch (e) {
+        hideDashboard();
+      }
+    }
+
+    async function adminFetch(path, body) {
+      const res = await fetch(`${API_BASE}${path}`, {
+        method: body ? "POST" : "GET",
+        headers: Object.assign({ "Authorization": `Bearer ${adminToken}` }, body ? { "Content-Type": "application/json" } : {}),
+        body: body ? JSON.stringify(body) : undefined
+      });
+      const data = await res.json();
+      if (res.status === 401) {
+        document.getElementById("dash-message").textContent = "Owner session expired. Validate your API key again.";
+        adminToken = null;
+      }
+      return data;
+    }
+
+    async function loadDashboard() {
+      if (!adminToken) return;
+      fillFilterTypes();
+      try {
+        const d = await adminFetch("/api/admin/dashboard");
+        if (d.error) { document.getElementById("dash-message").textContent = d.error; return; }
+        if (filtersActive() || dashPages.claims || dashPages.policies) {
+          const cq = filterQuery({ which: currentFilters().claim_status ? "all" : "open", limit: DASH_PAGE, offset: dashPages.claims || 0 });
+          const pq = filterQuery({ limit: DASH_PAGE, offset: dashPages.policies || 0 });
+          const uq = filterQuery({ which: "open", limit: DASH_PAGE, offset: 0 });
+          const [claims, policies, unmatched, pending] = await Promise.all([
+            adminFetch("/api/admin/claims?" + cq),
+            adminFetch("/api/admin/policies?" + pq),
+            adminFetch("/api/admin/unmatched?" + uq),
+            adminFetch("/api/admin/payments?" + pq),
+          ]);
+          d.claimsPage = asItems(claims);
+          d.policiesPage = asItems(policies);
+          d.unmatchedPage = asItems(unmatched);
+          d.pendingPage = asItems(pending);
+          d.claims = d.claimsPage.items;
+          d.unmatched = d.unmatchedPage.items;
+        } else {
+          const policies = await adminFetch("/api/admin/policies?limit=" + DASH_PAGE + "&offset=" + (dashPages.policies || 0));
+          d.policiesPage = asItems(policies);
+        }
+        renderDashboard(d);
+      } catch (e) {
+        document.getElementById("dash-message").textContent = "Could not reach the server.";
+      }
+    }
+
+    function renderDashboard(d) {
+      const s = d.summary || {};
+      const tile = (label, value, sub) => `<div class="bg-slate-800/50 border border-slate-700 rounded p-3"><p class="text-xs text-slate-400">${label}</p><p class="text-xl font-bold text-sky-300">${esc(value)}</p>${sub ? `<p class="text-xs text-slate-400">${esc(sub)}</p>` : ""}</div>`;
+      document.getElementById("dash-summary").innerHTML = [
+        tile("Pending payments", s.pending_payments, `${s.pending_payments_xanax} Xanax expected`),
+        tile("Active policies", s.active_policies),
+        tile("Xanax owed", s.xanax_owed, `${s.claims_to_pay_xanax} claims + ${s.refunds_owed_xanax} refunds`),
+        tile("Xanax received", s.xanax_received, `${s.xanax_paid_out} paid out, ${s.xanax_refunded} refunded`),
+        tile("Claims to pay", s.claims_to_pay),
+        tile("Claims needing review", s.claims_needing_review),
+        tile("Refunds owed", s.refunds_owed, `${s.refunds_owed_xanax} Xanax`),
+        tile("Unmatched payments", s.unmatched_open, `${s.unmatched_open_xanax} Xanax`)
+      ].join("");
+      document.getElementById("dash-status").textContent =
+        (s.owner_key_configured ? "" : "No owner key on the server: payments and overdoses are not detected automatically. ") +
+        `Last payment check: ${fmtTime(s.last_payment_check)}. Last overdose check: ${fmtTime(s.last_overdose_check)}.`;
+
+      document.getElementById("dash-claims").innerHTML = dashTable(
+        ["Claim", "Player", "Policy", "Drug", "OD time", "Payout", "Status", "Verification", "Note", ""],
+        (d.claims || []).map(c => `<tr class="border-b border-slate-700 align-top">
+          <td class="py-2 pr-3">#${esc(c.id)}<div class="text-xs text-slate-400">${esc(c.source)}</div></td>
+          <td class="pr-3">${playerLink(c.player_id, c.player_name)}${sendBlock(c)}</td>
+          <td class="pr-3">${esc(c.policy_type)} (ID ${esc(c.policy_id)})<div class="text-xs text-slate-400">${esc(c.premium)} Xanax${c.has_overdose_x ? ", Overdose X" : ""}</div></td>
+          <td class="pr-3">${esc(c.drug || "?")}</td>
+          <td class="pr-3">${fmtTime(c.od_time)}</td>
+          <td class="pr-3 font-bold text-sky-300" title="${esc(c.payout_breakdown ? c.payout_breakdown.formula : "")}">${c.payout ?? "?"}<div class="text-xs font-normal text-slate-400">${esc(c.payout_breakdown ? c.payout_breakdown.formula : "")}</div><div class="text-xs font-normal text-slate-400">${esc(c.odx_summary || "")}</div></td>
+          <td class="pr-3 ${c.status === "needs_review" ? "text-amber-300" : "text-green-400"}">${esc(c.status_label)}</td>
+          <td class="pr-3 text-xs ${c.verify_verdict === "confirmed" ? "text-green-400" : "text-amber-300"}">${esc(c.verification || "—")}</td>
+          <td class="pr-3 text-xs">${esc(c.note || "")}${c.manual_text || c.source === "manual" ? `<div class="text-slate-400 mt-1">${esc((c.manual_text || c.event_text || "").slice(0, 200))}</div>` : ""}</td>
+          <td class="whitespace-nowrap">${c.status === "needs_review" ? actBtn("Approve", `claimAction(${c.id}, 'approve')`, "bg-green-700 hover:bg-green-600") : ""}${c.status === "pending" ? `<button data-confirm="${esc(c.confirm_paid || "")}" onclick="claimAction(${c.id}, 'paid', this)" class="bg-green-700 hover:bg-green-600 text-white font-bold py-1 px-2 rounded btn text-xs mr-1 mb-1">Mark paid</button>` : ""}${actBtn("Deny", `claimAction(${c.id}, 'deny')`, "bg-red-800 hover:bg-red-700")}</td>
+        </tr>`), "No claims to pay or review.");
+
+      document.getElementById("dash-unmatched").innerHTML = dashTable(
+        ["Received", "From", "Amount", "Message", "Reason", ""],
+        (d.unmatched || []).map(u => `<tr class="border-b border-slate-700 align-top">
+          <td class="py-2 pr-3">${fmtTime(u.event_time)}</td>
+          <td class="pr-3">${playerLink(u.sender_id, u.sender_name)}</td>
+          <td class="pr-3">${esc(u.qty ?? "?")}x ${esc(u.item)}</td>
+          <td class="pr-3 font-mono" title="${esc(u.raw_text)}">${esc(u.message || "(none)")}</td>
+          <td class="pr-3 text-xs">${esc(u.reason)}</td>
+          <td class="whitespace-nowrap">${actBtn("Refunded", `unmatchedAction(${u.id}, 'refunded')`, "bg-green-700 hover:bg-green-600")}${actBtn("Ignore", `unmatchedAction(${u.id}, 'ignored')`, "bg-slate-600 hover:bg-slate-500")}</td>
+        </tr>`), "No unmatched payments.");
+
+      document.getElementById("dash-refunds").innerHTML = dashTable(
+        ["Policy", "Player", "Xanax", "Paid", "Reason", ""],
+        (d.refunds || []).map(r => `<tr class="border-b border-slate-700 align-top">
+          <td class="py-2 pr-3">${esc(r.policy_type)} (ID ${esc(r.policy_id)})</td>
+          <td class="pr-3">${playerLink(r.player_id, r.player_name)}</td>
+          <td class="pr-3">${esc(r.premium)}</td>
+          <td class="pr-3">${fmtTime(r.paid_at)}</td>
+          <td class="pr-3 text-xs">${esc(r.reason || "")}</td>
+          <td>${actBtn("Mark refunded", `refundAction(${r.policy_id})`, "bg-green-700 hover:bg-green-600")}</td>
+        </tr>`), "No refunds owed.");
+
+      document.getElementById("dash-pending").innerHTML = dashTable(
+        ["Policy", "Player", "Xanax", "Message", "Pay by"],
+        (d.pending_payments || []).map(p => `<tr class="border-b border-slate-700">
+          <td class="py-2 pr-3">${esc(p.policy_type)} (ID ${esc(p.policy_id)})</td>
+          <td class="pr-3">${playerLink(p.player_id, p.player_name)}</td>
+          <td class="pr-3">${esc(p.premium)}</td>
+          <td class="pr-3 font-mono">${esc(p.message)}</td>
+          <td class="pr-3">${fmtTime(p.expires_at)}</td>
+        </tr>`), "No pending payments.");
+
+      document.getElementById("dash-overdoses").innerHTML = dashTable(
+        ["Detected", "Player", "OD #", "Drug", "Outcome", "Claim", "Note"],
+        (d.overdoses || []).map(o => `<tr class="border-b border-slate-700 align-top">
+          <td class="py-2 pr-3">${fmtTime(o.detected_at)}</td>
+          <td class="pr-3">${playerLink(o.player_id, o.player_name)}</td>
+          <td class="pr-3">${esc(o.od_count)}</td>
+          <td class="pr-3">${esc(o.drug || "?")}</td>
+          <td class="pr-3">${esc(o.outcome)}</td>
+          <td class="pr-3">${o.claim_id ? "#" + esc(o.claim_id) : "—"}</td>
+          <td class="pr-3 text-xs">${esc(o.note || "")}</td>
+        </tr>`), "No overdoses detected yet.");
+
+      const pols = (d.policiesPage && d.policiesPage.items) || [];
+      document.getElementById("dash-policies").innerHTML = dashTable(
+        ["Policy", "Player", "Type", "Premium", "Status", "Created", "Activated", "Claims", "ODX"],
+        pols.map(p => `<tr class="border-b border-slate-700 align-top">
+          <td class="py-2 pr-3">#${esc(p.id)}</td>
+          <td class="pr-3">${playerLink(p.player_id, p.player_name)}</td>
+          <td class="pr-3">${esc(p.policy_type)}</td>
+          <td class="pr-3">${esc(p.premium)}</td>
+          <td class="pr-3">${esc(p.status_label || p.status)}</td>
+          <td class="pr-3">${fmtTime(p.created_at)}</td>
+          <td class="pr-3">${fmtTime(p.paid_at)}</td>
+          <td class="pr-3">${esc(p.claims_used)} / ${esc(p.max_claims)}</td>
+          <td class="pr-3">${p.has_overdose_x ? "Yes" : "No"}</td>
+        </tr>`), "No policies match.");
+      renderPager("dash-claims-page", d.claimsPage || { items: d.claims || [], total: (d.claims || []).length, limit: DASH_PAGE, offset: 0 }, "claims");
+      renderPager("dash-policies-page", d.policiesPage || { items: [], total: 0, limit: DASH_PAGE, offset: 0 }, "policies");
+    }
+
+    async function claimAction(id, action, extra) {
+      let body = {};
+      if (action === "reject" || action === "deny") {
+        const reason = prompt(`Reason for denying claim #${id}:`);
+        if (!reason) return;
+        body = { reason };
+        action = "deny";
+      } else if (action === "approve") {
+        const drug = prompt(`Drug for claim #${id} (xanax, ecstasy, lsd, vicodin, other). Leave empty to keep:`, "");
+        if (drug === null) return;
+        const payout = prompt("Payout override in Xanax (leave empty to use the calculated amount):", "");
+        if (payout === null) return;
+        const odx = prompt("Overdose X payout? Type on or off, or leave empty to keep:", "");
+        if (odx === null) return;
+        body = { drug: drug.trim() || undefined, payout: payout.trim() === "" ? undefined : payout.trim(), odx: odx.trim() || undefined };
+      } else if (action === "paid") {
+        const msg = (extra && extra.getAttribute) ? (extra.getAttribute("data-confirm") || "") : (extra || "");
+        if (!confirm(msg || `Did you send the payout for claim #${id}?`)) return;
+      }
+      await dashAct(`/api/admin/claims/${id}/${action}`, body);
+    }
+
+    async function unmatchedAction(id, action) {
+      const note = prompt(action === "refunded" ? "Note (optional):" : "Why ignore? (optional):", "");
+      if (note === null) return;
+      await dashAct(`/api/admin/unmatched/${id}/${action}`, { note });
+    }
+
+    async function refundAction(policyId) {
+      if (!confirm(`Mark policy #${policyId} as refunded?`)) return;
+      await dashAct(`/api/admin/refunds/${policyId}/refunded`, {});
+    }
+
+    async function checkNow() {
+      await dashAct("/api/admin/check-now", {});
+      setTimeout(loadDashboard, 5000);
+    }
+
+    async function dashAct(path, body) {
+      try {
+        const data = await adminFetch(path, body);
+        document.getElementById("dash-message").textContent = data.message || data.error || "";
+      } catch (e) {
+        document.getElementById("dash-message").textContent = "Could not reach the server.";
+      }
+      loadDashboard();
+      loadHistory();
+    }
+
+    renderPolicies();
+    setInterval(() => { if (currentPlayerId) loadHistory(); }, 60000);
+    setInterval(() => { if (adminToken) loadDashboard(); }, 60000);
+
+    const header = document.querySelector("header");
+    const apiDiv = document.createElement("div");
+    apiDiv.className = "mt-6 flex flex-col sm:flex-row gap-2 justify-center items-center";
+    apiDiv.innerHTML = `
+      <input id="api-key" type="password" placeholder="Enter your Torn API key" class="px-4 py-2 rounded bg-slate-800 border border-slate-600 text-sm w-64 text-slate-100">
+      <button onclick="validateApi()" class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-2 px-4 rounded btn">Validate API</button>
+    `;
+    header.appendChild(apiDiv);
+
+    const ownerDiv = document.createElement("div");
+    ownerDiv.id = "owner-controls";
+    ownerDiv.className = "hidden mt-3 flex justify-center items-center gap-2 text-sm text-slate-300";
+    ownerDiv.innerHTML = `
+      <span>Owner:</span>
+      <button id="sales-toggle" onclick="toggleSales()" class="bg-amber-700 hover:bg-amber-600 text-white font-bold py-1 px-3 rounded btn">Sales: ON</button>
+    `;
+    header.appendChild(ownerDiv);
+    loadSalesStatus();
+  </script>
+</body>
+</html>

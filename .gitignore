@@ -1,0 +1,14 @@
+# secrets and data: never commit
+owner_key.txt
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+.od_poller.lock
+backups/
+# local environment
+venv/
+.venv/
+__pycache__/
+*.pyc
+*.zip
