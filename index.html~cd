@@ -1,0 +1,957 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OompaX's Torn City OD Insurance</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            torn: {
+              dark: '#1a1a1a',
+              card: '#242424',
+              border: '#333',
+              accent: '#4ade80',
+              muted: '#a1a1aa',
+              blue: '#60a5fa',
+              purple: '#c084fc',
+              orange: '#fb923c',
+              pink: '#f472b6'
+            }
+          }
+        }
+      }
+    }
+  </script>
+</head>
+<body class="bg-torn-dark text-white min-h-screen">
+
+  <header class="border-b border-torn-border bg-torn-card">
+    <div class="max-w-5xl mx-auto px-4 py-6">
+      <h1 class="text-2xl font-bold">OompaX's Torn City OD Insurance</h1>
+      <p class="text-torn-muted text-sm mt-1">Underwritten by Torn City Property & Casualty (TCP&C)</p>
+      <p class="text-torn-accent text-sm font-medium">You take the drugs. We take the risk.</p>
+    </div>
+  </header>
+
+  <main class="max-w-5xl mx-auto px-4 py-10">
+
+    <section class="mb-10">
+      <p class="text-gray-300 leading-relaxed">
+        OD Insurance allows you to transfer the financial risk of an overdose to an insurance provider. For a small premium, you receive a guaranteed payout if a covered overdose occurs, helping you recover lost resources and get back to training sooner. It's a simple way to protect your investment and turn an unexpected loss into a manageable expense.
+      </p>
+    </section>
+
+    <!-- How it works -->
+    <section class="mb-10 bg-torn-card border border-torn-border rounded-xl p-6">
+      <h2 class="text-xl font-semibold mb-4">How it works</h2>
+      <p class="text-sm text-torn-muted mb-6">Three steps. That is the whole product.</p>
+      <div class="space-y-5 text-sm text-gray-300">
+        <div>
+          <span class="font-bold text-torn-accent">1.</span> Validate your API key and choose a policy.<br>
+          Enter your Limited or Full Access API key above, then select the premium level you want. The payout updates automatically. Higher premiums scale the payout.
+        </div>
+        <div>
+          <span class="font-bold text-torn-accent">2.</span> Send the premium with the correct message.<br>
+          Click <strong>Send Premium</strong> (available after API validation). It opens your inventory. Send the exact Xanax amount to <strong>OompaX [4504627]</strong> with the required message shown on the policy (e.g. <code>OD ECSTASY</code>, <code>OD STACK</code>, <code>OD FULL</code>). No message = no coverage. A new payment of the same type replaces any previous policy.
+        </div>
+        <div>
+          <span class="font-bold text-torn-accent">3.</span> Use the drug and claim if you OD.<br>
+          Coverage starts when the Xanax is received. If you overdose within the window, use the Claim Bot below or rely on API auto-claim. Payouts are sent within 12 hours (4 hours with API).
+        </div>
+      </div>
+    </section>
+
+    <!-- API Key -->
+    <section class="mb-10 bg-torn-card border border-torn-border rounded-xl p-6">
+      <h2 class="text-lg font-medium mb-2">API Key Required</h2>
+      <p class="text-sm text-torn-muted mb-4">An API key is required to send premium, file claims, and view your policy history.</p>
+      <div class="flex flex-col sm:flex-row gap-3">
+        <input id="api-key-input" type="text" placeholder="Enter your Torn API key..." class="flex-1 bg-black/40 border border-torn-border rounded-lg px-4 py-2.5 text-sm">
+        <button onclick="validateKey()" class="bg-torn-accent text-black font-medium px-6 py-2.5 rounded-lg text-sm">Validate Key</button>
+      </div>
+      <p id="api-status" class="text-sm mt-3 text-torn-muted"></p>
+      <div id="loyalty-display" class="mt-4 text-sm text-torn-accent hidden">
+        <p id="loyalty-text"></p>
+      </div>
+      <div id="odx-status" class="mt-2 text-sm text-torn-accent hidden"></div>
+    </section>
+
+    <!-- Key Rules -->
+    <section class="mb-10 bg-torn-card border border-torn-border rounded-xl p-5">
+      <h2 class="font-semibold text-lg mb-3">Key Rules</h2>
+      <ul class="text-sm text-gray-300 space-y-1 list-disc list-inside">
+        <li>An API key is required before you can send a premium or file a claim.</li>
+        <li>Claims must be submitted within <strong>24 hours</strong> of the overdose.</li>
+        <li>Payouts are sent within <strong>12 hours</strong> of a valid claim (or <strong>4 hours</strong> with API auto-claim).</li>
+        <li>Only one policy of the same type can be active at a time. Buying a new policy of the same type replaces the previous one.</li>
+        <li>If you purchase a new policy that covers the same drug as an existing active policy, the longer-duration policy takes priority. A shorter-duration policy cannot replace a longer one.</li>
+        <li>Full Happy Jump coverage cannot be purchased while any other Xanax policy is active.</li>
+        <li>You must send the exact required message with your premium or the policy is not purchased.</li>
+      </ul>
+    </section>
+
+    <!-- Customer Bonuses -->
+    <section class="mb-10 bg-torn-card border border-torn-border rounded-xl p-5">
+      <h2 class="font-semibold text-lg mb-3">Customer Bonuses</h2>
+      <ul class="text-sm text-gray-300 space-y-2 list-disc list-inside">
+        <li><strong>Overdose X:</strong> Players with the Overdose X faction perk receive higher payouts on every policy. Higher rates are verified automatically with your API key.</li>
+        <li><strong>Loyalty Bonus:</strong> After 10 clean policies in the last 90 days you receive +1 Xanax on every claim. After 20 clean policies you receive +2 Xanax. Only policies that expire with zero claims count toward the bonus.</li>
+      </ul>
+    </section>
+
+    <!-- Policy History -->
+    <section class="mb-10 bg-torn-card border border-torn-border rounded-xl p-6">
+      <h2 class="text-lg font-medium mb-4">Your Policy History</h2>
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm">
+          <thead>
+            <tr class="text-left text-torn-muted border-b border-torn-border">
+              <th class="pb-2">Date</th>
+              <th class="pb-2">Policy</th>
+              <th class="pb-2">Premium</th>
+              <th class="pb-2">Ends In</th>
+              <th class="pb-2">Max Claims</th>
+              <th class="pb-2">Status</th>
+            </tr>
+          </thead>
+          <tbody id="policy-history" class="text-gray-300"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Policies -->
+    <div class="space-y-6 mb-16">
+      <!-- Ecstasy -->
+      <div class="bg-torn-card border border-torn-border rounded-xl p-6">
+        <div class="flex flex-col lg:flex-row justify-between gap-6">
+          <div class="flex-1">
+            <div class="flex items-center gap-2 mb-2">
+              <h3 class="text-xl font-medium text-torn-accent">Ecstasy (Happy Jump)</h3>
+              <span class="text-xs bg-green-900/40 text-green-300 px-2 py-0.5 rounded">2 Hours</span>
+            </div>
+            <p class="text-sm text-torn-muted mb-3">Coverage for one Ecstasy overdose</p>
+            <code class="bg-black/40 px-3 py-1 rounded text-torn-accent font-mono text-sm">OD ECSTASY</code>
+            <div class="mt-4 text-sm space-y-1">
+              <p class="font-medium text-gray-200">Claim Payout</p>
+              <p><strong>Standard:</strong> 15× Xanax per 1× premium</p>
+              <p><strong>Overdose X:</strong> <span class="text-torn-accent">21× Xanax</span> per 1× premium</p>
+              <p class="text-xs text-torn-muted">+1 or +2 Xanax bonus may apply based on your clean policy history.</p>
+            </div>
+            <div class="mt-4">
+              <p class="text-sm text-gray-400 mb-2">Select Premium:</p>
+              <div class="flex flex-wrap gap-2" id="btn-ecstasy"></div>
+            </div>
+          </div>
+          <div class="bg-black/30 border border-torn-border rounded-lg p-5 text-center min-w-[200px]">
+            <p class="text-sm text-torn-muted">Selected Payout</p>
+            <p class="text-2xl font-bold my-1"><span id="pay-ecstasy-std">15</span>× / <span id="pay-ecstasy-odx">21</span>×</p>
+            <p class="text-xs text-torn-muted mb-3">Standard / Overdose X</p>
+            <p id="send-ecstasy-note" class="text-xs text-yellow-400 mb-2">Must validate API to send premium</p>
+            <p id="send-ecstasy-status" class="text-xs text-torn-accent mb-2 hidden"></p>
+            <button id="send-ecstasy" disabled class="w-full bg-gray-600 text-gray-400 font-medium py-2 rounded-lg text-sm cursor-not-allowed">Send Premium</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 48-hour -->
+      <div class="bg-torn-card border border-torn-border rounded-xl p-6">
+        <div class="flex flex-col lg:flex-row justify-between gap-6">
+          <div class="flex-1">
+            <div class="flex items-center gap-2 mb-2">
+              <h3 class="text-xl font-medium text-torn-orange">48-hour Xanax</h3>
+              <span class="text-xs bg-orange-900/40 text-orange-300 px-2 py-0.5 rounded">48 Hours</span>
+            </div>
+            <p class="text-sm text-torn-muted mb-3">Multiple Xanax overdoses</p>
+            <code class="bg-black/40 px-3 py-1 rounded text-torn-orange font-mono text-sm">OD STACK</code>
+            <div class="mt-4 text-sm space-y-1">
+              <p class="font-medium text-gray-200">Claim Payout</p>
+              <p><strong>Standard:</strong> 8× Xanax per OD (at 2×)</p>
+              <p><strong>Overdose X:</strong> <span class="text-torn-orange">11× Xanax</span> per OD (at 2×)</p>
+              <p class="text-yellow-400 font-medium">Maximum 2 claims per policy purchased</p>
+              <p class="text-xs text-torn-muted">+1 or +2 Xanax bonus may apply based on your clean policy history.</p>
+            </div>
+            <div class="mt-4">
+              <p class="text-sm text-gray-400 mb-2">Select Premium:</p>
+              <div class="flex flex-wrap gap-2" id="btn-stack"></div>
+            </div>
+          </div>
+          <div class="bg-black/30 border border-torn-border rounded-lg p-5 text-center min-w-[200px]">
+            <p class="text-sm text-torn-muted">Selected Payout per OD</p>
+            <p class="text-2xl font-bold my-1"><span id="pay-stack-std">8</span>× / <span id="pay-stack-odx">11</span>×</p>
+            <p class="text-xs text-torn-muted mb-3">Standard / Overdose X</p>
+            <p id="send-stack-note" class="text-xs text-yellow-400 mb-2">Must validate API to send premium</p>
+            <p id="send-stack-status" class="text-xs text-torn-accent mb-2 hidden"></p>
+            <button id="send-stack" disabled class="w-full bg-gray-600 text-gray-400 font-medium py-2 rounded-lg text-sm cursor-not-allowed">Send Premium</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Full Jump -->
+      <div class="bg-torn-card border border-torn-border rounded-xl p-6">
+        <div class="flex flex-col lg:flex-row justify-between gap-6">
+          <div class="flex-1">
+            <div class="flex items-center gap-2 mb-2">
+              <h3 class="text-xl font-medium text-torn-pink">Full Happy Jump</h3>
+              <span class="text-xs bg-pink-900/40 text-pink-300 px-2 py-0.5 rounded">3 Days</span>
+            </div>
+            <p class="text-sm text-torn-muted mb-3">Covers 4 Xanax + final Ecstasy</p>
+            <code class="bg-black/40 px-3 py-1 rounded text-torn-pink font-mono text-sm">OD FULL</code>
+            <div class="mt-4 text-sm space-y-1">
+              <p class="font-medium text-gray-200">Claim Payout</p>
+              <p><strong>Standard:</strong> 7× (Xanax) / 20× (Ecstasy) at 2×</p>
+              <p><strong>Overdose X:</strong> <span class="text-torn-pink">9× / 26×</span> at 2×</p>
+              <p class="text-yellow-400 font-medium">Maximum 1 claim per policy purchased</p>
+              <p class="text-xs text-torn-muted">+1 or +2 Xanax bonus may apply based on your clean policy history.</p>
+            </div>
+            <div class="mt-4">
+              <p class="text-sm text-gray-400 mb-2">Select Premium:</p>
+              <div class="flex flex-wrap gap-2" id="btn-full"></div>
+            </div>
+          </div>
+          <div class="bg-black/30 border border-torn-border rounded-lg p-5 text-center min-w-[220px]">
+            <p class="text-sm text-torn-muted">Selected Payout</p>
+            <p class="text-lg font-bold"><span id="pay-full-x-std">7</span>× / <span id="pay-full-e-std">20</span>×</p>
+            <p class="text-lg font-bold text-torn-pink"><span id="pay-full-x-odx">9</span>× / <span id="pay-full-e-odx">26</span>×</p>
+            <p class="text-xs text-torn-muted mb-3">Xanax OD / Ecstasy OD</p>
+            <p id="send-full-note" class="text-xs text-yellow-400 mb-2">Must validate API to send premium</p>
+            <p id="send-full-status" class="text-xs text-torn-accent mb-2 hidden"></p>
+            <button id="send-full" disabled class="w-full bg-gray-600 text-gray-400 font-medium py-2 rounded-lg text-sm cursor-not-allowed">Send Premium</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 7-day -->
+      <div class="bg-torn-card border border-torn-border rounded-xl p-6">
+        <div class="flex flex-col lg:flex-row justify-between gap-6">
+          <div class="flex-1">
+            <div class="flex items-center gap-2 mb-2">
+              <h3 class="text-xl font-medium text-torn-purple">7-day Xanax</h3>
+              <span class="text-xs bg-purple-900/40 text-purple-300 px-2 py-0.5 rounded">7 Days</span>
+            </div>
+            <p class="text-sm text-torn-muted mb-3">Multiple overdoses over 7 days</p>
+            <code class="bg-black/40 px-3 py-1 rounded text-torn-purple font-mono text-sm">OD WEEK</code>
+            <div class="mt-4 text-sm space-y-1">
+              <p class="font-medium text-gray-200">Claim Payout</p>
+              <p><strong>Standard:</strong> 14× Xanax per OD (at 10×)</p>
+              <p><strong>Overdose X:</strong> <span class="text-torn-purple">18× Xanax</span> per OD (at 10×)</p>
+              <p class="text-yellow-400 font-medium">Maximum 2 claims per policy purchased</p>
+              <p class="text-xs text-torn-muted">+1 or +2 Xanax bonus may apply based on your clean policy history.</p>
+            </div>
+            <div class="mt-4">
+              <p class="text-sm text-gray-400 mb-2">Select Premium:</p>
+              <div class="flex flex-wrap gap-2" id="btn-week"></div>
+            </div>
+          </div>
+          <div class="bg-black/30 border border-torn-border rounded-lg p-5 text-center min-w-[200px]">
+            <p class="text-sm text-torn-muted">Selected Payout per OD</p>
+            <p class="text-2xl font-bold my-1"><span id="pay-week-std">14</span>× / <span id="pay-week-odx">18</span>×</p>
+            <p class="text-xs text-torn-muted mb-3">Standard / Overdose X</p>
+            <p id="send-week-note" class="text-xs text-yellow-400 mb-2">Must validate API to send premium</p>
+            <p id="send-week-status" class="text-xs text-torn-accent mb-2 hidden"></p>
+            <button id="send-week" disabled class="w-full bg-gray-600 text-gray-400 font-medium py-2 rounded-lg text-sm cursor-not-allowed">Send Premium</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 30-day -->
+      <div class="bg-torn-card border border-torn-border rounded-xl p-6">
+        <div class="flex flex-col lg:flex-row justify-between gap-6">
+          <div class="flex-1">
+            <div class="flex items-center gap-2 mb-2">
+              <h3 class="text-xl font-medium text-blue-400">30-day Xanax</h3>
+              <span class="text-xs bg-blue-900/40 text-blue-300 px-2 py-0.5 rounded">30 Days</span>
+            </div>
+            <p class="text-sm text-torn-muted mb-3">Multiple overdoses over 30 days</p>
+            <code class="bg-black/40 px-3 py-1 rounded text-blue-400 font-mono text-sm">OD MONTH</code>
+            <div class="mt-4 text-sm space-y-1">
+              <p class="font-medium text-gray-200">Claim Payout</p>
+              <p><strong>Standard:</strong> 13× Xanax per OD (at 40×)</p>
+              <p><strong>Overdose X:</strong> <span class="text-blue-400">17× Xanax</span> per OD (at 40×)</p>
+              <p class="text-yellow-400 font-medium">Maximum 4 claims per policy purchased</p>
+              <p class="text-xs text-torn-muted">+1 or +2 Xanax bonus may apply based on your clean policy history.</p>
+            </div>
+            <div class="mt-4">
+              <p class="text-sm text-gray-400 mb-2">Select Premium:</p>
+              <div class="flex flex-wrap gap-2" id="btn-month"></div>
+            </div>
+          </div>
+          <div class="bg-black/30 border border-torn-border rounded-lg p-5 text-center min-w-[200px]">
+            <p class="text-sm text-torn-muted">Selected Payout per OD</p>
+            <p class="text-2xl font-bold my-1"><span id="pay-month-std">13</span>× / <span id="pay-month-odx">17</span>×</p>
+            <p class="text-xs text-torn-muted mb-3">Standard / Overdose X</p>
+            <p id="send-month-note" class="text-xs text-yellow-400 mb-2">Must validate API to send premium</p>
+            <p id="send-month-status" class="text-xs text-torn-accent mb-2 hidden"></p>
+            <button id="send-month" disabled class="w-full bg-gray-600 text-gray-400 font-medium py-2 rounded-lg text-sm cursor-not-allowed">Send Premium</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Claim Bot -->
+    <section class="mb-16 bg-torn-card border border-torn-border rounded-xl p-6">
+      <h2 class="text-lg font-medium mb-2">Claim Bot</h2>
+      <p class="text-sm text-torn-muted mb-2">File a claim manually if auto-claim did not trigger. Paste your overdose event log below.</p>
+      <p class="text-sm text-yellow-400 mb-4">Please wait at least 5 minutes from the time of your OD to submit a claim manually.</p>
+
+      <div class="mb-4">
+        <label class="text-sm text-gray-400 block mb-1">Select Active Policy</label>
+        <select id="claim-policy-select" class="w-full bg-black/40 border border-torn-border rounded-lg px-4 py-2.5 text-sm">
+          <option value="">Validate API key first</option>
+        </select>
+      </div>
+
+      <textarea id="claim-log" rows="4" placeholder="Paste the overdose event here..." class="w-full bg-black/40 border border-torn-border rounded-lg px-4 py-3 text-sm mb-3"></textarea>
+      <button onclick="submitClaim()" class="bg-torn-accent text-black font-medium px-6 py-2.5 rounded-lg text-sm">Submit Claim</button>
+      <p id="claim-status" class="text-sm mt-3 text-torn-muted"></p>
+    </section>
+
+    <!-- Disclaimer -->
+    <section class="mb-10 bg-torn-card border border-torn-border rounded-xl p-5 text-sm text-gray-300">
+      <h2 class="font-semibold text-lg mb-2 text-white">Disclaimer</h2>
+      <p>Overdose insurance involves financial risk. While this service can help offset losses from an overdose, it does not eliminate the risk of using drugs. Only purchase coverage you can afford to lose. This is a player-run service and is not affiliated with Torn City.</p>
+    </section>
+
+    <!-- Contact / Support -->
+    <section class="mb-10 text-center text-sm text-torn-muted">
+      <p>Questions or issues with a claim? Message <strong>OompaX [4504627]</strong> in-game.</p>
+    </section>
+
+    <footer class="text-center text-sm text-torn-muted mt-12 pt-6 border-t border-torn-border">
+      <p>Underwritten by Torn City Property & Casualty.</p>
+      <p>An independent, player-operated insurance provider. Established 2026.</p>
+      <p class="mt-2"><a href="admin.html" class="text-torn-accent underline">Admin</a></p>
+    </footer>
+  </main>
+
+  <script>
+    const API_BASE = "https://od-insurance-production.up.railway.app";
+    let apiValidated = false;
+    let currentPlayerId = null;
+    let hasOverdoseX = false;
+    const selectedMultipliers = { ecstasy: 1, stack: 1, full: 1, week: 1, month: 1 };
+
+    function showStatus(id, message, isError = false) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.textContent = message;
+      el.className = `text-xs mb-2 ${isError ? 'text-red-400' : 'text-torn-accent'}`;
+      el.classList.remove('hidden');
+      setTimeout(() => el.classList.add('hidden'), 5000);
+    }
+
+    function timeRemaining(endTime) {
+      const diff = endTime - Math.floor(Date.now() / 1000);
+      if (diff <= 0) return 'Expired';
+      const h = Math.floor(diff / 3600);
+      const m = Math.floor((diff % 3600) / 60);
+      return h > 0 ? `${h}h ${m}m` : `${m}m`;
+    }
+
+    async function validateKey() {
+      const key = document.getElementById('api-key-input').value.trim();
+      const status = document.getElementById('api-status');
+
+      if (!key || key.length < 10) {
+        status.textContent = 'Please enter a valid API key.';
+        status.className = 'text-sm mt-3 text-red-400';
+        return;
+      }
+
+      status.textContent = 'Validating...';
+      status.className = 'text-sm mt-3 text-torn-muted';
+
+      try {
+        const basicRes = await fetch(`https://api.torn.com/user/?selections=basic,perks&key=${key}&comment=ODInsurance`);
+        const basicData = await basicRes.json();
+
+        if (basicData.error) {
+          status.textContent = 'Invalid API key. Please check and try again.';
+          status.className = 'text-sm mt-3 text-red-400';
+          return;
+        }
+
+        currentPlayerId = basicData.player_id;
+        hasOverdoseX = (basicData.perks || []).some(p => String(p).toLowerCase().includes('overdose'));
+
+        apiValidated = true;
+        status.textContent = `API key validated for ${basicData.name}.`;
+        status.className = 'text-sm mt-3 text-torn-accent';
+
+        const odxEl = document.getElementById('odx-status');
+        odxEl.textContent = hasOverdoseX ? 'Overdose X detected — higher payouts apply.' : 'No Overdose X perk detected.';
+        odxEl.classList.remove('hidden');
+
+        try {
+          const loyaltyRes = await fetch(`${API_BASE}/api/loyalty/${currentPlayerId}`);
+          const loyaltyData = await loyaltyRes.json();
+          document.getElementById('loyalty-display').classList.remove('hidden');
+          document.getElementById('loyalty-text').textContent = 
+            `Loyalty Bonus: ${loyaltyData.clean_policies_90d} clean policies (last 90 days). ` +
+            (loyaltyData.bonus_xanax > 0 ? `+${loyaltyData.bonus_xanax} Xanax on claims.` : `Reach 10 for +1 Xanax.`);
+        } catch (e) {}
+
+        loadHistory();
+        loadActivePolicies();
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OompaX's Torn City OD Insurance</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            torn: {
+              dark: '#1a1a1a',
+              card: '#242424',
+              border: '#333',
+              accent: '#4ade80',
+              muted: '#a1a1aa',
+              blue: '#60a5fa',
+              purple: '#c084fc',
+              orange: '#fb923c',
+              pink: '#f472b6'
+            }
+          }
+        }
+      }
+    }
+  </script>
+</head>
+<body class="bg-torn-dark text-white min-h-screen">
+
+  <header class="border-b border-torn-border bg-torn-card">
+    <div class="max-w-5xl mx-auto px-4 py-6">
+      <h1 class="text-2xl font-bold">OompaX's Torn City OD Insurance</h1>
+      <p class="text-torn-muted text-sm mt-1">Underwritten by Torn City Property & Casualty (TCP&C)</p>
+      <p class="text-torn-accent text-sm font-medium">You take the drugs. We take the risk.</p>
+    </div>
+  </header>
+
+  <main class="max-w-5xl mx-auto px-4 py-10">
+
+    <section class="mb-10">
+      <p class="text-gray-300 leading-relaxed">
+        OD Insurance allows you to transfer the financial risk of an overdose to an insurance provider. For a small premium, you receive a guaranteed payout if a covered overdose occurs, helping you recover lost resources and get back to training sooner. It's a simple way to protect your investment and turn an unexpected loss into a manageable expense.
+      </p>
+    </section>
+
+    <section class="mb-10 bg-torn-card border border-torn-border rounded-xl p-6">
+      <h2 class="text-xl font-semibold mb-4">How it works</h2>
+      <p class="text-sm text-torn-muted mb-6">Three steps. That is the whole product.</p>
+      <div class="space-y-5 text-sm text-gray-300">
+        <div>
+          <span class="font-bold text-torn-accent">1.</span> Validate your API key and choose a policy.<br>
+          Enter your Limited or Full Access API key above, then select the premium level you want. The payout updates automatically. Higher premiums scale the payout.
+        </div>
+        <div>
+          <span class="font-bold text-torn-accent">2.</span> Send the premium with the correct message.<br>
+          Click <strong>Send Premium</strong> (available after API validation). It opens your inventory. Send the exact Xanax amount to <strong>OompaX [4504627]</strong> with the required message shown on the policy (e.g. <code>OD ECSTASY</code>, <code>OD STACK</code>, <code>OD FULL</code>). No message = no coverage. A new payment of the same type replaces any previous policy.
+        </div>
+        <div>
+          <span class="font-bold text-torn-accent">3.</span> Use the drug and claim if you OD.<br>
+          Coverage starts when the Xanax is received. If you overdose within the window, use the Claim Bot below or rely on API auto-claim. Payouts are sent within 12 hours (4 hours with API).
+        </div>
+      </div>
+    </section>
+
+    <section class="mb-10 bg-torn-card border border-torn-border rounded-xl p-6">
+      <h2 class="text-lg font-medium mb-2">API Key Required</h2>
+      <p class="text-sm text-torn-muted mb-4">An API key is required to send premium, file claims, and view your policy history.</p>
+      <div class="flex flex-col sm:flex-row gap-3">
+        <input id="api-key-input" type="text" placeholder="Enter your Torn API key..." class="flex-1 bg-black/40 border border-torn-border rounded-lg px-4 py-2.5 text-sm">
+        <button onclick="validateKey()" class="bg-torn-accent text-black font-medium px-6 py-2.5 rounded-lg text-sm">Validate Key</button>
+      </div>
+      <p id="api-status" class="text-sm mt-3 text-torn-muted"></p>
+      <div id="loyalty-display" class="mt-4 text-sm text-torn-accent hidden">
+        <p id="loyalty-text"></p>
+      </div>
+      <div id="odx-status" class="mt-2 text-sm text-torn-accent hidden"></div>
+    </section>
+
+    <section class="mb-10 bg-torn-card border border-torn-border rounded-xl p-5">
+      <h2 class="font-semibold text-lg mb-3">Key Rules</h2>
+      <ul class="text-sm text-gray-300 space-y-1 list-disc list-inside">
+        <li>An API key is required before you can send a premium or file a claim.</li>
+        <li>Claims must be submitted within <strong>24 hours</strong> of the overdose.</li>
+        <li>Payouts are sent within <strong>12 hours</strong> of a valid claim (or <strong>4 hours</strong> with API auto-claim).</li>
+        <li>Only one policy of the same type can be active at a time. Buying a new policy of the same type replaces the previous one.</li>
+        <li>If you purchase a new policy that covers the same drug as an existing active policy, the longer-duration policy takes priority. A shorter-duration policy cannot replace a longer one.</li>
+        <li>Full Happy Jump coverage cannot be purchased while any other Xanax policy is active.</li>
+        <li>You must send the exact required message with your premium or the policy is not purchased.</li>
+      </ul>
+    </section>
+
+    <section class="mb-10 bg-torn-card border border-torn-border rounded-xl p-5">
+      <h2 class="font-semibold text-lg mb-3">Customer Bonuses</h2>
+      <ul class="text-sm text-gray-300 space-y-2 list-disc list-inside">
+        <li><strong>Overdose X:</strong> Players with the Overdose X faction perk receive higher payouts on every policy. Higher rates are verified automatically with your API key.</li>
+        <li><strong>Loyalty Bonus:</strong> After 10 clean policies in the last 90 days you receive +1 Xanax on every claim. After 20 clean policies you receive +2 Xanax. Only policies that expire with zero claims count toward the bonus.</li>
+      </ul>
+    </section>
+
+    <section class="mb-10 bg-torn-card border border-torn-border rounded-xl p-6">
+      <h2 class="text-lg font-medium mb-4">Your Policy History</h2>
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm">
+          <thead>
+            <tr class="text-left text-torn-muted border-b border-torn-border">
+              <th class="pb-2">Date</th>
+              <th class="pb-2">Policy</th>
+              <th class="pb-2">Premium</th>
+              <th class="pb-2">Ends In</th>
+              <th class="pb-2">Max Claims</th>
+              <th class="pb-2">Status</th>
+            </tr>
+          </thead>
+          <tbody id="policy-history" class="text-gray-300"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <div class="space-y-6 mb-16">
+      <div class="bg-torn-card border border-torn-border rounded-xl p-6">
+        <div class="flex flex-col lg:flex-row justify-between gap-6">
+          <div class="flex-1">
+            <div class="flex items-center gap-2 mb-2">
+              <h3 class="text-xl font-medium text-torn-accent">Ecstasy (Happy Jump)</h3>
+              <span class="text-xs bg-green-900/40 text-green-300 px-2 py-0.5 rounded">2 Hours</span>
+            </div>
+            <p class="text-sm text-torn-muted mb-3">Coverage for one Ecstasy overdose</p>
+            <code class="bg-black/40 px-3 py-1 rounded text-torn-accent font-mono text-sm">OD ECSTASY</code>
+            <div class="mt-4 text-sm space-y-1">
+              <p class="font-medium text-gray-200">Claim Payout</p>
+              <p><strong>Standard:</strong> 15× Xanax per 1× premium</p>
+              <p><strong>Overdose X:</strong> <span class="text-torn-accent">21× Xanax</span> per 1× premium</p>
+              <p class="text-xs text-torn-muted">+1 or +2 Xanax bonus may apply based on your clean policy history.</p>
+            </div>
+            <div class="mt-4">
+              <p class="text-sm text-gray-400 mb-2">Select Premium:</p>
+              <div class="flex flex-wrap gap-2" id="btn-ecstasy"></div>
+            </div>
+          </div>
+          <div class="bg-black/30 border border-torn-border rounded-lg p-5 text-center min-w-[200px]">
+            <p class="text-sm text-torn-muted">Selected Payout</p>
+            <p class="text-2xl font-bold my-1"><span id="pay-ecstasy-std">15</span>× / <span id="pay-ecstasy-odx">21</span>×</p>
+            <p class="text-xs text-torn-muted mb-3">Standard / Overdose X</p>
+            <p id="send-ecstasy-note" class="text-xs text-yellow-400 mb-2">Must validate API to send premium</p>
+            <p id="send-ecstasy-status" class="text-xs text-torn-accent mb-2 hidden"></p>
+            <button id="send-ecstasy" disabled class="w-full bg-gray-600 text-gray-400 font-medium py-2 rounded-lg text-sm cursor-not-allowed">Send Premium</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="bg-torn-card border border-torn-border rounded-xl p-6">
+        <div class="flex flex-col lg:flex-row justify-between gap-6">
+          <div class="flex-1">
+            <div class="flex items-center gap-2 mb-2">
+              <h3 class="text-xl font-medium text-torn-orange">48-hour Xanax</h3>
+              <span class="text-xs bg-orange-900/40 text-orange-300 px-2 py-0.5 rounded">48 Hours</span>
+            </div>
+            <p class="text-sm text-torn-muted mb-3">Multiple Xanax overdoses</p>
+            <code class="bg-black/40 px-3 py-1 rounded text-torn-orange font-mono text-sm">OD STACK</code>
+            <div class="mt-4 text-sm space-y-1">
+              <p class="font-medium text-gray-200">Claim Payout</p>
+              <p><strong>Standard:</strong> 8× Xanax per OD (at 2×)</p>
+              <p><strong>Overdose X:</strong> <span class="text-torn-orange">11× Xanax</span> per OD (at 2×)</p>
+              <p class="text-yellow-400 font-medium">Maximum 2 claims per policy purchased</p>
+              <p class="text-xs text-torn-muted">+1 or +2 Xanax bonus may apply based on your clean policy history.</p>
+            </div>
+            <div class="mt-4">
+              <p class="text-sm text-gray-400 mb-2">Select Premium:</p>
+              <div class="flex flex-wrap gap-2" id="btn-stack"></div>
+            </div>
+          </div>
+          <div class="bg-black/30 border border-torn-border rounded-lg p-5 text-center min-w-[200px]">
+            <p class="text-sm text-torn-muted">Selected Payout per OD</p>
+            <p class="text-2xl font-bold my-1"><span id="pay-stack-std">8</span>× / <span id="pay-stack-odx">11</span>×</p>
+            <p class="text-xs text-torn-muted mb-3">Standard / Overdose X</p>
+            <p id="send-stack-note" class="text-xs text-yellow-400 mb-2">Must validate API to send premium</p>
+            <p id="send-stack-status" class="text-xs text-torn-accent mb-2 hidden"></p>
+            <button id="send-stack" disabled class="w-full bg-gray-600 text-gray-400 font-medium py-2 rounded-lg text-sm cursor-not-allowed">Send Premium</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="bg-torn-card border border-torn-border rounded-xl p-6">
+        <div class="flex flex-col lg:flex-row justify-between gap-6">
+          <div class="flex-1">
+            <div class="flex items-center gap-2 mb-2">
+              <h3 class="text-xl font-medium text-torn-pink">Full Happy Jump</h3>
+              <span class="text-xs bg-pink-900/40 text-pink-300 px-2 py-0.5 rounded">3 Days</span>
+            </div>
+            <p class="text-sm text-torn-muted mb-3">Covers 4 Xanax + final Ecstasy</p>
+            <code class="bg-black/40 px-3 py-1 rounded text-torn-pink font-mono text-sm">OD FULL</code>
+            <div class="mt-4 text-sm space-y-1">
+              <p class="font-medium text-gray-200">Claim Payout</p>
+              <p><strong>Standard:</strong> 7× (Xanax) / 20× (Ecstasy) at 2×</p>
+              <p><strong>Overdose X:</strong> <span class="text-torn-pink">9× / 26×</span> at 2×</p>
+              <p class="text-yellow-400 font-medium">Maximum 1 claim per policy purchased</p>
+              <p class="text-xs text-torn-muted">+1 or +2 Xanax bonus may apply based on your clean policy history.</p>
+            </div>
+            <div class="mt-4">
+              <p class="text-sm text-gray-400 mb-2">Select Premium:</p>
+              <div class="flex flex-wrap gap-2" id="btn-full"></div>
+            </div>
+          </div>
+          <div class="bg-black/30 border border-torn-border rounded-lg p-5 text-center min-w-[220px]">
+            <p class="text-sm text-torn-muted">Selected Payout</p>
+            <p class="text-lg font-bold"><span id="pay-full-x-std">7</span>× / <span id="pay-full-e-std">20</span>×</p>
+            <p class="text-lg font-bold text-torn-pink"><span id="pay-full-x-odx">9</span>× / <span id="pay-full-e-odx">26</span>×</p>
+            <p class="text-xs text-torn-muted mb-3">Xanax OD / Ecstasy OD</p>
+            <p id="send-full-note" class="text-xs text-yellow-400 mb-2">Must validate API to send premium</p>
+            <p id="send-full-status" class="text-xs text-torn-accent mb-2 hidden"></p>
+            <button id="send-full" disabled class="w-full bg-gray-600 text-gray-400 font-medium py-2 rounded-lg text-sm cursor-not-allowed">Send Premium</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="bg-torn-card border border-torn-border rounded-xl p-6">
+        <div class="flex flex-col lg:flex-row justify-between gap-6">
+          <div class="flex-1">
+            <div class="flex items-center gap-2 mb-2">
+              <h3 class="text-xl font-medium text-torn-purple">7-day Xanax</h3>
+              <span class="text-xs bg-purple-900/40 text-purple-300 px-2 py-0.5 rounded">7 Days</span>
+            </div>
+            <p class="text-sm text-torn-muted mb-3">Multiple overdoses over 7 days</p>
+            <code class="bg-black/40 px-3 py-1 rounded text-torn-purple font-mono text-sm">OD WEEK</code>
+            <div class="mt-4 text-sm space-y-1">
+              <p class="font-medium text-gray-200">Claim Payout</p>
+              <p><strong>Standard:</strong> 14× Xanax per OD (at 10×)</p>
+              <p><strong>Overdose X:</strong> <span class="text-torn-purple">18× Xanax</span> per OD (at 10×)</p>
+              <p class="text-yellow-400 font-medium">Maximum 2 claims per policy purchased</p>
+              <p class="text-xs text-torn-muted">+1 or +2 Xanax bonus may apply based on your clean policy history.</p>
+            </div>
+            <div class="mt-4">
+              <p class="text-sm text-gray-400 mb-2">Select Premium:</p>
+              <div class="flex flex-wrap gap-2" id="btn-week"></div>
+            </div>
+          </div>
+          <div class="bg-black/30 border border-torn-border rounded-lg p-5 text-center min-w-[200px]">
+            <p class="text-sm text-torn-muted">Selected Payout per OD</p>
+            <p class="text-2xl font-bold my-1"><span id="pay-week-std">14</span>× / <span id="pay-week-odx">18</span>×</p>
+            <p class="text-xs text-torn-muted mb-3">Standard / Overdose X</p>
+            <p id="send-week-note" class="text-xs text-yellow-400 mb-2">Must validate API to send premium</p>
+            <p id="send-week-status" class="text-xs text-torn-accent mb-2 hidden"></p>
+            <button id="send-week" disabled class="w-full bg-gray-600 text-gray-400 font-medium py-2 rounded-lg text-sm cursor-not-allowed">Send Premium</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="bg-torn-card border border-torn-border rounded-xl p-6">
+        <div class="flex flex-col lg:flex-row justify-between gap-6">
+          <div class="flex-1">
+            <div class="flex items-center gap-2 mb-2">
+              <h3 class="text-xl font-medium text-blue-400">30-day Xanax</h3>
+              <span class="text-xs bg-blue-900/40 text-blue-300 px-2 py-0.5 rounded">30 Days</span>
+            </div>
+            <p class="text-sm text-torn-muted mb-3">Multiple overdoses over 30 days</p>
+            <code class="bg-black/40 px-3 py-1 rounded text-blue-400 font-mono text-sm">OD MONTH</code>
+            <div class="mt-4 text-sm space-y-1">
+              <p class="font-medium text-gray-200">Claim Payout</p>
+              <p><strong>Standard:</strong> 13× Xanax per OD (at 40×)</p>
+              <p><strong>Overdose X:</strong> <span class="text-blue-400">17× Xanax</span> per OD (at 40×)</p>
+              <p class="text-yellow-400 font-medium">Maximum 4 claims per policy purchased</p>
+              <p class="text-xs text-torn-muted">+1 or +2 Xanax bonus may apply based on your clean policy history.</p>
+            </div>
+            <div class="mt-4">
+              <p class="text-sm text-gray-400 mb-2">Select Premium:</p>
+              <div class="flex flex-wrap gap-2" id="btn-month"></div>
+            </div>
+          </div>
+          <div class="bg-black/30 border border-torn-border rounded-lg p-5 text-center min-w-[200px]">
+            <p class="text-sm text-torn-muted">Selected Payout per OD</p>
+            <p class="text-2xl font-bold my-1"><span id="pay-month-std">13</span>× / <span id="pay-month-odx">17</span>×</p>
+            <p class="text-xs text-torn-muted mb-3">Standard / Overdose X</p>
+            <p id="send-month-note" class="text-xs text-yellow-400 mb-2">Must validate API to send premium</p>
+            <p id="send-month-status" class="text-xs text-torn-accent mb-2 hidden"></p>
+            <button id="send-month" disabled class="w-full bg-gray-600 text-gray-400 font-medium py-2 rounded-lg text-sm cursor-not-allowed">Send Premium</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <section class="mb-16 bg-torn-card border border-torn-border rounded-xl p-6">
+      <h2 class="text-lg font-medium mb-2">Claim Bot</h2>
+      <p class="text-sm text-torn-muted mb-2">File a claim manually if auto-claim did not trigger. Paste your overdose event log below.</p>
+      <p class="text-sm text-yellow-400 mb-4">Please wait at least 5 minutes from the time of your OD to submit a claim manually.</p>
+
+      <div class="mb-4">
+        <label class="text-sm text-gray-400 block mb-1">Select Active Policy</label>
+        <select id="claim-policy-select" class="w-full bg-black/40 border border-torn-border rounded-lg px-4 py-2.5 text-sm">
+          <option value="">Validate API key first</option>
+        </select>
+      </div>
+
+      <textarea id="claim-log" rows="4" placeholder="Paste the overdose event here..." class="w-full bg-black/40 border border-torn-border rounded-lg px-4 py-3 text-sm mb-3"></textarea>
+      <button onclick="submitClaim()" class="bg-torn-accent text-black font-medium px-6 py-2.5 rounded-lg text-sm">Submit Claim</button>
+      <p id="claim-status" class="text-sm mt-3 text-torn-muted"></p>
+    </section>
+
+    <section class="mb-10 bg-torn-card border border-torn-border rounded-xl p-5 text-sm text-gray-300">
+      <h2 class="font-semibold text-lg mb-2 text-white">Disclaimer</h2>
+      <p>Overdose insurance involves financial risk. While this service can help offset losses from an overdose, it does not eliminate the risk of using drugs. Only purchase coverage you can afford to lose. This is a player-run service and is not affiliated with Torn City.</p>
+    </section>
+
+    <section class="mb-10 text-center text-sm text-torn-muted">
+      <p>Questions or issues with a claim? Message <strong>OompaX [4504627]</strong> in-game.</p>
+    </section>
+
+    <footer class="text-center text-sm text-torn-muted mt-12 pt-6 border-t border-torn-border">
+      <p>Underwritten by Torn City Property & Casualty.</p>
+      <p>An independent, player-operated insurance provider. Established 2026.</p>
+    </footer>
+  </main>
+
+  <script>
+    const API_BASE = "http://localhost:5000";
+    let apiValidated = false;
+    let currentPlayerId = null;
+    let hasOverdoseX = false;
+    const selectedMultipliers = { ecstasy: 1, stack: 1, full: 1, week: 1, month: 1 };
+
+    function showStatus(id, message, isError = false) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.textContent = message;
+      el.className = `text-xs mb-2 ${isError ? 'text-red-400' : 'text-torn-accent'}`;
+      el.classList.remove('hidden');
+      setTimeout(() => el.classList.add('hidden'), 5000);
+    }
+
+    function timeRemaining(endTime) {
+      const diff = endTime - Math.floor(Date.now() / 1000);
+      if (diff <= 0) return 'Expired';
+      const h = Math.floor(diff / 3600);
+      const m = Math.floor((diff % 3600) / 60);
+      return h > 0 ? `${h}h ${m}m` : `${m}m`;
+    }
+
+    async function validateKey() {
+      const key = document.getElementById('api-key-input').value.trim();
+      const status = document.getElementById('api-status');
+
+      if (!key || key.length < 10) {
+        status.textContent = 'Please enter a valid API key.';
+        status.className = 'text-sm mt-3 text-red-400';
+        return;
+      }
+
+      status.textContent = 'Validating...';
+      status.className = 'text-sm mt-3 text-torn-muted';
+
+      try {
+        const basicRes = await fetch(`https://api.torn.com/user/?selections=basic,perks&key=${key}&comment=ODInsurance`);
+        const basicData = await basicRes.json();
+
+        if (basicData.error) {
+          status.textContent = 'Invalid API key. Please check and try again.';
+          status.className = 'text-sm mt-3 text-red-400';
+          return;
+        }
+
+        currentPlayerId = basicData.player_id;
+        hasOverdoseX = (basicData.perks || []).some(p => String(p).toLowerCase().includes('overdose'));
+
+        apiValidated = true;
+        status.textContent = `API key validated for ${basicData.name}.`;
+        status.className = 'text-sm mt-3 text-torn-accent';
+
+        const odxEl = document.getElementById('odx-status');
+        odxEl.textContent = hasOverdoseX ? 'Overdose X detected — higher payouts apply.' : 'No Overdose X perk detected.';
+        odxEl.classList.remove('hidden');
+
+        try {
+          const loyaltyRes = await fetch(`${API_BASE}/api/loyalty/${currentPlayerId}`);
+          const loyaltyData = await loyaltyRes.json();
+          document.getElementById('loyalty-display').classList.remove('hidden');
+          document.getElementById('loyalty-text').textContent = 
+            `Loyalty Bonus: ${loyaltyData.clean_policies_90d} clean policies (last 90 days). ` +
+            (loyaltyData.bonus_xanax > 0 ? `+${loyaltyData.bonus_xanax} Xanax on claims.` : `Reach 10 for +1 Xanax.`);
+        } catch (e) {}
+
+        loadHistory();
+        loadActivePolicies();
+
+        const policyMap = {
+          ecstasy: 'Ecstasy',
+          stack: '48-hour',
+          full: 'Full Happy Jump',
+          week: '7-day',
+          month: '30-day'
+        };
+
+        ['ecstasy','stack','full','week','month'].forEach(id => {
+          const btn = document.getElementById('send-' + id);
+          const note = document.getElementById('send-' + id + '-note');
+          if (btn) {
+            btn.disabled = false;
+            btn.className = 'w-full bg-torn-accent text-black font-medium py-2 rounded-lg text-sm hover:bg-green-400';
+            btn.onclick = async () => {
+              const key = document.getElementById('api-key-input').value.trim();
+              const policyType = policyMap[id];
+              const premium = selectedMultipliers[id] || 1;
+
+              try {
+                const res = await fetch(`${API_BASE}/api/register`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ api_key: key, policy_type: policyType, premium: premium })
+                });
+                const data = await res.json();
+                if (data.success) {
+                  showStatus('send-' + id + '-status', 'Policy registered! Opening inventory...');
+                  window.open('https://www.torn.com/item.php', '_blank');
+                  loadHistory();
+                  loadActivePolicies();
+                } else {
+                  showStatus('send-' + id + '-status', data.error || 'Could not register policy', true);
+                }
+              } catch (e) {
+                showStatus('send-' + id + '-status', 'Could not reach the server.', true);
+              }
+            };
+          }
+          if (note) note.style.display = 'none';
+        });
+
+      } catch (err) {
+        status.textContent = 'Could not reach Torn API.';
+        status.className = 'text-sm mt-3 text-red-400';
+      }
+    }
+
+    async function loadHistory() {
+      if (!currentPlayerId) return;
+      try {
+        const res = await fetch(`${API_BASE}/api/history/${currentPlayerId}`);
+        const data = await res.json();
+        const tbody = document.getElementById('policy-history');
+        if (!data.policies || data.policies.length === 0) {
+          tbody.innerHTML = '<tr><td class="py-3 text-torn-muted italic" colspan="6">No policy history yet.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = data.policies.map(p => `
+          <tr class="border-b border-torn-border/50">
+            <td class="py-3">${new Date(p.created_at * 1000).toLocaleDateString()}</td>
+            <td>${p.policy_type}</td>
+            <td>${p.premium}×</td>
+            <td>${p.active ? timeRemaining(p.end_time || p.expires_at) : '—'}</td>
+            <td>${p.max_claims}</td>
+            <td class="${p.active ? 'text-green-400' : 'text-gray-400'}">${p.active ? 'Active' : 'Expired'}</td>
+          </tr>
+        `).join('');
+      } catch (e) {}
+    }
+
+    async function loadActivePolicies() {
+      if (!currentPlayerId) return;
+      try {
+        const res = await fetch(`${API_BASE}/api/history/${currentPlayerId}`);
+        const data = await res.json();
+        const active = (data.policies || []).filter(p => p.active === 1);
+        const select = document.getElementById('claim-policy-select');
+        select.innerHTML = active.length
+          ? active.map(p => `<option value="${p.id}">${p.policy_type} (ID ${p.id})</option>`).join('')
+          : '<option value="">No active policies</option>';
+      } catch (e) {}
+    }
+
+    async function submitClaim() {
+      if (!apiValidated) {
+        document.getElementById('claim-status').textContent = 'Please validate your API key first.';
+        document.getElementById('claim-status').className = 'text-sm mt-3 text-red-400';
+        return;
+      }
+      const policyId = document.getElementById('claim-policy-select').value;
+      const log = document.getElementById('claim-log').value.trim();
+      const apiKey = document.getElementById('api-key-input').value.trim();
+
+      if (!policyId) {
+        document.getElementById('claim-status').textContent = 'Please select an active policy.';
+        document.getElementById('claim-status').className = 'text-sm mt-3 text-red-400';
+        return;
+      }
+      if (!log) {
+        document.getElementById('claim-status').textContent = 'Please paste your overdose event.';
+        document.getElementById('claim-status').className = 'text-sm mt-3 text-red-400';
+        return;
+      }
+
+      try {
+        const res = await fetch(`${API_BASE}/api/claim/manual`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ api_key: apiKey, policy_id: parseInt(policyId), event_text: log })
+        });
+        const data = await res.json();
+        if (data.error) {
+          document.getElementById('claim-status').textContent = data.error;
+          document.getElementById('claim-status').className = 'text-sm mt-3 text-red-400';
+        } else {
+          document.getElementById('claim-status').textContent = 'Manual claim submitted successfully.';
+          document.getElementById('claim-status').className = 'text-sm mt-3 text-torn-accent';
+          document.getElementById('claim-log').value = '';
+          loadHistory();
+        }
+      } catch (err) {
+        document.getElementById('claim-status').textContent = 'Could not reach the server.';
+        document.getElementById('claim-status').className = 'text-sm mt-3 text-red-400';
+      }
+    }
+
+    function createSelectors(containerId, options, updateFn, activeClass, key) {
+      const container = document.getElementById(containerId);
+      if (!container) return;
+      options.forEach((opt, i) => {
+        const btn = document.createElement('button');
+        btn.textContent = opt.label;
+        btn.className = `px-3 py-1.5 rounded-lg border text-sm font-medium transition ${i===0 ? activeClass + ' text-black border-transparent' : 'border-torn-border text-gray-300 hover:border-gray-500'}`;
+        btn.onclick = () => {
+          container.querySelectorAll('button').forEach(b => {
+            b.className = 'px-3 py-1.5 rounded-lg border text-sm font-medium transition border-torn-border text-gray-300 hover:border-gray-500';
+          });
+          btn.className = `px-3 py-1.5 rounded-lg border text-sm font-medium transition ${activeClass} text-black border-transparent`;
+          selectedMultipliers[key] = opt.mult;
+          updateFn(opt.mult);
+        };
+        container.appendChild(btn);
+      });
+    }
+
+    createSelectors('btn-ecstasy', [{label:'1×', mult:1},{label:'2×', mult:2},{label:'3×', mult:3},{label:'5×', mult:5}], (m) => {
+      document.getElementById('pay-ecstasy-std').textContent = 15 * m;
+      document.getElementById('pay-ecstasy-odx').textContent = 21 * m;
+    }, 'bg-torn-accent', 'ecstasy');
+
+    createSelectors('btn-stack', [{label:'2×', mult:1},{label:'4×', mult:2},{label:'6×', mult:3},{label:'10×', mult:5}], (m) => {
+      document.getElementById('pay-stack-std').textContent = 8 * m;
+      document.getElementById('pay-stack-odx').textContent = 11 * m;
+    }, 'bg-torn-orange', 'stack');
+
+    createSelectors('btn-full', [{label:'2×', mult:1},{label:'4×', mult:2},{label:'6×', mult:3},{label:'10×', mult:5}], (m) => {
+      document.getElementById('pay-full-x-std').textContent = 7 * m;
+      document.getElementById('pay-full-e-std').textContent = 20 * m;
+      document.getElementById('pay-full-x-odx').textContent = 9 * m;
+      document.getElementById('pay-full-e-odx').textContent = 26 * m;
+    }, 'bg-torn-pink', 'full');
+
+    createSelectors('btn-week', [{label:'10×', mult:1},{label:'20×', mult:2},{label:'30×', mult:3}], (m) => {
+      document.getElementById('pay-week-std').textContent = 14 * m;
+      document.getElementById('pay-week-odx').textContent = 18 * m;
+    }, 'bg-torn-purple', 'week');
+
+    createSelectors('btn-month', [{label:'40×', mult:1},{label:'80×', mult:2}], (m) => {
+      document.getElementById('pay-month-std').textContent = 13 * m;
+      document.getElementById('pay-month-odx').textContent = 17 * m;
+    }, 'bg-blue-500', 'month');
+  </script>
+</body>
+</html>
