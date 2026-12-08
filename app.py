@@ -603,6 +603,16 @@ def status_label_of(r, st, now):
     return label
 
 
+# t139u: player-facing policy names (display only; codes / DB values unchanged).
+POLICY_DISPLAY_NAMES = {"xanax1": "Single Xanax", "ecstasy": "Single Ecstasy", "stackcat": "Energy Stack Protection",
+                        "weekprot": "Weekly Premium", "weekess": "Weekly Essential", "fulljump": "Happy Jump Protection",
+                        "monthly": "Monthly Protection"}
+
+
+def policy_display_name(code):
+    return POLICY_DISPLAY_NAMES.get(code, code)
+
+
 def check_rules(conn, player_id, policy_type, now, exclude_id=None):
     """Return an error message if buying/activating policy_type now breaks a rule, else None."""
     rows = conn.execute("SELECT * FROM policies WHERE player_id = ? AND status = 'active'", (player_id,)).fetchall()
@@ -610,16 +620,16 @@ def check_rules(conn, player_id, policy_type, now, exclude_id=None):
     if policy_type == "ecstasy":
         # Full Happy Jump already covers the final Ecstasy: a second Ecstasy policy would insure the same dose twice.
         if any(r["policy_type"] == "fulljump" for r in live):
-            return "You already have an active Full Happy Jump policy, which covers the final Ecstasy."
+            return "You already have an active Happy Jump Protection policy, which covers the final Ecstasy."
         return None
     if policy_type not in XANAX_TYPES:
         return None  # Vicodin/LSD are independent
     others = [r for r in live if r["policy_type"] in XANAX_TYPES and r["policy_type"] != policy_type]
     if policy_type == "fulljump" and others:
-        return "Full Happy Jump is only available if you have no other Xanax policy active."
+        return "Happy Jump Protection is only available if you have no other Xanax policy active."
     longer = [r for r in others if POLICIES[r["policy_type"]]["hours"] > POLICIES[policy_type]["hours"]]
     if longer:
-        return (f"You already have a longer Xanax policy active ({longer[0]['policy_type']}); "
+        return (f"You already have a longer Xanax policy active ({policy_display_name(longer[0]['policy_type'])}); "
                 "a shorter one cannot replace it.")
     return None
 
@@ -861,7 +871,7 @@ def calc_payout(conn, policy, drug, at, odx=None, tier=None):
         "formula": (f"{tier_label(tier)}: {per}{' (Overdose X)' if use_odx else ''} + {bonus} loyalty = {total}"
                     if tiers and tier_ok else
                     "Tier unknown: owner sets tier 1-4 (or a payout) on approve = 0" if tiers else
-                    f"{per} x {mult}{' (Full Happy Jump Ecstasy)' if fulljump_ecstasy else ''}"
+                    f"{per} x {mult}{' (Happy Jump Protection Ecstasy)' if fulljump_ecstasy else ''}"
                     f"{' (Overdose X)' if use_odx else ''} + {bonus} loyalty = {total}"),
     }
 
@@ -2257,8 +2267,32 @@ def _profile(pid):
     return f"https://www.torn.com/profiles.php?XID={pid}"
 
 
+# t139u: user-facing policy display names. Stored data (payout_json formulas of older claims) may contain the old
+# names; they are renamed when sent to the owner UI, never migrated in the DB.
+POLICY_DISPLAY_RENAMES = (
+    ("Full Happy Jump Protection", "Happy Jump Protection"),
+    ("Full Happy Jump", "Happy Jump Protection"),
+    ("Catastrophic Stack Protection", "Energy Stack Protection"),
+    ("Catastrophic Stack", "Energy Stack Protection"),
+    ("30-Day Monthly Flex", "Monthly Protection"),
+    ("Monthly Flex", "Monthly Protection"),
+    ("Xanax 1 Dose", "Single Xanax"),
+)
+
+
+def rename_policy_display(text):
+    """Replace old policy display names in a display string (policy names only; drug names are untouched)."""
+    if not isinstance(text, str):
+        return text
+    for old, new in POLICY_DISPLAY_RENAMES:
+        text = text.replace(old, new)
+    return text
+
+
 def claim_dict(r):
     bd = json.loads(r["payout_json"]) if r["payout_json"] else None
+    if isinstance(bd, dict) and isinstance(bd.get("formula"), str):
+        bd = dict(bd, formula=rename_policy_display(bd["formula"]))
     out = {
         "id": r["id"], "status": r["status"], "status_label": CLAIM_STATUS_LABELS.get(r["status"], r["status"]),
         "source": r["source"], "player_id": r["player_id"], "player_name": r["player_name"],
@@ -2301,7 +2335,7 @@ def list_refunds(conn):
                            ORDER BY id DESC""").fetchall()
     return [{"policy_id": r["id"], "player_id": r["player_id"], "player_name": r["player_name"],
              "profile_url": _profile(r["player_id"]), "policy_type": r["policy_type"], "premium": r["premium"],
-             "message": r["message"], "paid_at": r["paid_at"], "reason": r["note"]} for r in rows]
+             "message": r["message"], "paid_at": r["paid_at"], "reason": rename_policy_display(r["note"])} for r in rows]
 
 
 def list_overdoses(conn, limit=50):
@@ -2570,7 +2604,7 @@ def policy_dict(r, now=None):
         "faction_id": _policy_field(r, "faction_id"), "faction_name": _policy_field(r, "faction_name"),
         "odx_detected_at": _policy_field(r, "odx_detected_at"),
         "test_mode": bool(_policy_field(r, "test_mode", 0)),
-        "note": _policy_field(r, "note"), "refund_status": _policy_field(r, "refund_status"),
+        "note": rename_policy_display(_policy_field(r, "note")), "refund_status": _policy_field(r, "refund_status"),
         "refunded_at": _policy_field(r, "refunded_at"),
         **_dose_fields(r, now if now is not None else int(time.time())),
     }
@@ -2691,9 +2725,9 @@ def report_spec():
          "payouts / premiums, and profit = premium - payouts. Policies in the date range; payouts are the paid claims "
          "on those policies. Test, rejected, refunded and unpaid policies excluded. The date range is the policy paid date."),
         ("avg_covered_doses_by_type", "Average covered doses by policy type",
-         "Per policy type: average doses a policy covered or used. Tracked = Monthly Flex dose counter, or the Xanax "
+         "Per policy type: average doses a policy covered or used. Tracked = Monthly Protection dose counter, or the Xanax "
          "taken since activation recorded on the policy's claim; otherwise the policy type's dose limit (Weekly 21, "
-         "Xanax 1 Dose 1, Catastrophic Stack 4, Full Happy Jump 4 Xanax + 1 Ecstasy = 5, Monthly Flex 60, Ecstasy 1). "
+         "Single Xanax 1, Energy Stack Protection 4, Happy Jump Protection 4 Xanax + 1 Ecstasy = 5, Monthly Protection 60, Single Ecstasy 1). "
          "Types with no tracked doses and no limit are unknown and left out of the average. The date range is the policy paid date."),
         ("claim_frequency", "First vs second claim frequency",
          "Per policy type: policies sold, policies with at least 1 claim and at least 2 claims (denied claims do not "
@@ -3218,7 +3252,7 @@ def build_report(conn, name, flt, now):
             rows.append({
                 "policy_id": r["id"], "player_id": r["player_id"], "player_name": r["player_name"],
                 "policy_type": r["policy_type"], "premium": r["premium"], "paid_at": r["paid_at"],
-                "refund_status": st, "refunded_at": r["refunded_at"], "reason": r["note"],
+                "refund_status": st, "refunded_at": r["refunded_at"], "reason": rename_policy_display(r["note"]),
             })
         # unmatched refunds already paid
         params = []
@@ -3475,7 +3509,7 @@ def action_approve_claim(conn, claim_id, now, drug=None, payout=None, odx=None, 
         if use_tier is None and payout is None:
             return False, f"Tier unknown for claim #{claim_id}: approve with a tier (1-{n}) or a payout."
     elif tier not in (None, ""):
-        return False, "Tier only applies to Catastrophic Stack Protection claims."
+        return False, "Tier only applies to Energy Stack Protection claims."
     total, breakdown = calc_payout(conn, pol, drug, r["created_at"], odx=odx_flag, tier=use_tier)
     if payout is not None:
         p = to_int(payout)
@@ -3853,7 +3887,7 @@ def history(player_id):
             "created_at": r["created_at"], "paid_at": r["paid_at"], "end_time": r["end_time"] or None,
             "max_claims": r["max_claims"], "claims_used": r["claims_used"],
             "has_overdose_x": bool(r["has_overdose_x"]),
-            "status": st, "status_label": status_label_of(r, st, now), "note": r["note"],
+            "status": st, "status_label": status_label_of(r, st, now), "note": rename_policy_display(r["note"]),
             "active": int(st == "active"), "claimable": int(bool(claimable(r, now))),
             **_dose_fields(r, now),
         })
