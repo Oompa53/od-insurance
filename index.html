@@ -95,7 +95,7 @@
           <li>• <strong>Gold:</strong> 50+ Xanax → +2 Xanax per claim (not Xanax 1 Dose or Ecstasy)</li>
         </ul>
         <p class="text-xs text-slate-400 mt-1">Only completed policies with no claims count (coverage period ended or doses used up). Active, replaced, cancelled or refunded, and unpaid policies do not count.</p>
-        <p id="loyalty-text" class="mt-2 text-sky-200 font-medium">Validate Limited API key to check your loyalty status.</p>
+        <p id="loyalty-text" class="mt-2 text-orange-400 font-medium">Your Loyalty Bonus: Validate your Limited API key to check your status.</p>
       </div>
     </div>
   </section>
@@ -585,12 +585,21 @@
         const res = await fetch(`${API_BASE}/api/loyalty/${currentPlayerId}`);
         const data = await res.json();
         const earned = data.qualifying_premium_90d || 0;
-        document.getElementById("loyalty-text").textContent =
-          `Loyalty Bonus: ${data.tier || "Base"} tier, ${earned} Xanax of qualifying premium (last 90 days). ` +
-          (data.bonus_xanax > 0 ? `+${data.bonus_xanax} Xanax per claim.` : "No bonus yet.") +
-          (data.next_tier ? ` ${data.next_tier_needs - earned} more Xanax for ${data.next_tier}.` : "");
+        const tier = data.tier || "Base";
+        // Bonus per claim of each tier, from the API's tier list (fallback: Silver +1, Gold +2).
+        const tierBonus = { Silver: 1, Gold: 2 };
+        (Array.isArray(data.tiers) ? data.tiers : []).forEach(t => { if (t && t.name) tierBonus[t.name] = t.bonus_xanax || 0; });
+        let line = `Your Loyalty Bonus: ${tier} tier. You have ${earned} Xanax of qualifying premium from the last 90 days, so `;
+        line += data.bonus_xanax > 0 ? `you get +${data.bonus_xanax} Xanax per claim.` : "no bonus yet.";
+        if (data.next_tier) {
+          const nb = tierBonus[data.next_tier];
+          line += ` ${data.next_tier_needs - earned} more Xanax gets you to ${data.next_tier}` + (nb > 0 ? ` (+${nb} Xanax per claim).` : ".");
+        } else if (tier !== "Base") {
+          line += " You're at the top tier.";
+        }
+        document.getElementById("loyalty-text").textContent = line;
       } catch (e) {
-        document.getElementById("loyalty-text").textContent = "Loyalty Bonus: Validate Limited API to check status.";
+        document.getElementById("loyalty-text").textContent = "Your Loyalty Bonus: Could not load your loyalty status. Validate your Limited API key to check your status.";
       }
     }
 
