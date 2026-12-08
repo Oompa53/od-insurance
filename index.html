@@ -78,7 +78,7 @@
       <li>• If you already have a longer policy, buying a shorter one for the same drug will not replace it.</li>
       <li>• Full Happy Jump is only available if you have no other Xanax policy active.</li>
       <li>• Xanax 1 Dose: covers 1 Xanax dose only for 1 hour, maximum 1 claim, fixed payout (no loyalty bonus). Taking more than 1 Xanax during coverage sends the claim to manual review.</li>
-      <li>• 48-hour policies: maximum 2 claims per policy purchased.</li>
+      <li>• Catastrophic Stack Protection (48 hours): maximum 1 claim per policy purchased; coverage ends at the first claim. The payout tier is the Xanax that caused the OD (1st to 4th) counted from when coverage started.</li>
       <li>• 7-day policies: maximum 2 claims per policy purchased.</li>
       <li>• 30-day policies: maximum 4 claims per policy purchased.</li>
     </ul>
@@ -255,10 +255,14 @@
       { id: "ecstasy", name: "Ecstasy", premiumBase: 1, standardPayout: 20, odxPayout: 26, duration: "2 hours", message: "OD ECSTASY", maxClaims: null, multipliers: [1,2,3,4,5] },
       { id: "vicodin", name: "Vicodin", premiumBase: 1, standardPayout: 30, odxPayout: 38, duration: "2 hours", message: "OD VICODIN", maxClaims: null, multipliers: [1,2] },
       { id: "lsd", name: "LSD", premiumBase: 1, standardPayout: 12, odxPayout: 16, duration: "2 hours", message: "OD LSD", maxClaims: null, multipliers: [1,2] },
-      { id: "stack48", name: "48-hour Xanax Stack", premiumBase: 2, standardPayout: 11, odxPayout: 14, duration: "48 hours", message: "OD STACK", maxClaims: 2, multipliers: [1,2,3,4] },
+      { id: "stackcat", name: "Catastrophic Stack Protection", premiumBase: 3, standardPayout: 45, odxPayout: 65, tiers: [[5,7],[10,14],[20,28],[45,65]], duration: "48 hours", message: "OD STACKCAT", maxClaims: 1, multipliers: [1] },
       { id: "fulljump", name: "Full Happy Jump (3 days)", premiumBase: 2, standardPayout: 7, odxPayout: 9, ecstasyPayout: 20, ecstasyOdxPayout: 24, duration: "3 days", message: "OD FULL", maxClaims: 1, isFullJump: true, multipliers: [1,2,3,4] },
       { id: "weekly", name: "7-day Xanax", premiumBase: 10, standardPayout: 16, odxPayout: 20, duration: "7 days", message: "OD WEEKLY", maxClaims: 2, multipliers: [1,2,3] },
       { id: "monthly", name: "30-day Xanax", premiumBase: 40, standardPayout: 16, odxPayout: 20, duration: "30 days", message: "OD MONTHLY", maxClaims: 4, multipliers: [1,2] }
+    ];
+    // No longer sold; kept so old policies can still be filtered on the owner dashboard.
+    const retiredPolicies = [
+      { id: "stack48", name: "48-hour Xanax Stack (retired)" }
     ];
 
     // Overdose X = Toleration > Overdosing upgrade X. Torn's API lists it in faction_perks as
@@ -317,7 +321,7 @@
     function getDurationHours(p) {
       if (p.id === "ecstasy" || p.id === "vicodin" || p.id === "lsd") return 2;
       if (p.id === "xanax1") return 1;
-      if (p.id === "stack48") return 48;
+      if (p.id === "stackcat") return 48;
       if (p.id === "fulljump") return 72;
       if (p.id === "weekly") return 168;
       if (p.id === "monthly") return 720;
@@ -329,7 +333,7 @@
       const odx = p.odxPayout * mult;
       if (p.id === "ecstasy") return `Cost ${cost} Xanax → Get up to ${odx} Xanax if you OD on Ecstasy`;
       if (p.id === "xanax1") return `Cost ${cost} Xanax → Get up to ${odx} Xanax if you OD on Xanax`;
-      if (p.id === "stack48") return `Cost ${cost} Xanax → Get up to ${odx} Xanax if you OD`;
+      if (p.id === "stackcat") return `Cost ${cost} Xanax → Get up to ${odx} Xanax if the 4th Xanax of your stack ODs you`;
       if (p.id === "fulljump") return `Covers the 4 Xanax + final Ecstasy of a happy jump`;
       if (p.id === "weekly") return `Cost ${cost} Xanax → Get up to ${odx} Xanax per OD (max 2 claims)`;
       if (p.id === "monthly") return `Cost ${cost} Xanax → Get up to ${odx} Xanax per OD (max 4 claims)`;
@@ -362,6 +366,18 @@
           `;
         }
 
+        let tierExtra = "";
+        if (p.tiers) {
+          const nth = ["1st", "2nd", "3rd", "4th"];
+          tierExtra = `
+            <div class="text-xs text-slate-300 mt-1 space-y-1 bg-slate-800/50 p-2 rounded">
+              <p><strong>Payout depends on which Xanax in your stack caused the OD:</strong></p>
+              ${p.tiers.map(([s, o], i) => `<p><strong>${nth[i]} Xanax:</strong> ${s} Xanax (Standard) / ${o} Xanax (Overdose X)</p>`).join("")}
+              <p>Coverage ends at the first claim or after 48 hours.</p>
+            </div>
+          `;
+        }
+
         const isOwner = currentPlayerId === 4504627;
         const buttonText = isOwner ? "Test Purchase" : (salesOpen ? "Send Xanax" : "Sales paused");
         const buyDisabled = !salesOpen && !isOwner;  // owner's Test Purchase keeps working while paused
@@ -383,7 +399,7 @@
               </div>
             </div>
             <div class="mt-auto space-y-2 text-sm">
-              ${p.isFullJump ? fullJumpExtra : `
+              ${p.isFullJump ? fullJumpExtra : p.tiers ? tierExtra : `
                 <p class="text-slate-200"><strong>Claim Payout (Standard):</strong> ${std} Xanax</p>
                 <p class="text-slate-200"><strong>Claim Payout (Overdose X):</strong> ${odx} Xanax</p>
               `}
@@ -756,7 +772,7 @@
     function fillFilterTypes() {
       const sel = document.getElementById("flt-type");
       if (!sel || sel.options.length > 1) return;
-      policies.forEach(p => {
+      policies.concat(retiredPolicies).forEach(p => {
         const o = document.createElement("option");
         o.value = p.id; o.textContent = p.name;
         sel.appendChild(o);
@@ -915,7 +931,7 @@
           <td class="pr-3 ${c.status === "needs_review" ? "text-amber-300" : "text-green-400"}">${esc(c.status_label)}</td>
           <td class="pr-3 text-xs ${c.verify_verdict === "confirmed" ? "text-green-400" : "text-amber-300"}">${esc(c.verification || "—")}</td>
           <td class="pr-3 text-xs">${esc(c.note || "")}${c.manual_text || c.source === "manual" ? `<div class="text-slate-400 mt-1">${esc((c.manual_text || c.event_text || "").slice(0, 200))}</div>` : ""}</td>
-          <td class="whitespace-nowrap">${c.status === "needs_review" ? actBtn("Approve", `claimAction(${c.id}, 'approve')`, "bg-green-700 hover:bg-green-600") : ""}${c.status === "pending" ? `<button data-confirm="${esc(c.confirm_paid || "")}" onclick="claimAction(${c.id}, 'paid', this)" class="bg-green-700 hover:bg-green-600 text-white font-bold py-1 px-2 rounded btn text-xs mr-1 mb-1">Mark paid</button>` : ""}${actBtn("Deny", `claimAction(${c.id}, 'deny')`, "bg-red-800 hover:bg-red-700")}</td>
+          <td class="whitespace-nowrap">${c.status === "needs_review" ? actBtn("Approve", `claimAction(${c.id}, 'approve', '${esc(c.policy_type)}')`, "bg-green-700 hover:bg-green-600") : ""}${c.status === "pending" ? `<button data-confirm="${esc(c.confirm_paid || "")}" onclick="claimAction(${c.id}, 'paid', this)" class="bg-green-700 hover:bg-green-600 text-white font-bold py-1 px-2 rounded btn text-xs mr-1 mb-1">Mark paid</button>` : ""}${actBtn("Deny", `claimAction(${c.id}, 'deny')`, "bg-red-800 hover:bg-red-700")}</td>
         </tr>`), "No claims to pay or review.");
 
       document.getElementById("dash-unmatched").innerHTML = dashTable(
@@ -995,6 +1011,11 @@
         const odx = prompt("Overdose X payout? Type on or off, or leave empty to keep:", "");
         if (odx === null) return;
         body = { drug: drug.trim() || undefined, payout: payout.trim() === "" ? undefined : payout.trim(), odx: odx.trim() || undefined };
+        if (extra === "stackcat") {
+          const tier = prompt("Tier 1-4 (which Xanax in the stack caused the OD). Leave empty to keep the detected tier:", "");
+          if (tier === null) return;
+          if (tier.trim()) body.tier = tier.trim();
+        }
       } else if (action === "paid") {
         const msg = (extra && extra.getAttribute) ? (extra.getAttribute("data-confirm") || "") : (extra || "");
         if (!confirm(msg || `Did you send the payout for claim #${id}?`)) return;

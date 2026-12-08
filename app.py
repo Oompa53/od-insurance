@@ -8,7 +8,7 @@ Check payments + ODs:    python app.py poll       |  python app.py odcheck
 Sales switch:            python app.py sales on | off | status
 Owner lists/actions:     python app.py summary | claims [all] | unmatched [all] | refunds | overdoses
                          python app.py pay <claim_id> | reject|deny <claim_id> <reason>
-                         python app.py approve <claim_id> [drug] [payout] [odx=on|off]
+                         python app.py approve <claim_id> [drug] [payout] [odx=on|off] [tier=N]
                          python app.py refund-unmatched <id> [note] | ignore-unmatched <id> [note] | refunded <policy_id>
 
 Payment checking and overdose detection need OompaX's Torn API key (Limited access is enough), given either as
@@ -51,24 +51,39 @@ POLICIES = {
     # and at most 1 Xanax dose may be taken during coverage (more -> claim goes to needs_review).
     "xanax1":   {"base": 1,  "mults": [1],             "hours": 1,   "message": "OD XANAX1",   "max_claims": 1,
                  "max_doses": 1, "fixed_payout": True, "loyalty": False},
-    "stack48":  {"base": 2,  "mults": [1, 2, 3, 4],    "hours": 48,  "message": "OD STACK",    "max_claims": 2},
+    # Retired: no longer sold or matched (OD STACK payments go to unmatched for refund). Kept so existing
+    # stack48 rows still display, follow the stacking rules and calculate claims under their original terms.
+    "stack48":  {"base": 2,  "mults": [1, 2, 3, 4],    "hours": 48,  "message": "OD STACK",    "max_claims": 2,
+                 "retired": True},
+    # Catastrophic Stack Protection: fixed 3 Xanax premium, 1 claim, payout tier = which Xanax in the stack
+    # caused the overdose (Xanax taken counter delta since the activation baseline). See STACKCAT_TIERS.
+    "stackcat": {"base": 3,  "mults": [1],             "hours": 48,  "message": "OD STACKCAT", "max_claims": 1,
+                 "fixed_payout": True, "tiers": "stackcat"},
     "fulljump": {"base": 2,  "mults": [1, 2, 3, 4],    "hours": 72,  "message": "OD FULL",     "max_claims": 1},
     "weekly":   {"base": 10, "mults": [1, 2, 3],       "hours": 168, "message": "OD WEEKLY",   "max_claims": 2},
     "monthly":  {"base": 40, "mults": [1, 2],          "hours": 720, "message": "OD MONTHLY",  "max_claims": 4},
 }
-XANAX_TYPES = {"xanax1", "stack48", "fulljump", "weekly", "monthly"}  # policies covering Xanax
-MESSAGE_TO_TYPE = {cfg["message"]: pid for pid, cfg in POLICIES.items()}
+XANAX_TYPES = {"xanax1", "stack48", "stackcat", "fulljump", "weekly", "monthly"}  # policies covering Xanax
+SELLABLE_TYPES = [pid for pid, cfg in POLICIES.items() if not cfg.get("retired")]
+MESSAGE_TO_TYPE = {cfg["message"]: pid for pid, cfg in POLICIES.items() if not cfg.get("retired")}
+RETIRED_MESSAGES = {cfg["message"]: pid for pid, cfg in POLICIES.items() if cfg.get("retired")}
 
 # Payouts per 1x multiplier, (Standard, Overdose X) - mirror standardPayout/odxPayout in index.html.
 PAYOUTS = {
     "ecstasy": (20, 26), "vicodin": (30, 38), "lsd": (12, 16), "stack48": (11, 14),
     "fulljump": (7, 9), "weekly": (16, 20), "monthly": (16, 20), "xanax1": (33, 39),
+    "stackcat": (45, 65),  # top tier only (shown as "up to" on the card); claims use STACKCAT_TIERS
 }
+# Catastrophic Stack Protection payout per tier, (Standard, Overdose X). Tier N = the Nth Xanax since
+# activation caused the overdose. Mirror `tiers` on the stackcat card in index.html.
+STACKCAT_TIERS = [(5, 7), (10, 14), (20, 28), (45, 65)]
+PAYOUT_TIERS = {"stackcat": STACKCAT_TIERS}
+TIER_MANUAL_MAX_GAP = 600     # manual tiered claim: counters read > 10 min after the OD go to review
 FULLJUMP_ECSTASY_PAYOUT = (20, 24)  # ecstasyPayout / ecstasyOdxPayout in index.html
 # Which drug overdoses each policy covers.
 POLICY_DRUGS = {
     "ecstasy": {"ecstasy"}, "vicodin": {"vicodin"}, "lsd": {"lsd"},
-    "xanax1": {"xanax"}, "stack48": {"xanax"}, "weekly": {"xanax"}, "monthly": {"xanax"}, "fulljump": {"xanax", "ecstasy"},
+    "xanax1": {"xanax"}, "stack48": {"xanax"}, "stackcat": {"xanax"}, "weekly": {"xanax"}, "monthly": {"xanax"}, "fulljump": {"xanax", "ecstasy"},
 }
 DRUGS = ("xanax", "ecstasy", "lsd", "vicodin")
 CLAIM_DRUGS = DRUGS + ("other",)
@@ -466,21 +481,43 @@ def _policy_field(policy, key, default=None):
     return default
 
 
-def calc_payout(conn, policy, drug, at, odx=None):
+def _ordinal(n):
+    return f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
+
+
+def tier_label(tier):
+    return f"Tier {tier} ({_ordinal(tier)} Xanax)" if tier else "Tier unknown"
+
+
+def calc_payout(conn, policy, drug, at, odx=None, tier=None):
     """Server-side payout for one claim. Returns (total, breakdown dict).
     `odx` is an optional owner override (True/False); otherwise the purchase flag is used.
-    The breakdown always includes both the standard and Overdose X totals."""
+    `tier` (1..4) is used by tiered policies (Catastrophic Stack Protection); an unknown tier pays 0
+    until the owner approves with a tier or payout. The breakdown always includes both the standard
+    and Overdose X totals."""
     ptype = policy["policy_type"]
     base = POLICIES[ptype]["base"]
     mult = 1 if POLICIES[ptype].get("fixed_payout") else max(1, int(policy["premium"]) // base)
     policy_odx = bool(_policy_field(policy, "has_overdose_x", 0))
     use_odx = policy_odx if odx is None else bool(odx)
     fulljump_ecstasy = ptype == "fulljump" and drug == "ecstasy"
-    std, odx_amt = FULLJUMP_ECSTASY_PAYOUT if fulljump_ecstasy else PAYOUTS[ptype]
+    tiers = PAYOUT_TIERS.get(ptype)
+    tier_ok = False
+    if tiers:
+        tier = to_int(tier) if tier is not None else None
+        tier_ok = tier is not None and 1 <= tier <= len(tiers) and drug in POLICY_DRUGS[ptype]
+        if not tier_ok:
+            tier = None
+        std, odx_amt = tiers[tier - 1] if tier_ok else (0, 0)
+    else:
+        tier = None
+        std, odx_amt = FULLJUMP_ECSTASY_PAYOUT if fulljump_ecstasy else PAYOUTS[ptype]
     per = odx_amt if use_odx else std
     clean, bonus = loyalty_at(conn, policy["player_id"], at, exclude_policy=policy["id"])
     if not POLICIES[ptype].get("loyalty", True):
         bonus = 0  # e.g. Xanax 1 Dose: fixed payout, loyalty never adds to it (it still counts toward others' tiers)
+    if tiers and not tier_ok:
+        bonus = 0  # nothing to pay until the owner sets the tier
     total = per * mult + bonus
     std_total = std * mult + bonus
     odx_total = odx_amt * mult + bonus
@@ -496,8 +533,12 @@ def calc_payout(conn, policy, drug, at, odx=None):
         "standard_total": std_total, "odx_total": odx_total,
         "faction_id_at_purchase": _policy_field(policy, "faction_id"),
         "faction_name_at_purchase": _policy_field(policy, "faction_name"),
-        "formula": f"{per} x {mult}{' (Full Happy Jump Ecstasy)' if fulljump_ecstasy else ''}"
-                   f"{' (Overdose X)' if use_odx else ''} + {bonus} loyalty = {total}",
+        "tiered": bool(tiers), "tier": tier, "tier_label": tier_label(tier) if tiers else None,
+        "formula": (f"{tier_label(tier)}: {per}{' (Overdose X)' if use_odx else ''} + {bonus} loyalty = {total}"
+                    if tiers and tier_ok else
+                    "Tier unknown: owner sets tier 1-4 (or a payout) on approve = 0" if tiers else
+                    f"{per} x {mult}{' (Full Happy Jump Ecstasy)' if fulljump_ecstasy else ''}"
+                    f"{' (Overdose X)' if use_odx else ''} + {bonus} loyalty = {total}"),
     }
 
 
@@ -1106,6 +1147,9 @@ def explain_unmatched(conn, p, ptype, ts):
         return f"{p['item']} sent instead of Xanax{hint}"
     if not p["message"]:
         return f"no message{hint}"
+    if not ptype and p["message"] in RETIRED_MESSAGES:
+        return (f"retired policy message ({p['message']}): {RETIRED_MESSAGES[p['message']]} is no longer sold, "
+                f"refund the Xanax{hint}")
     if not ptype:
         return f"wrong message ({p['message'][:60]}){hint}"
     if not p["qty"]:
@@ -1297,7 +1341,7 @@ def verify_claim_counters(conn, policy, drug, now, stats=None, exclude_claim_id=
     covered = sorted(POLICY_DRUGS.get(policy["policy_type"], ()))
     info = {"verdict": None, "reason": None, "baseline": baseline, "current": current,
             "od_delta": None, "drug_delta": None, "prior_claims": prior, "drug": drug,
-            "covered_drugs": covered}
+            "covered_drugs": covered, "tier": None}
     if err or current is None:
         info["verdict"] = "could_not_verify"
         info["reason"] = "could not verify"
@@ -1315,6 +1359,9 @@ def verify_claim_counters(conn, policy, drug, now, stats=None, exclude_claim_id=
             info["reason"] = f"could not verify (no {DRUG_DISPLAY.get(drug, drug)} taken counter)"
             return info["verdict"], info
         info["drug_delta"] = c_d - b_d
+        tiers = PAYOUT_TIERS.get(policy["policy_type"])
+        if tiers and drug in covered and 1 <= info["drug_delta"] <= len(tiers):
+            info["tier"] = info["drug_delta"]  # delta N = the Nth Xanax since activation caused the OD
     if od_delta <= prior:
         info["verdict"] = "unconfirmed"
         info["reason"] = (f"no new overdose since purchase (overdoses {baseline['overdoses']}→{current['overdoses']}, "
@@ -1334,6 +1381,18 @@ def verify_claim_counters(conn, policy, drug, now, stats=None, exclude_claim_id=
         info["verdict"] = "unconfirmed"
         info["reason"] = f"this policy does not cover {DRUG_DISPLAY.get(drug, drug)}"
         return info["verdict"], info
+    tiers = PAYOUT_TIERS.get(policy["policy_type"])
+    if tiers and info["drug_delta"] > len(tiers):
+        info["verdict"] = "unconfirmed"
+        info["reason"] = (f"Xanax taken counter rose by {info['drug_delta']} since activation "
+                          f"(Xanax {baseline.get(drug)}→{current.get(drug)}), more than the {len(tiers)} tiers "
+                          f"this policy pays; owner decides the tier or payout")
+        return info["verdict"], info
+    if tiers and baseline.get("source") != "activation":
+        info["verdict"] = "unconfirmed"
+        info["reason"] = (f"tier baseline was not taken at activation (source: {baseline.get('source')}), so the "
+                          f"Xanax count since coverage started is uncertain (Xanax {baseline.get(drug)}→{current.get(drug)})")
+        return info["verdict"], info
     max_doses = POLICIES.get(policy["policy_type"], {}).get("max_doses")
     if max_doses and drug == "xanax" and info["drug_delta"] > max_doses:
         info["verdict"] = "unconfirmed"
@@ -1344,7 +1403,8 @@ def verify_claim_counters(conn, policy, drug, now, stats=None, exclude_claim_id=
     name = DRUG_DISPLAY.get(drug, drug)
     info["reason"] = (f"confirmed: overdoses {baseline['overdoses']}→{current['overdoses']} "
                       f"(delta {od_delta}, {prior} prior claim(s)); {name} taken "
-                      f"{baseline.get(drug)}→{current.get(drug)}")
+                      f"{baseline.get(drug)}→{current.get(drug)}"
+                      + (f"; {tier_label(info['tier'])}" if tiers and info.get("tier") else ""))
     return info["verdict"], info
 
 
@@ -1409,6 +1469,8 @@ def _file_claim(conn, policy, status, drug, od_count, t0, t1, now, note, stats=N
     text = f"Automatic: overdose #{od_count} detected between {t0} and {t1} (unix time)"
     exclude = manual["id"] if manual else None
     verdict, info = verify_claim_counters(conn, policy, drug, now, stats=stats, exclude_claim_id=exclude)
+    if policy["policy_type"] in PAYOUT_TIERS:
+        payout, breakdown = calc_payout(conn, policy, drug or "xanax", now, tier=info.get("tier"))
     status, note = _apply_verification(status, note, verdict, info)
     fac, ferr = read_player_faction(policy["player_id"], now)
     status, note, breakdown = apply_odx_check(status, note, breakdown, policy, faction=fac, fetch_error=ferr)
@@ -2503,7 +2565,7 @@ def action_reject_claim(conn, claim_id, reason, now):
     return True, f"Claim #{claim_id} denied."
 
 
-def action_approve_claim(conn, claim_id, now, drug=None, payout=None, odx=None):
+def action_approve_claim(conn, claim_id, now, drug=None, payout=None, odx=None, tier=None):
     r = conn.execute("SELECT * FROM claims WHERE id = ?", (claim_id,)).fetchone()
     if r is None:
         return False, "Claim not found."
@@ -2519,7 +2581,21 @@ def action_approve_claim(conn, claim_id, now, drug=None, payout=None, odx=None):
         odx_flag = parse_odx_flag(odx)
     except ValueError as e:
         return False, str(e)
-    total, breakdown = calc_payout(conn, pol, drug, r["created_at"], odx=odx_flag)
+    use_tier = None
+    if pol["policy_type"] in PAYOUT_TIERS:
+        n = len(PAYOUT_TIERS[pol["policy_type"]])
+        if tier not in (None, ""):
+            use_tier = to_int(str(tier).lower().replace("tier=", "").replace("tier", ""))
+            if use_tier is None or not 1 <= use_tier <= n:
+                return False, f"Tier must be 1-{n}."
+        else:
+            old = json.loads(r["payout_json"]) if r["payout_json"] else {}
+            use_tier = old.get("tier")
+        if use_tier is None and payout is None:
+            return False, f"Tier unknown for claim #{claim_id}: approve with a tier (1-{n}) or a payout."
+    elif tier not in (None, ""):
+        return False, "Tier only applies to Catastrophic Stack Protection claims."
+    total, breakdown = calc_payout(conn, pol, drug, r["created_at"], odx=odx_flag, tier=use_tier)
     if payout is not None:
         p = to_int(payout)
         if p is None or p < 0:
@@ -2823,7 +2899,8 @@ def admin_claim_action(claim_id, action):
     if action in ("reject", "deny"):
         return _admin_action(action_reject_claim, claim_id, data.get("reason"))
     if action == "approve":
-        return _admin_action(action_approve_claim, claim_id, data.get("drug"), data.get("payout"), data.get("odx"))
+        return _admin_action(action_approve_claim, claim_id, data.get("drug"), data.get("payout"), data.get("odx"),
+                             data.get("tier"))
     return err("Not found", 404)
 
 
@@ -2901,8 +2978,9 @@ def register():
         return err("Request body must be JSON.")
     policy_type = data.get("policy_type")
     cfg = POLICIES.get(policy_type)
-    if cfg is None:
-        return err(f"Unknown policy type. Valid: {', '.join(POLICIES)}.")
+    if cfg is None or cfg.get("retired"):
+        return err(f"{'This policy is no longer sold' if cfg else 'Unknown policy type'}. "
+                   f"Valid: {', '.join(SELLABLE_TYPES)}.")
     if str(data.get("message", "")).strip() != cfg["message"]:
         return err(f"Wrong message. Required message: {cfg['message']}")
     premium = to_int(data.get("premium"))
@@ -3006,6 +3084,14 @@ def file_manual_claim(conn, policy, event_text, now, stats=None, fetch_error=Non
     # No timestamp: still saved, but as needs_review (the time cannot be verified).
     # Counters that don't support the claim, or a failed fetch: also needs_review. Never auto-pay.
     verdict, info = verify_claim_counters(conn, policy, drug, now, stats=stats, fetch_error=fetch_error)
+    if policy["policy_type"] in PAYOUT_TIERS:
+        payout, breakdown = calc_payout(conn, policy, drug, at, tier=info.get("tier"))
+        read_at = (info.get("current") or {}).get("checked_at") or now
+        if verdict == "confirmed" and parsed.get("od_time") and read_at - parsed["od_time"] > TIER_MANUAL_MAX_GAP:
+            info = dict(info)
+            verdict = info["verdict"] = "unconfirmed"
+            info["reason"] = ((info.get("reason") or "") + f"; counters were read {(read_at - parsed['od_time']) // 60} min "
+                              "after the overdose, so the tier may include later Xanax")
     if parsed.get("od_time") and verdict == "confirmed":
         status = "pending"
     else:
@@ -3179,9 +3265,12 @@ def cli_owner(args):
             print(text, end="")
             return 0
         def _approve():
-            # approve <id> [drug] [payout] [odx=on|off]
-            drug = payout = odx = None
+            # approve <id> [drug] [payout] [odx=on|off] [tier=N]
+            drug = payout = odx = tier = None
             for tok in rest[1:]:
+                if tok.lower().startswith("tier="):
+                    tier = tok[5:]
+                    continue
                 try:
                     flag = parse_odx_flag(tok)
                 except ValueError:
@@ -3201,7 +3290,7 @@ def cli_owner(args):
                     payout = tok
                     continue
                 return False, f"Unknown approve argument {tok!r}."
-            return action_approve_claim(conn, to_int(rest[0]), now, drug, payout, odx)
+            return action_approve_claim(conn, to_int(rest[0]), now, drug, payout, odx, tier)
         actions = {
             "pay": (1, lambda: action_pay_claim(conn, to_int(rest[0]), now)),
             "reject": (2, lambda: action_reject_claim(conn, to_int(rest[0]), " ".join(rest[1:]), now)),
@@ -3237,7 +3326,7 @@ CLI_USAGE = """Usage: python app.py <command>
   pay <claim_id>                   mark a claim paid
   reject <claim_id> <reason>       deny a claim (alias: deny)
   deny <claim_id> <reason>         deny a claim
-  approve <claim_id> [drug] [payout] [odx=on|off]
+  approve <claim_id> [drug] [payout] [odx=on|off] [tier=N]
                                    approve a claim that needs review
   unmatched [all]                  Xanax received that matched no policy
   refund-unmatched <id> [note]     mark an unmatched payment refunded
