@@ -90,10 +90,11 @@ POLICIES = {
     # Each policy row stores its own max_claims, so policies sold while it allowed 1 claim keep 1 (t122u: back to 2 claims for NEW policies).
     "weekprot": {"base": 20, "mults": [1, 2, 3],       "hours": 168, "message": "OD WEEK",     "max_claims": 2,
                  "max_doses": 21},
-    # Weekly Essential (internal id weekess, message OD WEEKESS): 1 claim, 7 days, at
+    # Weekly Essential (internal id weekess, message OD WEEKESS): 2 claims for NEW policies, 7 days, at
     # most 21 Xanax doses, Xanax only, loyalty + ODX, but base 11: 11 / 22 / 33 Xanax = 1x / 2x / 3x, payout
     # 16/20 per claim x multiplier + loyalty once. Rows bought at the earlier 10 / 20 / 30 keep their stored multiplier. Message matching is exact, so OD WEEK and OD WEEKESS never mix.
-    "weekess":  {"base": 11, "mults": [1, 2, 3],       "hours": 168, "message": "OD WEEKESS",  "max_claims": 1,
+    # Each policy row stores its own max_claims, so policies sold while it allowed 1 claim keep 1 (t126u: 2 claims for NEW policies).
+    "weekess":  {"base": 11, "mults": [1, 2, 3],       "hours": 168, "message": "OD WEEKESS",  "max_claims": 2,
                  "max_doses": 21},
     # Retired: the earlier one-policy-per-tier versions (OD WEEK1/2/3). Not sold or matched any more (payments go
     # to unmatched for refund); existing rows keep their original terms (fixed 30/35, 60/70, 90/105 per claim).
