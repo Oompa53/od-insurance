@@ -169,8 +169,12 @@ LEGACY_DEFAULT_PAUSE_MESSAGES = (
     DEFAULT_PAUSE_MESSAGE.replace("New policy sales", "Sales", 1),
     DEFAULT_PAUSE_MESSAGE.replace("New policy sales", "Sales", 1).replace(PAUSE_FIXED_SENTENCE, "Existing policies and claims are not affected."),
 )
+# Loyalty qualification = earned premium (Xanax paid) on completed, claim-free policies whose coverage ended in the
+# last LOYALTY_WINDOW_DAYS days. Tiers are listed highest first:
+# (qualifying premium needed in Xanax, bonus Xanax added per claim, tier name). Below the lowest tier = Base, no bonus.
 LOYALTY_WINDOW_DAYS = 90
-LOYALTY_TIERS = [(20, 2), (10, 1)]  # (clean policies needed, bonus Xanax)
+LOYALTY_TIERS = [(50, 2, "Gold"), (25, 1, "Silver")]
+LOYALTY_BASE_NAME = "Base"
 
 # Overdose X = Toleration > Overdosing upgrade X. Torn's API lists it in faction_perks as
 # "+ 30% drug overdose risk reduction" (the wiki phrases it "Reduces overdose chance by 30%").
@@ -549,15 +553,39 @@ def expire_unpaid(conn, now):
 
 
 # ----------------------------------------------------------------------------- loyalty and payouts
+def loyalty_tier_for(premium):
+    """(tier name, bonus Xanax per claim) for a qualifying-premium total."""
+    for need, bonus, name in LOYALTY_TIERS:
+        if premium >= need:
+            return name, bonus
+    return LOYALTY_BASE_NAME, 0
+
+
+def loyalty_next_tier(premium):
+    """(name, premium needed) of the next tier above `premium`, or None at the top tier."""
+    higher = [(need, name) for need, _, name in LOYALTY_TIERS if need > premium]
+    if not higher:
+        return None
+    need, name = min(higher)
+    return name, need
+
+
 def loyalty_at(conn, player_id, at, exclude_policy=None):
-    """(clean policies in the 90 days before `at`, bonus Xanax). Clean = paid, ended, no non-rejected claim."""
-    clean = conn.execute(
-        """SELECT COUNT(*) FROM policies p
-           WHERE p.player_id = ? AND p.status = 'active' AND p.created_at >= ?
-             AND p.end_time > 0 AND p.end_time <= ? AND p.id != ?
+    """(qualifying premium in Xanax over the 90 days up to `at`, bonus Xanax per claim).
+
+    A policy qualifies when it was bought and paid for, activated, and its coverage is over (end_time passed, or
+    the dose cap ended it early), with no claim on it. Qualifying premium = sum of the stored premium (the Xanax
+    actually paid) over those policies whose end_time falls in [at - 90 days, at]. Not counted: policies still in
+    coverage, replaced by a re-buy, rejected/refunded, never paid (pending/unpaid), owner test purchases, and any
+    policy with a claim (a denied claim does not count as a claim: the policy gets its claim back)."""
+    qualifying = conn.execute(
+        """SELECT COALESCE(SUM(p.premium), 0) FROM policies p
+           WHERE p.player_id = ? AND p.status = 'active' AND p.replaced = 0 AND p.test_mode = 0
+             AND p.paid_at IS NOT NULL AND p.refund_status IS NULL AND p.claims_used = 0
+             AND p.end_time > 0 AND p.end_time <= ? AND p.end_time >= ? AND p.id != ?
              AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.policy_id = p.id AND c.status != 'rejected')""",
-        (player_id, at - LOYALTY_WINDOW_DAYS * 86400, at, exclude_policy or -1)).fetchone()[0]
-    return clean, next((b for need, b in LOYALTY_TIERS if clean >= need), 0)
+        (player_id, at, at - LOYALTY_WINDOW_DAYS * 86400, exclude_policy or -1)).fetchone()[0]
+    return int(qualifying), loyalty_tier_for(int(qualifying))[1]
 
 
 def _policy_field(policy, key, default=None):
@@ -609,7 +637,7 @@ def calc_payout(conn, policy, drug, at, odx=None, tier=None):
         std, odx_amt = FULLJUMP_ECSTASY_PAYOUT if fulljump_ecstasy else PAYOUTS[ptype]
         std, odx_amt = LEGACY_PAYOUTS.get((ptype, _policy_field(policy, "max_claims")), (std, odx_amt))
     per = odx_amt if use_odx else std
-    clean, bonus = loyalty_at(conn, policy["player_id"], at, exclude_policy=policy["id"])
+    qualifying, bonus = loyalty_at(conn, policy["player_id"], at, exclude_policy=policy["id"])
     clean_bonus = bonus
     if not POLICIES[ptype].get("loyalty", True):
         bonus = 0  # e.g. Xanax 1 Dose / new Ecstasy: loyalty never adds to it (it still counts toward others' tiers)
@@ -625,7 +653,8 @@ def calc_payout(conn, policy, drug, at, odx=None, tier=None):
         "policy_type": ptype, "drug": drug, "premium": policy["premium"], "multiplier": mult,
         "payout_kind": "overdose_x" if use_odx else "standard", "per_multiplier": per,
         "fulljump_ecstasy": fulljump_ecstasy, "base_total": per * mult,
-        "loyalty_clean_policies": clean, "loyalty_bonus": bonus, "total": total,
+        "loyalty_qualifying_premium": qualifying, "loyalty_tier": loyalty_tier_for(qualifying)[0],
+        "loyalty_bonus": bonus, "total": total,
         "has_overdose_x": use_odx, "odx_at_purchase": policy_odx, "odx_detected_at": odx_at,
         "odx_source": ("detected at purchase" if policy_odx else "not detected at purchase"),
         "odx_override": None if odx is None else use_odx,
@@ -2310,16 +2339,11 @@ def _bucket(ts, period):
     return day.isoformat()
 
 
-def _loyalty_tier(clean):
-    bonus = next((b for need, b in LOYALTY_TIERS if clean >= need), 0)
-    if bonus == 0:
-        next_need = min(need for need, _ in LOYALTY_TIERS)
-        return "none", bonus, next_need
-    # highest matching tier label
-    for need, b in LOYALTY_TIERS:
-        if clean >= need:
-            return f"{need}+ clean", b, None
-    return "none", 0, None
+def _loyalty_tier(qualifying):
+    """(tier name, bonus, premium still needed for the next tier or None) for the loyalty report."""
+    name, bonus = loyalty_tier_for(qualifying)
+    nxt = loyalty_next_tier(qualifying)
+    return name, bonus, (nxt[1] - qualifying if nxt else None)
 
 
 def report_spec():
@@ -2332,7 +2356,7 @@ def report_spec():
         ("revenue_vs_payouts", "Revenue vs payouts", "Premiums received, payouts paid, refunds, net and loss ratio by day, week or month."),
         ("unmatched_payments", "Unmatched payments", "Xanax (or other items) received that matched no policy."),
         ("refunds", "Refunds owed and paid", "Rejected paid policies awaiting a refund, and refunds already marked paid."),
-        ("loyalty_summary", "Loyalty summary", "Clean policies in the 90-day window, current tier and bonus per player."),
+        ("loyalty_summary", "Loyalty summary", "Qualifying premium (completed, claim-free policies, last 90 days), loyalty tier and bonus per player."),
         ("player_summary", "Per-player summary", "Policies bought, premiums paid, claims, payouts and net per player."),
         ("odx_policies", "Overdose X policies", "Policies where Overdose X was detected at purchase."),
         ("claims", "Claims list", "Searchable claims list (same filters as the dashboard)."),
@@ -2558,14 +2582,14 @@ def build_report(conn, name, flt, now):
         players = conn.execute(
             f"SELECT DISTINCT p.player_id, p.player_name FROM policies p WHERE {where} ORDER BY p.player_name COLLATE NOCASE",
             params).fetchall()
-        cols = ["player_id", "player_name", "clean_policies", "tier", "bonus", "window_days"]
+        cols = ["player_id", "player_name", "qualifying_premium", "tier", "bonus", "window_days"]
         rows = []
         for r in players:
-            clean, bonus = loyalty_at(conn, r["player_id"], at)
-            tier, bonus, _ = _loyalty_tier(clean)
+            qualifying, bonus = loyalty_at(conn, r["player_id"], at)
+            tier, bonus, _ = _loyalty_tier(qualifying)
             rows.append({
                 "player_id": r["player_id"], "player_name": r["player_name"],
-                "clean_policies": clean, "tier": tier, "bonus": bonus,
+                "qualifying_premium": qualifying, "tier": tier, "bonus": bonus,
                 "window_days": LOYALTY_WINDOW_DAYS,
             })
         totals = {"players": len(rows), "at": at}
@@ -3114,12 +3138,17 @@ def admin_check_now():
 @app.get("/api/loyalty/<player_id>")
 def loyalty(player_id):
     pid = to_int(player_id)
-    clean, bonus = 0, 0
+    qualifying, bonus = 0, 0
     if pid is not None:
         conn = db()
-        clean, bonus = loyalty_at(conn, pid, int(time.time()))
+        qualifying, bonus = loyalty_at(conn, pid, int(time.time()))
         conn.close()
-    return jsonify({"clean_policies_90d": clean, "bonus_xanax": bonus})
+    nxt = loyalty_next_tier(qualifying)
+    return jsonify({"qualifying_premium_90d": qualifying, "tier": loyalty_tier_for(qualifying)[0], "bonus_xanax": bonus,
+                    "next_tier": nxt[0] if nxt else None, "next_tier_needs": nxt[1] if nxt else None,
+                    "window_days": LOYALTY_WINDOW_DAYS,
+                    "tiers": [{"name": LOYALTY_BASE_NAME, "min_premium": 0, "bonus_xanax": 0}] +
+                             [{"name": n, "min_premium": need, "bonus_xanax": b} for need, b, n in reversed(LOYALTY_TIERS)]})
 
 
 @app.get("/api/history/<player_id>")

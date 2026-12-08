@@ -88,11 +88,13 @@
       </div>
       <div>
         <h3 class="font-semibold text-sky-300">Loyalty Bonus</h3>
-        <p class="text-sm text-slate-200">Clean policies (no claims) in the last 90 days:</p>
+        <p class="text-sm text-slate-200">Your tier depends on the Xanax premium you paid for completed, claim-free policies whose coverage ended in the last 90 days:</p>
         <ul class="text-sm ml-4 text-slate-200">
-          <li>• 10+ clean policies → +1 Xanax on claims (not Xanax 1 Dose or Ecstasy)</li>
-          <li>• 20+ clean policies → +2 Xanax on claims (not Xanax 1 Dose or Ecstasy)</li>
+          <li>• <strong>Base:</strong> 0–24 Xanax → no bonus</li>
+          <li>• <strong>Silver:</strong> 25–49 Xanax → +1 Xanax per claim (not Xanax 1 Dose or Ecstasy)</li>
+          <li>• <strong>Gold:</strong> 50+ Xanax → +2 Xanax per claim (not Xanax 1 Dose or Ecstasy)</li>
         </ul>
+        <p class="text-xs text-slate-400 mt-1">Only completed policies with no claims count (coverage period ended or doses used up). Active, replaced, cancelled or refunded, and unpaid policies do not count.</p>
         <p id="loyalty-text" class="mt-2 text-sky-200 font-medium">Validate API key to check your loyalty status.</p>
       </div>
     </div>
@@ -583,9 +585,11 @@
       try {
         const res = await fetch(`${API_BASE}/api/loyalty/${currentPlayerId}`);
         const data = await res.json();
+        const earned = data.qualifying_premium_90d || 0;
         document.getElementById("loyalty-text").textContent =
-          `Loyalty Bonus: ${data.clean_policies_90d || 0} clean policies (last 90 days). ` +
-          (data.bonus_xanax > 0 ? `+${data.bonus_xanax} Xanax on claims.` : "Reach 10 for +1 Xanax.");
+          `Loyalty Bonus: ${data.tier || "Base"} tier, ${earned} Xanax of qualifying premium (last 90 days). ` +
+          (data.bonus_xanax > 0 ? `+${data.bonus_xanax} Xanax per claim.` : "No bonus yet.") +
+          (data.next_tier ? ` ${data.next_tier_needs - earned} more Xanax for ${data.next_tier}.` : "");
       } catch (e) {
         document.getElementById("loyalty-text").textContent = "Loyalty Bonus: Validate API to check status.";
       }
