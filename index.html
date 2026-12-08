@@ -73,20 +73,10 @@
       <li>• You must purchase the policy <strong>before</strong> taking the drug. Coverage starts when the Xanax is received.</li>
       <li>• You must send the exact number of Xanax shown on the card and use the exact message. Wrong amount or wrong message = no coverage (Xanax is not refunded).</li>
       <li>• All claim payouts are made in Xanax.</li>
+      <li>• <strong>Standard vs ODX:</strong> every card shows two payouts per claim. <strong>Standard</strong> is the payout for players without the Overdose X perk. <strong>ODX</strong> is the higher payout for players with the verified Overdose X faction perk. Both amounts are in Xanax, and the loyalty bonus (where it applies) is added on top.</li>
       <li>• Payouts are sent within 8 hours (frequently within 2 hours).</li>
       <li>• We automatically detect overdoses through the Torn API and file claims for you. Manual filing is rarely needed, but you can submit the event below if required (within 24 hours).</li>
       <li>• If you already have a longer policy, buying a shorter one for the same drug will not replace it.</li>
-      <li>• Full Happy Jump is only available if you have no other Xanax policy active.</li>
-      <li>• Ecstasy: loyalty bonus does not apply to Ecstasy policies purchased after this change. Ecstasy policies purchased earlier keep their loyalty bonus. Full Happy Jump is not affected.</li>
-      <li>• Xanax 1 Dose: covers 1 Xanax dose only for 1 hour, maximum 1 claim; the premium is 1 to 5 Xanax (1x to 5x, like Ecstasy) and the payout scales with it (33/39 x multiplier); loyalty bonus does not apply. Taking more than 1 Xanax during coverage sends the claim to manual review.</li>
-      <li>• Catastrophic Stack Protection (48 hours): maximum 1 claim per policy purchased; coverage ends at the first claim. The payout tier is the Xanax that caused the OD (1st to 4th) counted from when coverage started.</li>
-      <li>• Weekly Premium (7 days, message OD WEEK): choose 18, 36 or 54 Xanax (1x, 2x or 3x; payout per claim is multiplied the same way as Ecstasy). Any other amount is not accepted. Maximum 1 claim per policy purchased; coverage ends after the claim or after 7 days. Xanax only, and no more than 21 Xanax doses in total during coverage, including the doses that overdose you. Each overdose is claimed against only one of your policies. Buying it again replaces your earlier Weekly Premium. Policies bought before this change allow a maximum of 2 claims and keep that term.</li>
-      <li>• Weekly Essential (7 days, message OD WEEKESS): choose 10, 20 or 30 Xanax (1x, 2x or 3x; payout per claim 16/20 x multiplier, multiplied the same way as Ecstasy). Any other amount is not accepted. Maximum 1 claim per policy purchased; coverage ends after the claim or after 7 days. Xanax only, and no more than 21 Xanax doses in total during coverage, including the doses that overdose you. Each overdose is claimed against only one of your policies. You can hold Weekly Essential and Weekly Premium at the same time. Buying Weekly Essential again replaces your earlier Weekly Essential.</li>
-      <li>• The Vicodin policy is no longer sold. Policies already purchased keep their original terms (2 hours, Vicodin only, maximum 1 claim per policy purchased).</li>
-      <li>• The LSD policy is no longer sold. Policies already purchased keep their original terms (2 hours, LSD only, maximum 1 claim per policy purchased).</li>
-      <li>• The separate old Weekly Premium policies (OD WEEK1, OD WEEK2, OD WEEK3) are no longer sold; use OD WEEK with 18, 36 or 54 Xanax. Policies already purchased keep their original terms.</li>
-      <li>• The 7-day Xanax policy is no longer sold. Policies already purchased keep their original terms (maximum 2 claims per policy purchased).</li>
-      <li>• 30-Day Monthly Flex (message OD MONTHLY): choose 40 or 80 Xanax (1x or 2x; payout per claim 16/20 x multiplier). Maximum 4 claims per policy purchased. Xanax only, with a hard cap of 60 covered Xanax doses in total, counted from when coverage starts and including the doses that overdose you; the cap is 60 at both 40 and 80 Xanax. Coverage ends at the earliest of 30 days, 60 Xanax doses taken, or 4 claims paid. An overdose on your 60th dose or earlier is covered; an overdose after the 60th dose is not. Your remaining doses are shown in Your Policy History. 30-day policies purchased before this change keep their original terms (maximum 4 claims, no dose cap).</li>
     </ul>
   </section>
 
@@ -351,6 +341,11 @@
       return "";
     }
 
+    // Uniform payout labels (t97u): "Standard: X Xanax / ODX: Y Xanax" everywhere payouts are shown on the cards.
+    const ODX_LABEL = "ODX";
+    function payoutPair(std, odx) {
+      return `Standard: ${std} Xanax / ${ODX_LABEL}: ${odx} Xanax`;
+    }
     function renderPolicies() {
       const container = document.getElementById("policy-cards");
       container.innerHTML = policies.map(p => {
@@ -369,8 +364,8 @@
           const ecstasyOdx = p.ecstasyOdxPayout * mult;
           fullJumpExtra = `
             <div class="text-xs text-slate-300 mt-1 space-y-1 bg-slate-800/50 p-2 rounded">
-              <p><strong>If you OD on Xanax:</strong> ${std} Xanax (Standard) / ${odx} Xanax (Overdose X)</p>
-              <p><strong>If you OD on Ecstasy:</strong> ${ecstasyStd} Xanax (Standard) / ${ecstasyOdx} Xanax (Overdose X)</p>
+              <p><strong>If you OD on Xanax:</strong> ${payoutPair(std, odx)}</p>
+              <p><strong>If you OD on Ecstasy:</strong> ${payoutPair(ecstasyStd, ecstasyOdx)}</p>
             </div>
           `;
         }
@@ -381,7 +376,7 @@
           tierExtra = `
             <div class="text-xs text-slate-300 mt-1 space-y-1 bg-slate-800/50 p-2 rounded">
               <p><strong>Payout depends on which Xanax in your stack caused the OD:</strong></p>
-              ${p.tiers.map(([s, o], i) => `<p><strong>${nth[i]} Xanax:</strong> ${s} Xanax (Standard) / ${o} Xanax (Overdose X)</p>`).join("")}
+              ${p.tiers.map(([s, o], i) => `<p><strong>${nth[i]} Xanax:</strong> ${payoutPair(s, o)}</p>`).join("")}
               <p>Coverage ends at the first claim or after 48 hours.</p>
             </div>
           `;
@@ -392,7 +387,7 @@
           doseExtra = `
             <div class="text-xs text-slate-300 mt-1 space-y-1 bg-slate-800/50 p-2 rounded">
               <p><strong>Choose your cost (the amount you send sets the multiplier):</strong></p>
-              ${p.multipliers.map(m => `<p>${p.premiumBase * m} Xanax (${m}x): ${p.standardPayout * m} Xanax (Standard) / ${p.odxPayout * m} Xanax (Overdose X) per claim</p>`).join("")}
+              ${p.multipliers.map(m => `<p>${p.premiumBase * m} Xanax (${m}x): ${payoutPair(p.standardPayout * m, p.odxPayout * m)} per claim</p>`).join("")}
               <p><strong>Max 1 claim:</strong> the policy ends after your claim.</p>
               <p><strong>Expires:</strong> 7 days after the Xanax is received.</p>
               <p><strong>Max ${p.maxDoses} Xanax doses</strong> in total during coverage, including the ones that overdose you. More than ${p.maxDoses} sends the claim to manual review.</p>
@@ -406,7 +401,7 @@
           capExtra = `
             <div class="text-xs text-slate-300 mt-1 space-y-1 bg-slate-800/50 p-2 rounded">
               <p><strong>Choose your cost (the amount you send sets the multiplier):</strong></p>
-              ${p.multipliers.map(m => `<p>${p.premiumBase * m} Xanax (${m}x): ${p.standardPayout * m} Xanax (Standard) / ${p.odxPayout * m} Xanax (Overdose X) per claim</p>`).join("")}
+              ${p.multipliers.map(m => `<p>${p.premiumBase * m} Xanax (${m}x): ${payoutPair(p.standardPayout * m, p.odxPayout * m)} per claim</p>`).join("")}
               <p><strong>Max ${p.maxClaims} claims</strong> per policy purchased.</p>
               <p><strong>Hard cap of ${p.doseCap} covered Xanax doses</strong> in total, including the ones that overdose you (${p.doseCap} at every cost). An overdose after your ${p.doseCap}th dose is not covered.</p>
               <p><strong>Coverage ends at the earliest of:</strong> 30 days, ${p.doseCap} Xanax doses taken, or ${p.maxClaims} claims paid.</p>
@@ -446,8 +441,7 @@
               ${p.maxDoses ? doseExtra : ""}
               ${p.doseCap ? capExtra : ""}
               ${p.isFullJump ? fullJumpExtra : p.tiers ? tierExtra : `
-                <p class="text-slate-200"><strong>Claim Payout (Standard):</strong> ${std} Xanax</p>
-                <p class="text-slate-200"><strong>Claim Payout (Overdose X):</strong> ${odx} Xanax</p>
+                <p class="text-slate-200"><strong>Claim Payout:</strong> ${payoutPair(std, odx)}</p>
               `}
               <p class="text-xs text-slate-400">All payouts are sent in Xanax.</p>
               <p class="text-sky-300 font-medium">Cost: ${cost} Xanax</p>
