@@ -182,6 +182,17 @@ LEGACY_DEFAULT_PAUSE_MESSAGES = (
 LOYALTY_WINDOW_DAYS = 90
 LOYALTY_TIERS = [(50, 2, "Gold"), (25, 1, "Silver")]
 LOYALTY_BASE_NAME = "Base"
+# One definition of a qualifying policy, shared by loyalty_at() and the qualifying-premium report. Params: end_time upper
+# bound (`at`), end_time lower bound (`at` - window).
+QUALIFYING_POLICY_SQL = """p.status = 'active' AND p.replaced = 0 AND p.test_mode = 0
+             AND p.paid_at IS NOT NULL AND p.refund_status IS NULL AND p.claims_used = 0
+             AND p.end_time > 0 AND p.end_time <= ? AND p.end_time >= ?
+             AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.policy_id = p.id AND c.status != 'rejected')"""
+# A policy counts as a sale (premium collected) once it was paid and activated and was not rejected, refunded or a
+# test purchase. Replaced policies were sold too. Used by every financial metric report.
+SOLD_POLICY_SQL = ("p.paid_at IS NOT NULL AND p.test_mode = 0 AND p.status IN ('active', 'replaced') "
+                   "AND p.refund_status IS NULL")
+UNKNOWN_TIER = "unknown"
 
 # Overdose X = Toleration > Overdosing upgrade X. Torn's API lists it in faction_perks as
 # "+ 30% drug overdose risk reduction" (the wiki phrases it "Reduces overdose chance by 30%").
@@ -380,13 +391,18 @@ def init_db():
             ("dose_cap", "INTEGER NOT NULL DEFAULT 0"), ("doses_used", "INTEGER"), ("doses_checked_at", "INTEGER"),
             ("end_reason", "TEXT"), ("cap_reached_at", "INTEGER"),
             # Multiplier the policy was bought at (premium / base at registration); keeps old-price rows on their old terms.
-            ("multiplier", "INTEGER")])
+            ("multiplier", "INTEGER"),
+            # Metric snapshots (nullable; NULL = unknown for rows that predate them): the buyer's loyalty tier / qualifying
+            # premium when the policy was activated (paid).
+            ("loyalty_tier_at_purchase", "TEXT"), ("qualifying_premium_at_purchase", "INTEGER")])
         _add_columns(conn, "claims", [
             ("source", "TEXT"), ("drug", "TEXT"), ("od_count", "INTEGER"), ("window_start", "INTEGER"),
             ("od_time", "INTEGER"), ("payout", "INTEGER"), ("payout_json", "TEXT"), ("note", "TEXT"),
             ("reason", "TEXT"), ("reviewed_at", "INTEGER"), ("paid_at", "INTEGER"),
             ("manual_ack", "INTEGER NOT NULL DEFAULT 0"), ("manual_text", "TEXT"),
-            ("verify_verdict", "TEXT"), ("verify_json", "TEXT")])
+            ("verify_verdict", "TEXT"), ("verify_json", "TEXT"),
+            # Metric snapshots: 1st/2nd/... claim on the policy, and the payout split into base + loyalty bonus.
+            ("claim_ordinal", "INTEGER"), ("base_payout", "INTEGER"), ("loyalty_bonus", "INTEGER")])
         conn.execute("CREATE INDEX IF NOT EXISTS idx_claims_policy ON claims(policy_id)")
         ensure_indexes(conn)
         # Rows from before payment tracking were created instantly active.
@@ -406,6 +422,7 @@ def init_db():
         conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('unmatched_since', ?)",
                      (str(int(time.time()) - 86400),))
         backfill_multipliers(conn)
+        backfill_metrics(conn)
         conn.execute("ANALYZE")
     conn.close()
 
@@ -566,6 +583,10 @@ def activate(conn, row, paid_at, now):
     hours = row["duration_hours"] or POLICIES[row["policy_type"]]["hours"]
     conn.execute("UPDATE policies SET status = 'active', paid_at = ?, end_time = ?, note = NULL WHERE id = ?",
                  (paid_at, paid_at + hours * 3600, row["id"]))
+    # Metric snapshot at the moment of sale: the buyer's loyalty tier and qualifying premium (this policy excluded).
+    qualifying, _ = loyalty_at(conn, row["player_id"], paid_at, exclude_policy=row["id"])
+    conn.execute("UPDATE policies SET loyalty_tier_at_purchase = ?, qualifying_premium_at_purchase = ? WHERE id = ?",
+                 (loyalty_tier_for(qualifying)[0], qualifying, row["id"]))
     return True, "activated"
 
 
@@ -575,6 +596,62 @@ def expire_unpaid(conn, now):
 
 
 # ----------------------------------------------------------------------------- loyalty and payouts
+def claim_split(payout, payout_json):
+    """(base payout, loyalty bonus) of a claim from its stored payout breakdown; (None, None) if unknown.
+    An owner-set override replaces the whole amount, so it is recorded as all base (bonus 0)."""
+    if payout is None:
+        return None, None
+    try:
+        bd = json.loads(payout_json) if payout_json else None
+    except (TypeError, ValueError):
+        bd = None
+    if not isinstance(bd, dict):
+        return None, None
+    payout = int(payout)
+    if bd.get("override") is not None:
+        return payout, 0
+    if "loyalty_bonus" not in bd:
+        return None, None
+    bonus = max(0, min(int(bd.get("loyalty_bonus") or 0), payout))
+    return payout - bonus, bonus
+
+
+def stamp_claim(conn, claim_id):
+    """Record the claim's ordinal on its policy (1st, 2nd, ...; denied claims do not count) and its payout split into
+    base + loyalty bonus. Call after every write of a claim's payout. The ordinal is set once."""
+    r = conn.execute("SELECT id, policy_id, payout, payout_json, claim_ordinal FROM claims WHERE id = ?",
+                     (claim_id,)).fetchone()
+    if r is None:
+        return
+    ordinal = r["claim_ordinal"]
+    if ordinal is None:
+        ordinal = 1 + conn.execute(
+            "SELECT COUNT(*) FROM claims WHERE policy_id = ? AND id < ? AND status != 'rejected'",
+            (r["policy_id"], r["id"])).fetchone()[0]
+    base, bonus = claim_split(r["payout"], r["payout_json"])
+    conn.execute("UPDATE claims SET claim_ordinal = ?, base_payout = ?, loyalty_bonus = ? WHERE id = ?",
+                 (ordinal, base, bonus, claim_id))
+
+
+def backfill_metrics(conn):
+    """Idempotent: fill the metric columns on rows that predate them, only where they can be derived.
+    claim ordinal = position among the policy's earlier non-denied claims;
+    base payout / loyalty bonus from the stored payout breakdown. The buyer's tier at purchase cannot be
+    reconstructed (it was never recorded, and loyalty used a different rule before), so it stays NULL = unknown."""
+    seen = {}
+    for r in conn.execute("""SELECT id, policy_id, status, payout, payout_json, claim_ordinal, base_payout, loyalty_bonus
+                             FROM claims ORDER BY policy_id, id""").fetchall():
+        earlier = seen.get(r["policy_id"], 0)
+        if r["claim_ordinal"] is None:
+            conn.execute("UPDATE claims SET claim_ordinal = ? WHERE id = ?", (earlier + 1, r["id"]))
+        if r["status"] != "rejected":
+            seen[r["policy_id"]] = earlier + 1
+        if r["loyalty_bonus"] is None and r["payout"] is not None:
+            base, bonus = claim_split(r["payout"], r["payout_json"])
+            if bonus is not None:
+                conn.execute("UPDATE claims SET base_payout = ?, loyalty_bonus = ? WHERE id = ?", (base, bonus, r["id"]))
+
+
 def loyalty_tier_for(premium):
     """(tier name, bonus Xanax per claim) for a qualifying-premium total."""
     for need, bonus, name in LOYALTY_TIERS:
@@ -601,11 +678,8 @@ def loyalty_at(conn, player_id, at, exclude_policy=None):
     coverage, replaced by a re-buy, rejected/refunded, never paid (pending/unpaid), owner test purchases, and any
     policy with a claim (a denied claim does not count as a claim: the policy gets its claim back)."""
     qualifying = conn.execute(
-        """SELECT COALESCE(SUM(p.premium), 0) FROM policies p
-           WHERE p.player_id = ? AND p.status = 'active' AND p.replaced = 0 AND p.test_mode = 0
-             AND p.paid_at IS NOT NULL AND p.refund_status IS NULL AND p.claims_used = 0
-             AND p.end_time > 0 AND p.end_time <= ? AND p.end_time >= ? AND p.id != ?
-             AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.policy_id = p.id AND c.status != 'rejected')""",
+        f"""SELECT COALESCE(SUM(p.premium), 0) FROM policies p
+           WHERE p.player_id = ? AND {QUALIFYING_POLICY_SQL} AND p.id != ?""",
         (player_id, at, at - LOYALTY_WINDOW_DAYS * 86400, exclude_policy or -1)).fetchone()[0]
     return int(qualifying), loyalty_tier_for(int(qualifying))[1]
 
@@ -1682,6 +1756,7 @@ def _file_claim(conn, policy, status, drug, od_count, t0, t1, now, note, stats=N
                                od_time = ?, payout = ?, payout_json = ?, note = ?, manual_ack = 1,
                                verify_verdict = ?, verify_json = ? WHERE id = ?""",
                      (status, drug, od_count, t0, t1, payout, json.dumps(breakdown), note, verdict, vjson, manual["id"]))
+        stamp_claim(conn, manual["id"])
         return manual["id"]
     cur = conn.execute(
         """INSERT INTO claims (policy_id, player_id, event_text, status, created_at, source, drug, od_count,
@@ -1690,6 +1765,7 @@ def _file_claim(conn, policy, status, drug, od_count, t0, t1, now, note, stats=N
         (policy["id"], policy["player_id"], text, status, now, drug, od_count, t0, t1, payout,
          json.dumps(breakdown), note, verdict, vjson))
     conn.execute("UPDATE policies SET claims_used = claims_used + 1 WHERE id = ?", (policy["id"],))
+    stamp_claim(conn, cur.lastrowid)
     return cur.lastrowid
 
 
@@ -2396,6 +2472,39 @@ def report_spec():
         ("unmatched_payments", "Unmatched payments", "Xanax (or other items) received that matched no policy."),
         ("refunds", "Refunds owed and paid", "Rejected paid policies awaiting a refund, and refunds already marked paid."),
         ("loyalty_summary", "Loyalty summary", "Qualifying premium (completed, claim-free policies, last 90 days), loyalty tier and bonus per player."),
+        ("qualifying_premium_by_customer", "Qualifying premium by customer and policy type",
+         "Loyalty qualifying premium per customer and policy type: Xanax paid for completed, claim-free policies whose "
+         "coverage ended in the 90 days up to the 'to' date (or now). Same rule as the loyalty tiers; the customer total "
+         "and tier are shown on every row. Filters: player, policy type, 'to' date."),
+        ("sales_by_loyalty_tier", "Policy sales by loyalty tier",
+         "Share of policy sales (count and premium) by the buyer's loyalty tier when the policy was paid. Sales = paid, "
+         "activated policies; test purchases, rejected, refunded and unpaid policies are excluded. Policies sold before "
+         "tier tracking started show as 'unknown'. The date range is the policy paid date."),
+        ("loyalty_bonus_expenses", "Loyalty bonus expenses",
+         "Loyalty bonus actually paid out on paid claims, separate from the base payout, by policy type. Bonus share = "
+         "bonus / (base + bonus) over claims whose split is known; claims paid before the split was stored and "
+         "without a breakdown count as bonus-unknown. An owner-set payout override counts as all base. The date "
+         "range is the claim date."),
+        ("loss_ratio_by_loyalty_tier", "Loss ratio by loyalty tier",
+         "Per buyer tier at purchase: premiums collected, paid claim payouts including the loyalty bonus, loss ratio = "
+         "payouts / premiums, and profit = premium - payouts. Policies in the date range; payouts are the paid claims "
+         "on those policies. Test, rejected, refunded and unpaid policies excluded. The date range is the policy paid date."),
+        ("avg_covered_doses_by_type", "Average covered doses by policy type",
+         "Per policy type: average doses a policy covered or used. Tracked = Monthly Flex dose counter, or the Xanax "
+         "taken since activation recorded on the policy's claim; otherwise the policy type's dose limit (Weekly 21, "
+         "Xanax 1 Dose 1, Catastrophic Stack 4, Full Happy Jump 4 Xanax + 1 Ecstasy = 5, Monthly Flex 60, Ecstasy 1). "
+         "Types with no tracked doses and no limit are unknown and left out of the average. The date range is the policy paid date."),
+        ("claim_frequency", "First vs second claim frequency",
+         "Per policy type: policies sold, policies with at least 1 claim and at least 2 claims (denied claims do not "
+         "count), the rates, the share of claimed policies that claimed twice, and paid payouts on 1st vs 2nd claims. The date range is the policy paid date."),
+        ("profitability_by_multiplier", "Profitability by policy multiplier",
+         "Per policy type and multiplier (1x, 2x, ...): policies sold, premium collected, paid payouts including the "
+         "bonus, profit = premium - payouts, loss ratio and profit per policy. Test, rejected, refunded and unpaid "
+         "policies excluded. The date range is the policy paid date."),
+        ("retention_by_loyalty_tier", "Customer retention by loyalty tier",
+         "Per buyer tier at purchase: of the sold policies bought in that tier, the share whose buyer bought another "
+         "policy within 30 / 90 days (a re-buy counts). Only purchases at least 30 / 90 days old are counted. Customer "
+         "columns count each customer once per tier. Tier-less (older) purchases show as 'unknown'. The date range is the policy paid date."),
         ("player_summary", "Per-player summary", "Policies bought, premiums paid, claims, payouts and net per player."),
         ("odx_policies", "Overdose X policies", "Policies where Overdose X was detected at purchase."),
         ("claims", "Claims list", "Searchable claims list (same filters as the dashboard)."),
@@ -2427,6 +2536,316 @@ def _rows_from_claims(items, include_outcome=True):
             "created_at": c.get("created_at"), "paid_at": c.get("paid_at"),
         })
     return cols, rows
+
+
+# ----------------------------------------------------------------------------- loyalty / profitability metric reports
+def _pct(n, d):
+    return round(100.0 * n / d, 2) if d else None
+
+
+def _ratio(n, d):
+    return round(n / d, 4) if d else None
+
+
+def _tier_label(r):
+    return _policy_field(r, "loyalty_tier_at_purchase") or UNKNOWN_TIER
+
+
+def _tier_order():
+    """Base, Silver, Gold (lowest to highest), then unknown."""
+    return [LOYALTY_BASE_NAME] + [n for _, _, n in reversed(LOYALTY_TIERS)] + [UNKNOWN_TIER]
+
+
+def _sold_policies_with_claims(conn, use):
+    """Sold policies matching the owner filters (financial base) and their claims, keyed by policy id."""
+    params = []
+    where = _policy_where(use, params, include_claim_status=False) + " AND " + SOLD_POLICY_SQL
+    pols = conn.execute(f"SELECT p.* FROM policies p WHERE {where} ORDER BY p.id", params).fetchall()
+    claims = collections.defaultdict(list)
+    for c in conn.execute(f"SELECT c.* FROM claims c WHERE c.policy_id IN (SELECT p.id FROM policies p WHERE {where})", params):
+        claims[c["policy_id"]].append(c)
+    return pols, claims
+
+
+def _paid(cs):
+    return [c for c in cs if c["status"] == "paid" and c["payout"] is not None]
+
+
+def _policy_mult(r):
+    m = _policy_field(r, "multiplier")
+    return int(m) if m is not None else policy_multiplier(r["policy_type"], r["premium"])
+
+
+def _metric_qualifying_premium(conn, use, now):
+    at = use.get("date_to") or now
+    params = [at, at - LOYALTY_WINDOW_DAYS * 86400]
+    where = _player_match_sql("p.player_name", "p.player_id", use.get("q"), params)
+    if use.get("policy_type"):
+        where += " AND p.policy_type = ?"
+        params.append(use["policy_type"])
+    db_rows = conn.execute(
+        f"""SELECT p.player_id, MAX(p.player_name) AS player_name, p.policy_type, COUNT(*) AS policies,
+                   COALESCE(SUM(p.premium), 0) AS qualifying_premium
+            FROM policies p WHERE {QUALIFYING_POLICY_SQL} AND {where}
+            GROUP BY p.player_id, p.policy_type ORDER BY player_name COLLATE NOCASE, p.player_id, p.policy_type""", params).fetchall()
+    cols = ["player_id", "player_name", "policy_type", "policies", "qualifying_premium",
+            "customer_qualifying_premium", "tier", "bonus_per_claim"]
+    totals_cache, rows = {}, []
+    for r in db_rows:
+        pid = r["player_id"]
+        if pid not in totals_cache:
+            totals_cache[pid] = loyalty_at(conn, pid, at)[0]
+        tot = totals_cache[pid]
+        name, bonus = loyalty_tier_for(tot)
+        rows.append({"player_id": pid, "player_name": r["player_name"], "policy_type": r["policy_type"],
+                     "policies": r["policies"], "qualifying_premium": r["qualifying_premium"],
+                     "customer_qualifying_premium": tot, "tier": name, "bonus_per_claim": bonus})
+    totals = {"customers": len({r["player_id"] for r in rows}), "policies": sum(r["policies"] for r in rows),
+              "qualifying_premium": sum(r["qualifying_premium"] for r in rows), "at": at}
+    return cols, rows, totals
+
+
+def _metric_sales_by_tier(conn, use, now):
+    pols, _ = _sold_policies_with_claims(conn, use)
+    agg = {t: {"n": 0, "prem": 0} for t in _tier_order()}
+    for r in pols:
+        a = agg[_tier_label(r)]
+        a["n"] += 1
+        a["prem"] += r["premium"] or 0
+    n_all, prem_all = len(pols), sum(a["prem"] for a in agg.values())
+    cols = ["tier", "policies_sold", "pct_of_sales", "premium_collected", "pct_of_premium"]
+    rows = [{"tier": t, "policies_sold": a["n"], "pct_of_sales": _pct(a["n"], n_all), "premium_collected": a["prem"],
+             "pct_of_premium": _pct(a["prem"], prem_all)}
+            for t, a in agg.items() if a["n"] or t != UNKNOWN_TIER]
+    return cols, rows, {"policies_sold": n_all, "premium_collected": prem_all}
+
+
+def _metric_bonus_expenses(conn, use, now):
+    params = []
+    where = _claim_where({**use, "which": "all", "claim_status": "paid"}, params, which="all") + " AND " + SOLD_POLICY_SQL
+    agg = {}
+    for r in conn.execute(f"""SELECT c.payout, c.base_payout, c.loyalty_bonus, p.policy_type FROM claims c
+                              JOIN policies p ON p.id = c.policy_id WHERE {where}""", params):
+        a = agg.setdefault(r["policy_type"], {"claims": 0, "total": 0, "base": 0, "bonus": 0, "with_bonus": 0, "unknown": 0,
+                                              "known_total": 0})
+        a["claims"] += 1
+        a["total"] += r["payout"] or 0
+        if r["loyalty_bonus"] is None:
+            a["unknown"] += 1
+        else:
+            a["base"] += r["base_payout"] or 0
+            a["bonus"] += r["loyalty_bonus"]
+            a["known_total"] += (r["base_payout"] or 0) + r["loyalty_bonus"]
+            a["with_bonus"] += 1 if r["loyalty_bonus"] > 0 else 0
+    cols = ["policy_type", "claims_paid", "total_payout", "base_payout", "loyalty_bonus", "bonus_pct_of_payout",
+            "claims_with_bonus", "claims_bonus_unknown"]
+    rows = [{"policy_type": t, "claims_paid": a["claims"], "total_payout": a["total"], "base_payout": a["base"],
+             "loyalty_bonus": a["bonus"], "bonus_pct_of_payout": _pct(a["bonus"], a["known_total"]),
+             "claims_with_bonus": a["with_bonus"], "claims_bonus_unknown": a["unknown"]} for t, a in sorted(agg.items())]
+    known_total = sum(a["known_total"] for a in agg.values())
+    totals = {"claims_paid": sum(a["claims"] for a in agg.values()), "total_payout": sum(a["total"] for a in agg.values()),
+              "base_payout": sum(a["base"] for a in agg.values()), "loyalty_bonus": sum(a["bonus"] for a in agg.values()),
+              "claims_with_bonus": sum(a["with_bonus"] for a in agg.values()),
+              "claims_bonus_unknown": sum(a["unknown"] for a in agg.values())}
+    totals["bonus_pct_of_payout"] = _pct(totals["loyalty_bonus"], known_total)
+    return cols, rows, totals
+
+
+def _metric_loss_by_tier(conn, use, now):
+    pols, claims = _sold_policies_with_claims(conn, use)
+    agg = {t: {"n": 0, "prem": 0, "claims": 0, "pay": 0, "bonus": 0} for t in _tier_order()}
+    for r in pols:
+        a = agg[_tier_label(r)]
+        a["n"] += 1
+        a["prem"] += r["premium"] or 0
+        for c in _paid(claims.get(r["id"], [])):
+            a["claims"] += 1
+            a["pay"] += c["payout"]
+            a["bonus"] += c["loyalty_bonus"] or 0
+    cols = ["tier", "policies_sold", "premiums_collected", "claims_paid", "payouts", "loyalty_bonus", "loss_ratio", "profit"]
+    rows = [{"tier": t, "policies_sold": a["n"], "premiums_collected": a["prem"], "claims_paid": a["claims"],
+             "payouts": a["pay"], "loyalty_bonus": a["bonus"], "loss_ratio": _ratio(a["pay"], a["prem"]),
+             "profit": a["prem"] - a["pay"]} for t, a in agg.items() if a["n"] or t != UNKNOWN_TIER]
+    prem, pay = sum(a["prem"] for a in agg.values()), sum(a["pay"] for a in agg.values())
+    totals = {"policies_sold": len(pols), "premiums_collected": prem, "claims_paid": sum(a["claims"] for a in agg.values()),
+              "payouts": pay, "loyalty_bonus": sum(a["bonus"] for a in agg.values()), "loss_ratio": _ratio(pay, prem),
+              "profit": prem - pay}
+    return cols, rows, totals
+
+
+def covered_dose_limit(ptype):
+    """Doses a policy type covers when none are tracked: dose cap, max doses, number of stack tiers, else a fixed count."""
+    cfg = POLICIES.get(ptype, {})
+    if cfg.get("dose_cap"):
+        return int(cfg["dose_cap"])
+    if cfg.get("max_doses"):
+        return int(cfg["max_doses"])
+    if ptype in PAYOUT_TIERS:
+        return len(PAYOUT_TIERS[ptype])
+    return {"fulljump": 5, "ecstasy": 1}.get(ptype)
+
+
+def _covered_doses(r, cs):
+    """(doses, basis) for one policy: 'tracked' = recorded dose counter / Xanax taken at claim time, 'limit' = the
+    policy type's dose limit, 'unknown' = neither."""
+    if int(_policy_field(r, "dose_cap", 0) or 0) > 0 and _policy_field(r, "doses_used") is not None:
+        return int(r["doses_used"]), "tracked"
+    deltas = []
+    for c in cs:
+        if c["status"] == "rejected" or not c["verify_json"]:
+            continue
+        try:
+            d = json.loads(c["verify_json"]).get("drug_delta")
+        except (TypeError, ValueError, AttributeError):
+            d = None
+        if isinstance(d, int) and not isinstance(d, bool) and d >= 0:
+            deltas.append(d)
+    if deltas:
+        return max(deltas), "tracked"
+    limit = covered_dose_limit(r["policy_type"])
+    return (limit, "limit") if limit else (None, "unknown")
+
+
+def _metric_avg_doses(conn, use, now):
+    pols, claims = _sold_policies_with_claims(conn, use)
+    agg = {}
+    for r in pols:
+        a = agg.setdefault(r["policy_type"], {"n": 0, "tracked": [], "limit": [], "unknown": 0})
+        a["n"] += 1
+        d, basis = _covered_doses(r, claims.get(r["id"], []))
+        if basis == "tracked":
+            a["tracked"].append(d)
+        elif basis == "limit":
+            a["limit"].append(d)
+        else:
+            a["unknown"] += 1
+    cols = ["policy_type", "policies", "avg_covered_doses", "tracked_policies", "avg_tracked_doses", "limit_policies",
+            "dose_limit", "unknown_policies"]
+    rows = []
+    for t, a in sorted(agg.items()):
+        allv = a["tracked"] + a["limit"]
+        rows.append({"policy_type": t, "policies": a["n"],
+                     "avg_covered_doses": round(sum(allv) / len(allv), 2) if allv else None,
+                     "tracked_policies": len(a["tracked"]),
+                     "avg_tracked_doses": round(sum(a["tracked"]) / len(a["tracked"]), 2) if a["tracked"] else None,
+                     "limit_policies": len(a["limit"]), "dose_limit": covered_dose_limit(t), "unknown_policies": a["unknown"]})
+    return cols, rows, {"policies": sum(r["policies"] for r in rows)}
+
+
+def _metric_claim_frequency(conn, use, now):
+    pols, claims = _sold_policies_with_claims(conn, use)
+    agg = {}
+    for r in pols:
+        a = agg.setdefault(r["policy_type"], {"n": 0, "c1": 0, "c2": 0, "pay1": 0, "pay2": 0})
+        live = [c for c in claims.get(r["id"], []) if c["status"] != "rejected"]
+        a["n"] += 1
+        a["c1"] += 1 if len(live) >= 1 else 0
+        a["c2"] += 1 if len(live) >= 2 else 0
+        for c in _paid(live):
+            if (c["claim_ordinal"] or 1) >= 2:
+                a["pay2"] += c["payout"]
+            else:
+                a["pay1"] += c["payout"]
+    cols = ["policy_type", "policies_sold", "policies_with_1plus_claims", "first_claim_rate_pct",
+            "policies_with_2plus_claims", "second_claim_rate_pct", "second_given_first_pct",
+            "paid_payout_first_claims", "paid_payout_second_claims"]
+
+    def row(label, a):
+        return {"policy_type": label, "policies_sold": a["n"], "policies_with_1plus_claims": a["c1"],
+                "first_claim_rate_pct": _pct(a["c1"], a["n"]), "policies_with_2plus_claims": a["c2"],
+                "second_claim_rate_pct": _pct(a["c2"], a["n"]), "second_given_first_pct": _pct(a["c2"], a["c1"]),
+                "paid_payout_first_claims": a["pay1"], "paid_payout_second_claims": a["pay2"]}
+    rows = [row(t, a) for t, a in sorted(agg.items())]
+    allv = {k: sum(a[k] for a in agg.values()) for k in ("n", "c1", "c2", "pay1", "pay2")}
+    totals = {k: v for k, v in row("ALL", allv).items() if k != "policy_type"}
+    return cols, rows, totals
+
+
+def _metric_profit_by_multiplier(conn, use, now):
+    pols, claims = _sold_policies_with_claims(conn, use)
+    agg = {}
+    for r in pols:
+        m = _policy_mult(r)
+        a = agg.setdefault((r["policy_type"], m), {"n": 0, "prem": 0, "claims": 0, "pay": 0})
+        a["n"] += 1
+        a["prem"] += r["premium"] or 0
+        for c in _paid(claims.get(r["id"], [])):
+            a["claims"] += 1
+            a["pay"] += c["payout"]
+    cols = ["policy_type", "multiplier", "policies_sold", "premium_collected", "claims_paid", "payouts", "profit",
+            "loss_ratio", "profit_per_policy"]
+    rows = []
+    for (t, m), a in sorted(agg.items(), key=lambda kv: (kv[0][0], kv[0][1] if kv[0][1] is not None else 10 ** 6)):
+        rows.append({"policy_type": t, "multiplier": m if m is not None else UNKNOWN_TIER, "policies_sold": a["n"],
+                     "premium_collected": a["prem"], "claims_paid": a["claims"], "payouts": a["pay"],
+                     "profit": a["prem"] - a["pay"], "loss_ratio": _ratio(a["pay"], a["prem"]),
+                     "profit_per_policy": round((a["prem"] - a["pay"]) / a["n"], 2) if a["n"] else None})
+    prem, pay = sum(a["prem"] for a in agg.values()), sum(a["pay"] for a in agg.values())
+    n = sum(a["n"] for a in agg.values())
+    totals = {"policies_sold": n, "premium_collected": prem, "claims_paid": sum(a["claims"] for a in agg.values()),
+              "payouts": pay, "profit": prem - pay, "loss_ratio": _ratio(pay, prem),
+              "profit_per_policy": round((prem - pay) / n, 2) if n else None}
+    return cols, rows, totals
+
+
+RETENTION_WINDOWS_DAYS = (30, 90)
+
+
+def _metric_retention(conn, use, now):
+    pols, _ = _sold_policies_with_claims(conn, use)
+    buys = collections.defaultdict(list)   # every sale per player (no date filter, so repeat buys after the range count)
+    for r in conn.execute(f"SELECT p.player_id, p.paid_at, p.id FROM policies p WHERE {SOLD_POLICY_SQL} ORDER BY p.paid_at, p.id"):
+        buys[r["player_id"]].append((r["paid_at"], r["id"]))
+    agg = {t: {"purchases": 0, "customers": set(), **{f"elig{d}": 0 for d in RETENTION_WINDOWS_DAYS},
+               **{f"rep{d}": 0 for d in RETENTION_WINDOWS_DAYS},
+               **{f"celig{d}": set() for d in RETENTION_WINDOWS_DAYS}, **{f"crep{d}": set() for d in RETENTION_WINDOWS_DAYS}}
+           for t in _tier_order()}
+    for r in pols:
+        a = agg[_tier_label(r)]
+        a["purchases"] += 1
+        a["customers"].add(r["player_id"])
+        me = (r["paid_at"], r["id"])
+        later = [t for t, i in buys[r["player_id"]] if (t, i) > me]
+        for d in RETENTION_WINDOWS_DAYS:
+            if r["paid_at"] + d * 86400 > now:
+                continue   # window not over yet: not counted either way
+            repeat = any(t - r["paid_at"] <= d * 86400 for t in later)
+            a[f"elig{d}"] += 1
+            a[f"rep{d}"] += 1 if repeat else 0
+            a[f"celig{d}"].add(r["player_id"])
+            if repeat:
+                a[f"crep{d}"].add(r["player_id"])
+    cols = ["tier", "purchases", "customers"]
+    for d in RETENTION_WINDOWS_DAYS:
+        cols += [f"eligible_purchases_{d}d", f"repeat_purchases_{d}d", f"retention_{d}d_pct",
+                 f"eligible_customers_{d}d", f"repeat_customers_{d}d", f"customer_retention_{d}d_pct"]
+    rows = []
+    for t, a in agg.items():
+        if not a["purchases"] and t == UNKNOWN_TIER:
+            continue
+        row = {"tier": t, "purchases": a["purchases"], "customers": len(a["customers"])}
+        for d in RETENTION_WINDOWS_DAYS:
+            row[f"eligible_purchases_{d}d"] = a[f"elig{d}"]
+            row[f"repeat_purchases_{d}d"] = a[f"rep{d}"]
+            row[f"retention_{d}d_pct"] = _pct(a[f"rep{d}"], a[f"elig{d}"])
+            row[f"eligible_customers_{d}d"] = len(a[f"celig{d}"])
+            row[f"repeat_customers_{d}d"] = len(a[f"crep{d}"])
+            row[f"customer_retention_{d}d_pct"] = _pct(len(a[f"crep{d}"]), len(a[f"celig{d}"]))
+        rows.append(row)
+    totals = {"purchases": len(pols), "customers": len({r["player_id"] for r in pols})}
+    return cols, rows, totals
+
+
+METRIC_REPORTS = {
+    "qualifying_premium_by_customer": _metric_qualifying_premium,
+    "sales_by_loyalty_tier": _metric_sales_by_tier,
+    "loyalty_bonus_expenses": _metric_bonus_expenses,
+    "loss_ratio_by_loyalty_tier": _metric_loss_by_tier,
+    "avg_covered_doses_by_type": _metric_avg_doses,
+    "claim_frequency": _metric_claim_frequency,
+    "profitability_by_multiplier": _metric_profit_by_multiplier,
+    "retention_by_loyalty_tier": _metric_retention,
+}
 
 
 def build_report(conn, name, flt, now):
@@ -2632,6 +3051,11 @@ def build_report(conn, name, flt, now):
                 "window_days": LOYALTY_WINDOW_DAYS,
             })
         totals = {"players": len(rows), "at": at}
+
+    elif name in METRIC_REPORTS:
+        # The date range is the policy's paid (sale) date, or the claim date for the bonus report.
+        mu = {**use, "date_field": "claim" if name == "loyalty_bonus_expenses" else "activated"}
+        cols, rows, totals = METRIC_REPORTS[name](conn, mu, now)
 
     elif name == "player_summary":
         params = []
@@ -2852,6 +3276,7 @@ def action_approve_claim(conn, claim_id, now, drug=None, payout=None, odx=None, 
         total = breakdown["total"] = p
     conn.execute("""UPDATE claims SET status = 'pending', drug = ?, payout = ?, payout_json = ?, reviewed_at = ?
                     WHERE id = ?""", (drug, total, json.dumps(breakdown), now, claim_id))
+    stamp_claim(conn, claim_id)
     return True, f"Claim #{claim_id} approved: {total} Xanax to pay."
 
 
@@ -3369,6 +3794,7 @@ def file_manual_claim(conn, policy, event_text, now, stats=None, fetch_error=Non
         (policy["id"], policy["player_id"], event_text[:5000], status, now, drug, parsed.get("od_time"),
          payout, json.dumps(breakdown), note, verdict, json.dumps(info)))
     conn.execute("UPDATE policies SET claims_used = claims_used + 1 WHERE id = ?", (policy["id"],))
+    stamp_claim(conn, cur.lastrowid)
     return "ok", cur.lastrowid, f"Claim #{cur.lastrowid} submitted. Payouts are sent within 8 hours."
 
 
