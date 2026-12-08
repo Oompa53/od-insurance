@@ -52,7 +52,10 @@ def _week_tier(base, message):
 
 
 POLICIES = {
-    "ecstasy":  {"base": 1,  "mults": [1, 2, 3, 4, 5], "hours": 2,   "message": "OD ECSTASY",  "max_claims": 1},
+    # Ecstasy: loyalty bonus does not apply to policies registered after this change. Each policy row stores
+    # loyalty_disabled (set at registration), so Ecstasy rows registered before the change keep their loyalty bonus.
+    "ecstasy":  {"base": 1,  "mults": [1, 2, 3, 4, 5], "hours": 2,   "message": "OD ECSTASY",  "max_claims": 1,
+                 "loyalty": False},
     # Retired: the Vicodin policy is no longer sold or matched (OD VICODIN payments go to unmatched for refund).
     # Kept so existing Vicodin rows still display and claim under their original terms (2 hours, Vicodin only,
     # 1 claim, 30/38 x mult).
@@ -62,10 +65,10 @@ POLICIES = {
     # existing LSD rows still display and claim under their original terms (2 hours, LSD only, 1 claim, 12/16 x mult).
     "lsd":      {"base": 1,  "mults": [1, 2],          "hours": 2,   "message": "OD LSD",      "max_claims": 1,
                  "retired": True},
-    # Xanax 1 Dose: fixed 1 Xanax premium, fixed 33/39 payout (no multiplier scaling), no loyalty bonus,
-    # and at most 1 Xanax dose may be taken during coverage (more -> claim goes to needs_review).
-    "xanax1":   {"base": 1,  "mults": [1],             "hours": 1,   "message": "OD XANAX1",   "max_claims": 1,
-                 "max_doses": 1, "fixed_payout": True, "loyalty": False},
+    # Xanax 1 Dose: premium 1-5 Xanax (multiplier 1x-5x like Ecstasy), payout 33/39 x multiplier, no loyalty bonus,
+    # and at most 1 Xanax dose may be taken during coverage at every multiplier (more -> claim goes to needs_review).
+    "xanax1":   {"base": 1,  "mults": [1, 2, 3, 4, 5], "hours": 1,   "message": "OD XANAX1",   "max_claims": 1,
+                 "max_doses": 1, "loyalty": False},
     # Retired: no longer sold or matched (OD STACK payments go to unmatched for refund). Kept so existing
     # stack48 rows still display, follow the stacking rules and calculate claims under their original terms.
     "stack48":  {"base": 2,  "mults": [1, 2, 3, 4],    "hours": 48,  "message": "OD STACK",    "max_claims": 2,
@@ -345,7 +348,8 @@ def init_db():
             ("status", "TEXT"), ("paid_at", "INTEGER"), ("duration_hours", "INTEGER"), ("note", "TEXT"),
             ("has_overdose_x", "INTEGER NOT NULL DEFAULT 0"), ("test_mode", "INTEGER NOT NULL DEFAULT 0"),
             ("refund_status", "TEXT"), ("refunded_at", "INTEGER"),
-            ("faction_id", "INTEGER"), ("faction_name", "TEXT"), ("odx_detected_at", "INTEGER")])
+            ("faction_id", "INTEGER"), ("faction_name", "TEXT"), ("odx_detected_at", "INTEGER"),
+            ("loyalty_disabled", "INTEGER NOT NULL DEFAULT 0")])  # 1 = loyalty bonus does not apply to this row
         _add_columns(conn, "claims", [
             ("source", "TEXT"), ("drug", "TEXT"), ("od_count", "INTEGER"), ("window_start", "INTEGER"),
             ("od_time", "INTEGER"), ("payout", "INTEGER"), ("payout_json", "TEXT"), ("note", "TEXT"),
@@ -549,8 +553,11 @@ def calc_payout(conn, policy, drug, at, odx=None, tier=None):
         std, odx_amt = LEGACY_PAYOUTS.get((ptype, _policy_field(policy, "max_claims")), (std, odx_amt))
     per = odx_amt if use_odx else std
     clean, bonus = loyalty_at(conn, policy["player_id"], at, exclude_policy=policy["id"])
+    clean_bonus = bonus
     if not POLICIES[ptype].get("loyalty", True):
-        bonus = 0  # e.g. Xanax 1 Dose: fixed payout, loyalty never adds to it (it still counts toward others' tiers)
+        bonus = 0  # e.g. Xanax 1 Dose / new Ecstasy: loyalty never adds to it (it still counts toward others' tiers)
+    if ptype == "ecstasy" and not _policy_field(policy, "loyalty_disabled", 0):
+        bonus = clean_bonus  # Ecstasy rows registered before loyalty was turned off keep their loyalty bonus
     if tiers and not tier_ok:
         bonus = 0  # nothing to pay until the owner sets the tier
     total = per * mult + bonus
@@ -3070,11 +3077,11 @@ def register():
             cur = conn.execute(
                 """INSERT INTO policies (player_id, player_name, policy_type, message, premium, xanax_sent,
                                          created_at, end_time, max_claims, has_overdose_x, status, duration_hours,
-                                         test_mode, faction_id, faction_name, odx_detected_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'pending', ?, ?, ?, ?, ?)""",
+                                         test_mode, faction_id, faction_name, odx_detected_at, loyalty_disabled)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)""",
                 (player_id, name, policy_type, cfg["message"], premium, premium, now,
                  cfg["max_claims"], int(odx), cfg["hours"], int(test_mode),
-                 fac_id, fac_name, now if odx else None))
+                 fac_id, fac_name, now if odx else None, int(not cfg.get("loyalty", True))))
             policy_id = cur.lastrowid
             if test_mode:
                 row = conn.execute("SELECT * FROM policies WHERE id = ?", (policy_id,)).fetchone()

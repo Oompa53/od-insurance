@@ -77,7 +77,8 @@
       <li>• We automatically detect overdoses through the Torn API and file claims for you. Manual filing is rarely needed, but you can submit the event below if required (within 24 hours).</li>
       <li>• If you already have a longer policy, buying a shorter one for the same drug will not replace it.</li>
       <li>• Full Happy Jump is only available if you have no other Xanax policy active.</li>
-      <li>• Xanax 1 Dose: covers 1 Xanax dose only for 1 hour, maximum 1 claim, fixed payout (1 Xanax premium only, no multipliers; no loyalty bonus). Taking more than 1 Xanax during coverage sends the claim to manual review.</li>
+      <li>• Ecstasy: loyalty bonus does not apply to Ecstasy policies purchased after this change. Ecstasy policies purchased earlier keep their loyalty bonus. Full Happy Jump is not affected.</li>
+      <li>• Xanax 1 Dose: covers 1 Xanax dose only for 1 hour, maximum 1 claim; the premium is 1 to 5 Xanax (1x to 5x, like Ecstasy) and the payout scales with it (33/39 x multiplier); loyalty bonus does not apply. Taking more than 1 Xanax during coverage sends the claim to manual review.</li>
       <li>• Catastrophic Stack Protection (48 hours): maximum 1 claim per policy purchased; coverage ends at the first claim. The payout tier is the Xanax that caused the OD (1st to 4th) counted from when coverage started.</li>
       <li>• Weekly First-Overdose Protection (7 days, message OD WEEK): choose 10, 20 or 30 Xanax (1x, 2x or 3x; payout per claim is multiplied the same way as Ecstasy). Any other amount is not accepted. Maximum 1 claim per policy purchased; coverage ends after the claim or after 7 days. Xanax only, and no more than 21 Xanax doses in total during coverage, including the doses that overdose you. Each overdose is claimed against only one of your policies. Buying it again replaces your earlier Weekly First-Overdose Protection. Policies bought before this change allow a maximum of 2 claims and keep that term.</li>
       <li>• The Vicodin policy is no longer sold. Policies already purchased keep their original terms (2 hours, Vicodin only, maximum 1 claim per policy purchased).</li>
@@ -99,8 +100,8 @@
         <h3 class="font-semibold text-sky-300">Loyalty Bonus</h3>
         <p class="text-sm text-slate-200">Clean policies (no claims) in the last 90 days:</p>
         <ul class="text-sm ml-4 text-slate-200">
-          <li>• 10+ clean policies → +1 Xanax on claims (not Xanax 1 Dose)</li>
-          <li>• 20+ clean policies → +2 Xanax on claims (not Xanax 1 Dose)</li>
+          <li>• 10+ clean policies → +1 Xanax on claims (not Xanax 1 Dose or Ecstasy)</li>
+          <li>• 20+ clean policies → +2 Xanax on claims (not Xanax 1 Dose or Ecstasy)</li>
         </ul>
         <p id="loyalty-text" class="mt-2 text-sky-200 font-medium">Validate API key to check your loyalty status.</p>
       </div>
@@ -255,8 +256,8 @@
       (/^https?:$/.test(location.protocol) ? location.origin : "http://localhost:5000")).replace(/\/+$/, "");
 
     const policies = [
-      { id: "xanax1", name: "Xanax 1 Dose", premiumBase: 1, standardPayout: 33, odxPayout: 39, duration: "1 hour, 1 dose of Xanax only", message: "OD XANAX1", maxClaims: 1, noLoyalty: true, multipliers: [1] },
-      { id: "ecstasy", name: "Ecstasy", premiumBase: 1, standardPayout: 20, odxPayout: 26, duration: "2 hours, Ecstasy only (max 1 claim per policy purchased)", message: "OD ECSTASY", maxClaims: null, multipliers: [1,2,3,4,5] },
+      { id: "xanax1", name: "Xanax 1 Dose", premiumBase: 1, standardPayout: 33, odxPayout: 39, duration: "1 hour, 1 dose of Xanax only", message: "OD XANAX1", maxClaims: 1, noLoyalty: true, multipliers: [1,2,3,4,5] },
+      { id: "ecstasy", name: "Ecstasy", premiumBase: 1, standardPayout: 20, odxPayout: 26, duration: "2 hours, Ecstasy only (max 1 claim per policy purchased)", message: "OD ECSTASY", maxClaims: null, noLoyalty: true, multipliers: [1,2,3,4,5] },
       { id: "stackcat", name: "Catastrophic Stack Protection", premiumBase: 3, standardPayout: 45, odxPayout: 65, tiers: [[5,7],[10,14],[20,28],[45,65]], duration: "48 hours", message: "OD STACKCAT", maxClaims: 1, multipliers: [1] },
       { id: "weekprot", name: "Weekly First-Overdose Protection", premiumBase: 10, standardPayout: 30, odxPayout: 35, duration: "7 days, Xanax only", message: "OD WEEK", maxClaims: 1, maxDoses: 21, multipliers: [1,2,3] },
       { id: "fulljump", name: "Full Happy Jump (3 days)", premiumBase: 2, standardPayout: 7, odxPayout: 9, ecstasyPayout: 20, ecstasyOdxPayout: 24, duration: "3 days", message: "OD FULL", maxClaims: 1, isFullJump: true, multipliers: [1,2,3,4] },
@@ -409,10 +410,10 @@
             <p class="text-xs text-sky-200 mb-3">${example}</p>
               ${p.noLoyalty ? `
             <div class="text-xs text-slate-300 mt-1 space-y-1 bg-slate-800/50 p-2 rounded">
-              <p><strong>Fixed payout:</strong> 1 Xanax premium only (no multipliers); loyalty bonus does not apply.</p>
+              <p><strong>Loyalty bonus does not apply.</strong></p>
             </div>
               ` : ""}
-            ${p.noLoyalty ? "" : `<div class="mb-4">
+            <div class="mb-4">
               <p class="text-sm font-medium mb-1 text-slate-200">Cost (Xanax):</p>
               <div class="flex flex-wrap gap-2">
                 ${p.multipliers.map(m => {
@@ -422,7 +423,7 @@
                   `;
                 }).join("")}
               </div>
-            </div>`}
+            </div>
             <div class="mt-auto space-y-2 text-sm">
               ${p.maxDoses ? doseExtra : ""}
               ${p.isFullJump ? fullJumpExtra : p.tiers ? tierExtra : `
