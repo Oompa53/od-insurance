@@ -54,7 +54,8 @@ def _week_tier(base, message):
 POLICIES = {
     # Ecstasy: loyalty bonus does not apply to policies registered after this change. Each policy row stores
     # loyalty_disabled (set at registration), so Ecstasy rows registered before the change keep their loyalty bonus.
-    "ecstasy":  {"base": 1,  "mults": [1, 2, 3, 4, 5], "hours": 2,   "message": "OD ECSTASY",  "max_claims": 1,
+    # Sold at 1 / 2 / 3 Xanax (1x-3x) since t127u; rows bought at 4 or 5 keep their stored multiplier and payout. 1 claim.
+    "ecstasy":  {"base": 1,  "mults": [1, 2, 3],       "hours": 2,   "message": "OD ECSTASY",  "max_claims": 1,
                  "loyalty": False},
     # Retired: the Vicodin policy is no longer sold or matched (OD VICODIN payments go to unmatched for refund).
     # Kept so existing Vicodin rows still display and claim under their original terms (2 hours, Vicodin only,
@@ -65,9 +66,10 @@ POLICIES = {
     # existing LSD rows still display and claim under their original terms (2 hours, LSD only, 1 claim, 12/16 x mult).
     "lsd":      {"base": 1,  "mults": [1, 2],          "hours": 2,   "message": "OD LSD",      "max_claims": 1,
                  "retired": True},
-    # Xanax 1 Dose: premium 1-5 Xanax (multiplier 1x-5x like Ecstasy), payout 33/39 x multiplier, no loyalty bonus,
+    # Xanax 1 Dose: premium 1-3 Xanax (multiplier 1x-3x like Ecstasy; 4x / 5x no longer sold since t127u, rows bought at 4 or 5
+    # keep their stored multiplier), payout 33/39 x multiplier, no loyalty bonus,
     # and at most 1 Xanax dose may be taken during coverage at every multiplier (more -> claim goes to needs_review).
-    "xanax1":   {"base": 1,  "mults": [1, 2, 3, 4, 5], "hours": 1,   "message": "OD XANAX1",   "max_claims": 1,
+    "xanax1":   {"base": 1,  "mults": [1, 2, 3],       "hours": 1,   "message": "OD XANAX1",   "max_claims": 1,
                  "max_doses": 1, "loyalty": False},
     # Retired: no longer sold or matched (OD STACK payments go to unmatched for refund). Kept so existing
     # stack48 rows still display, follow the stacking rules and calculate claims under their original terms.
@@ -75,8 +77,11 @@ POLICIES = {
                  "retired": True},
     # Catastrophic Stack Protection: fixed 3 Xanax premium, 1 claim, payout tier = which Xanax in the stack
     # caused the overdose (Xanax taken counter delta since the activation baseline). See STACKCAT_TIERS.
+    # Only the first four Xanax doses are covered (t127u): new rows store dose_cap 4, so coverage ends once 4 Xanax have
+    # been taken and an overdose on the 5th+ dose is not covered (same dose-cap code path as Monthly Flex / Weekly).
+    # Rows sold before keep dose_cap 0 (a 5th+ dose still goes to owner review, as before).
     "stackcat": {"base": 3,  "mults": [1],             "hours": 48,  "message": "OD STACKCAT", "max_claims": 1,
-                 "fixed_payout": True, "tiers": "stackcat"},
+                 "fixed_payout": True, "tiers": "stackcat", "dose_cap": 4},
     "fulljump": {"base": 2,  "mults": [1, 2, 3, 4],    "hours": 72,  "message": "OD FULL",     "max_claims": 1},
     # Retired: the 7-day Xanax policy is no longer sold or matched (OD WEEKLY payments go to unmatched for
     # refund). Kept so existing weekly rows still display, follow the stacking rules and claim under their
@@ -86,16 +91,18 @@ POLICIES = {
     # Weekly Premium (internal id weekprot, message OD WEEK; formerly "Weekly First-Overdose Protection"): ONE policy, multiplier chosen by the premium like Ecstasy (20 / 40 / 60
     # Xanax = 1x / 2x / 3x; payout 30/35 per claim x multiplier + loyalty once). Rows bought at the earlier 18 / 36 / 54 (and
     # 10 / 20 / 30) premiums keep their stored multiplier and terms (see policies.multiplier, LEGACY_PREMIUM_MULTS). Message OD WEEK. 2 claims,
-    # 7 days, at most 21 Xanax doses over the whole policy (more -> needs_review). Still active after the 1st claim; "claimed" after the 2nd.
+    # 7 days, at most 21 Xanax doses over the whole policy. Still active after the 1st claim; "claimed" after the 2nd.
+    # Hard cap (t127u): new rows store dose_cap 21 and use the Monthly Flex dose-cap path (coverage ends at the 21st dose; an
+    # overdose after it is not covered, no manual review). Rows sold before keep dose_cap 0: more than 21 -> needs_review.
     # Each policy row stores its own max_claims, so policies sold while it allowed 1 claim keep 1 (t122u: back to 2 claims for NEW policies).
     "weekprot": {"base": 20, "mults": [1, 2, 3],       "hours": 168, "message": "OD WEEK",     "max_claims": 2,
-                 "max_doses": 21},
+                 "max_doses": 21, "dose_cap": 21},
     # Weekly Essential (internal id weekess, message OD WEEKESS): 2 claims for NEW policies, 7 days, at
-    # most 21 Xanax doses, Xanax only, loyalty + ODX, but base 11: 11 / 22 / 33 Xanax = 1x / 2x / 3x, payout
+    # most 21 Xanax doses (hard cap for new rows, same as Weekly Premium: dose_cap 21), Xanax only, loyalty + ODX, but base 11: 11 / 22 / 33 Xanax = 1x / 2x / 3x, payout
     # 16/20 per claim x multiplier + loyalty once. Rows bought at the earlier 10 / 20 / 30 keep their stored multiplier. Message matching is exact, so OD WEEK and OD WEEKESS never mix.
     # Each policy row stores its own max_claims, so policies sold while it allowed 1 claim keep 1 (t126u: 2 claims for NEW policies).
     "weekess":  {"base": 11, "mults": [1, 2, 3],       "hours": 168, "message": "OD WEEKESS",  "max_claims": 2,
-                 "max_doses": 21},
+                 "max_doses": 21, "dose_cap": 21},
     # Retired: the earlier one-policy-per-tier versions (OD WEEK1/2/3). Not sold or matched any more (payments go
     # to unmatched for refund); existing rows keep their original terms (fixed 30/35, 60/70, 90/105 per claim).
     # Rows sold before the 2-claim week1 (max_claims = 1) keep their 16/20 payout: see LEGACY_PAYOUTS.
@@ -387,7 +394,8 @@ def init_db():
             ("refund_status", "TEXT"), ("refunded_at", "INTEGER"),
             ("faction_id", "INTEGER"), ("faction_name", "TEXT"), ("odx_detected_at", "INTEGER"),
             ("loyalty_disabled", "INTEGER NOT NULL DEFAULT 0"),  # 1 = loyalty bonus does not apply to this row
-            # Per-row dose cap (30-Day Monthly Flex): 0 = no cap (all rows registered before the cap existed).
+            # Per-row dose cap (30-Day Monthly Flex 60; Weekly 21 and Catastrophic Stack 4 for rows sold since t127u):
+            # 0 = no cap (all rows registered before the cap existed for their type).
             # doses_used = Xanax taken counter rise since the policy's baseline snapshot, updated on every poll.
             ("dose_cap", "INTEGER NOT NULL DEFAULT 0"), ("doses_used", "INTEGER"), ("doses_checked_at", "INTEGER"),
             ("end_reason", "TEXT"), ("cap_reached_at", "INTEGER"),
@@ -406,6 +414,7 @@ def init_db():
             ("claim_ordinal", "INTEGER"), ("base_payout", "INTEGER"), ("loyalty_bonus", "INTEGER")])
         conn.execute("CREATE INDEX IF NOT EXISTS idx_claims_policy ON claims(policy_id)")
         ensure_indexes(conn)
+        ensure_claim_unique_index(conn)
         # Rows from before payment tracking were created instantly active.
         conn.execute("""UPDATE policies SET status = CASE WHEN replaced = 1 THEN 'replaced' ELSE 'active' END,
                                paid_at = created_at WHERE status IS NULL""")
@@ -459,6 +468,23 @@ def ensure_indexes(conn):
     """Create the query-plan indexes if missing. Idempotent."""
     for sql in INDEX_SQL:
         conn.execute(sql)
+
+
+# One detected overdose (player, overdose counter value) can back at most one live claim. Denied claims are excluded, so
+# the index only ever blocks a second pending / needs_review / paid claim for the same overdose.
+CLAIM_UNIQUE_OD_SQL = ("CREATE UNIQUE INDEX IF NOT EXISTS ux_claims_player_od ON claims(player_id, od_count) "
+                       "WHERE od_count IS NOT NULL AND status != 'rejected'")
+
+
+def ensure_claim_unique_index(conn):
+    """Create the one-claim-per-overdose unique index. If an existing database already holds duplicates, the index is
+    skipped (logged) instead of stopping the app; the code-level guards still apply."""
+    try:
+        conn.execute(CLAIM_UNIQUE_OD_SQL)
+        return True
+    except sqlite3.IntegrityError as e:
+        log.warning("ux_claims_player_od not created (existing duplicate claims for one overdose): %s", e)
+        return False
 
 
 def backfill_multipliers(conn):
@@ -1770,9 +1796,27 @@ def _file_claim(conn, policy, status, drug, od_count, t0, t1, now, note, stats=N
     return cur.lastrowid
 
 
+def _manual_claim_for_window(conn, player_id, policy_ids, t0, t1):
+    """An open or paid manual claim (not yet linked to a detected overdose) on one of `policy_ids` whose pasted overdose time
+    falls in this detection window (±CLAIM_CLOCK_SLACK), or that has no time. Oldest first; None if there is none."""
+    if not policy_ids:
+        return None
+    return conn.execute(
+        f"""SELECT * FROM claims WHERE player_id = ? AND policy_id IN ({','.join('?' * len(policy_ids))})
+            AND source = 'manual' AND od_count IS NULL AND status IN ('pending', 'needs_review', 'paid')
+            AND (od_time IS NULL OR (od_time >= ? AND od_time <= ?)) ORDER BY id LIMIT 1""",
+        (player_id, *policy_ids, t0 - CLAIM_CLOCK_SLACK, t1 + CLAIM_CLOCK_SLACK)).fetchone()
+
+
 def classify_overdose(conn, player_id, od_count, drug, candidates, t0, t1, now, stats=None):
     """Decide what one overdose (counter value od_count, happened in (t0, t1]) means.
     Returns (outcome, claim_id, policy_id, note)."""
+    if od_count is not None:
+        dup = conn.execute("""SELECT * FROM claims WHERE player_id = ? AND od_count = ? AND status != 'rejected'
+                              ORDER BY id LIMIT 1""", (player_id, od_count)).fetchone()
+        if dup is not None:  # one claim per overdose (also enforced by ux_claims_player_od)
+            return ("duplicate", dup["id"], dup["policy_id"],
+                    f"Overdose #{od_count} already has claim #{dup['id']}; one overdose is only paid once.")
     pols = conn.execute("""SELECT * FROM policies WHERE player_id = ? AND status = 'active' AND paid_at IS NOT NULL
                            AND end_time > 0 AND paid_at < ? AND end_time > ? ORDER BY end_time, id""",
                         (player_id, t1, t0)).fetchall()
@@ -1787,6 +1831,20 @@ def classify_overdose(conn, player_id, od_count, drug, candidates, t0, t1, now, 
         return "not_covered", None, None, "No policy was active at that time."
     full = [p for p in pols if p["paid_at"] <= t0 and p["end_time"] >= t1]
     partial = [p for p in pols if p not in full]
+    # One payout per overdose: if the player already filed this overdose by hand on one of the overlapping policies, the
+    # detection links to that claim (on that policy) instead of filing a second claim on another policy.
+    manual = _manual_claim_for_window(conn, player_id, [p["id"] for p in pols], t0, t1)
+    if manual is not None:
+        mp = next(p for p in pols if p["id"] == manual["policy_id"])
+        if manual["status"] == "paid":
+            conn.execute("""UPDATE claims SET source = 'manual+auto', od_count = ?, window_start = ?, manual_ack = 1
+                            WHERE id = ?""", (od_count, t0, manual["id"]))
+            return ("claim_filed", manual["id"], mp["id"],
+                    f"Already claimed by hand and paid (claim #{manual['id']} on {_policy_label(mp)}); not filed again.")
+        st = "pending" if mp in full else "needs_review"
+        cid = _file_claim(conn, mp, st, drug, od_count, t0, t1, now,
+                          f"Overdose{' on ' + drug if drug else ''} during coverage (already filed by hand).", stats=stats)
+        return ("claim_filed" if st == "pending" else "needs_review"), cid, mp["id"], f"Covered by {_policy_label(mp)} (linked to manual claim #{cid})."
     has_slot = lambda p: p["claims_used"] < p["max_claims"]
     covers = lambda p, d: d in POLICY_DRUGS[p["policy_type"]]
     if not full and t0 < min(p["created_at"] for p in partial) - EVENT_SLACK:
@@ -1840,7 +1898,7 @@ def od_check_player(conn, player_id, stats, now):
 
 
 def update_dose_usage(conn, player_id, stats, now, prev=None):
-    """Live per-policy dose tracking for policies with a dose cap (30-Day Monthly Flex).
+    """Live per-policy dose tracking for policies with a dose cap (30-Day Monthly Flex; Weekly / Catastrophic Stack rows sold since t127u).
     doses_used = current Xanax taken counter - the policy's baseline snapshot (never decreases, floored at 0).
     When doses_used reaches the cap, coverage ends now: end_time = now, end_reason = 'dose_cap'.
     Returns a list of (policy_id, doses_used, cap_reached)."""
@@ -3215,7 +3273,15 @@ def action_pay_claim(conn, claim_id, now):
         return False, "Claim not found."
     if r["status"] != "pending":
         return False, f"Claim #{claim_id} is '{r['status']}'; only claims to pay can be marked paid."
-    conn.execute("UPDATE claims SET status = 'paid', paid_at = ? WHERE id = ?", (now, claim_id))
+    # Conditional update: if two requests race, only one moves the claim from 'pending' to 'paid'.
+    if conn.execute("UPDATE claims SET status = 'paid', paid_at = ? WHERE id = ? AND status = 'pending'",
+                    (now, claim_id)).rowcount != 1:
+        return False, f"Claim #{claim_id} was already marked paid."
+    dup = conn.execute("""SELECT id FROM claims WHERE player_id = ? AND od_count IS NOT NULL AND od_count = ? AND id != ?
+                          AND status = 'paid'""", (r["player_id"], r["od_count"], claim_id)).fetchone() if r["od_count"] is not None else None
+    if dup:  # same overdose already paid on another claim: undo (one payout per overdose)
+        conn.execute("UPDATE claims SET status = 'pending', paid_at = NULL WHERE id = ?", (claim_id,))
+        return False, f"Claim #{claim_id} is for an overdose already paid by claim #{dup['id']}; not marked paid."
     name = conn.execute("SELECT player_name FROM policies WHERE id = ?", (r["policy_id"],)).fetchone()
     info = send_xanax_info(r["player_id"], name["player_name"] if name else None, r["payout"])
     return True, f"Claim #{claim_id} marked paid ({r['payout']} Xanax). {info['send_line']}\n{info['send_url']}"
@@ -3230,8 +3296,9 @@ def action_reject_claim(conn, claim_id, reason, now):
         return False, "Claim not found."
     if r["status"] not in ("pending", "needs_review"):
         return False, f"Claim #{claim_id} is '{r['status']}' and can't be denied."
-    conn.execute("UPDATE claims SET status = 'rejected', reason = ?, reviewed_at = ? WHERE id = ?",
-                 (reason, now, claim_id))
+    if conn.execute("UPDATE claims SET status = 'rejected', reason = ?, reviewed_at = ? WHERE id = ? AND status IN ('pending', 'needs_review')",
+                    (reason, now, claim_id)).rowcount != 1:
+        return False, f"Claim #{claim_id} changed meanwhile and can't be denied."
     # a rejected claim gives the policy its claim back
     conn.execute("UPDATE policies SET claims_used = MAX(0, claims_used - 1) WHERE id = ?", (r["policy_id"],))
     return True, f"Claim #{claim_id} denied."
@@ -3275,8 +3342,9 @@ def action_approve_claim(conn, claim_id, now, drug=None, payout=None, odx=None, 
         breakdown["override"] = p
         breakdown["calculated_total"] = total
         total = breakdown["total"] = p
-    conn.execute("""UPDATE claims SET status = 'pending', drug = ?, payout = ?, payout_json = ?, reviewed_at = ?
-                    WHERE id = ?""", (drug, total, json.dumps(breakdown), now, claim_id))
+    if conn.execute("""UPDATE claims SET status = 'pending', drug = ?, payout = ?, payout_json = ?, reviewed_at = ?
+                    WHERE id = ? AND status = 'needs_review'""", (drug, total, json.dumps(breakdown), now, claim_id)).rowcount != 1:
+        return False, f"Claim #{claim_id} changed meanwhile; only claims needing review can be approved."
     stamp_claim(conn, claim_id)
     return True, f"Claim #{claim_id} approved: {total} Xanax to pay."
 
