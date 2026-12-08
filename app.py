@@ -37,7 +37,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from flask import Flask, Response, jsonify, request, send_from_directory
+from flask import Flask, Response, g, jsonify, request, send_from_directory
 
 # ----------------------------------------------------------------------------- config
 # Server-side policy config, mirroring `const policies` in index.html.
@@ -965,8 +965,94 @@ def parse_faction(data):
     return fid, fname
 
 
+# ----------------------------------------------------------------------------- key access level (t131u)
+PUBLIC_KEY_MESSAGE = ("This is a Public key. OD Insurance requires a Limited Torn API key. "
+                      "Please create a Limited key in Torn (Settings → API Keys) and try again.")
+KEY_CHECK_FAILED_MESSAGE = ("Could not verify your API key's access level with Torn right now. "
+                            "Please try again in a moment.")
+# Player keys are only used for v1 user selections basic, perks and profile. basic and profile are Public;
+# perks is Minimal. Minimal keys can read everything the app needs from a player key, so they are accepted.
+PLAYER_KEY_SELECTIONS = ("basic", "perks", "profile")
+_ACCESS_BY_LEVEL = {1: "public", 2: "minimal", 3: "limited", 4: "full"}
+_ACCESS_BY_TYPE = {"public only": "public", "public": "public", "minimal access": "minimal",
+                   "limited access": "limited", "full access": "full", "custom": "custom"}
+
+
+class KeyAccessError(TornError):
+    """The key's access level is too low (Public) or could not be checked. .status is the HTTP status to return."""
+    def __init__(self, message, status=403):
+        super().__init__(message)
+        self.status = status
+
+
+def _parse_key_info(data):
+    """(access_kind, selections_user or None) from a v2 /key/info response
+    {"info": {"access": {"level": 3, "type": "Limited Access"}, "selections": {"user": [...]}, ...}}.
+    access_kind is one of public/minimal/limited/full/custom, or None if it could not be read."""
+    info = data.get("info") if isinstance(data, dict) else None
+    if not isinstance(info, dict):
+        return None, None
+    access = info.get("access")
+    kind = None
+    if isinstance(access, dict):
+        t = str(access.get("type") or "").strip().lower()
+        kind = _ACCESS_BY_TYPE.get(t)
+        if kind is None and t:
+            for word, k in (("custom", "custom"), ("full", "full"), ("limited", "limited"),
+                            ("minimal", "minimal"), ("public", "public")):
+                if word in t:
+                    kind = k
+                    break
+        if kind is None:
+            try:
+                kind = _ACCESS_BY_LEVEL.get(int(access.get("level")))
+            except (TypeError, ValueError):
+                kind = None
+    sels = info.get("selections")
+    user_sels = None
+    if isinstance(sels, dict) and isinstance(sels.get("user"), list):
+        user_sels = {str(x).strip().lower() for x in sels["user"]}
+    return kind, user_sels
+
+
+def check_player_key_access(api_key):
+    """Refuse Public keys (and Custom keys that cannot read the selections the app needs).
+    Uses Torn API v2 /key/info (public selection). Returns the access kind if the key may be used.
+    Raises KeyAccessError: 403 for a refused key, 400 if Torn rejects the key itself, 503 if the check
+    could not be completed (network/Torn error/unreadable response). Never stores or logs the key."""
+    try:
+        data = torn_request(f"{TORN_V2}/key/info", {}, api_key)
+    except TornError as e:
+        msg = str(e)
+        low = msg.lower()
+        if low.startswith("api key must be") or "incorrect key" in low:
+            raise KeyAccessError(msg, 400)  # Torn rejected the key itself (same wording as before)
+        # Network error, timeout, Torn outage/maintenance, rate limit, unreadable response:
+        # fail safely. Not treated as Public, and the key is not let through unchecked.
+        raise KeyAccessError(KEY_CHECK_FAILED_MESSAGE, 503)
+    kind, user_sels = _parse_key_info(data)
+    if kind is None:
+        raise KeyAccessError(KEY_CHECK_FAILED_MESSAGE, 503)
+    if kind == "public":
+        raise KeyAccessError(PUBLIC_KEY_MESSAGE, 403)
+    if kind == "custom":
+        if user_sels is None:
+            raise KeyAccessError(KEY_CHECK_FAILED_MESSAGE, 503)
+        if not set(PLAYER_KEY_SELECTIONS) <= user_sels:
+            raise KeyAccessError("This custom key cannot read the data OD Insurance needs. OD Insurance requires a "
+                                 "Limited Torn API key. Please create a Limited key in Torn (Settings → API Keys) "
+                                 "and try again.", 403)
+    return kind  # minimal, limited, full, or custom with the needed selections
+
+
+def torn_error_status(e, default=400):
+    return getattr(e, "status", default)
+
+
 def torn_user(api_key):
-    """Return (player_id, name, has_overdose_x, (faction_id, faction_name)) for a player's key."""
+    """Return (player_id, name, has_overdose_x, (faction_id, faction_name)) for a player's key.
+    Player keys are first checked for access level (Public keys are refused)."""
+    check_player_key_access(api_key)
     data = torn_get("basic,perks,profile", api_key)
     if "player_id" not in data:
         raise TornError("Unexpected response from the Torn API.")
@@ -3476,7 +3562,9 @@ def require_owner():
     try:
         player_id, _, *_ = torn_user(data.get("api_key"))
     except TornError as e:
-        return err(str(e))
+        if isinstance(e, KeyAccessError):
+            g.key_access_error = e
+        return err(str(e), torn_error_status(e))
     if player_id != OWNER_ID:
         return err("Only the owner can do this.", 403)
     return None
@@ -3555,7 +3643,7 @@ def admin_sales():
         return err("sales_open must be true or false.")
     problem = require_owner()  # key is never stored or logged
     if problem:
-        if problem[1] == 403:
+        if problem[1] == 403 and not isinstance(getattr(g, "key_access_error", None), KeyAccessError):
             return err("Only the owner can change sales.", 403)
         return problem
     conn = db()
@@ -3576,7 +3664,7 @@ def admin_login():
     try:
         player_id, _, *_ = torn_user(data.get("api_key"))
     except TornError as e:
-        return err(str(e))
+        return err(str(e), torn_error_status(e))
     if player_id != OWNER_ID:
         return err("Only the owner can open the dashboard.", 403)
     token, exp = make_admin_token(player_id)
@@ -3772,6 +3860,20 @@ def history(player_id):
     return jsonify(out)
 
 
+@app.post("/api/validate-key")
+def validate_key():
+    """Body: {api_key}. Checks the key's access level (Public keys are refused) and verifies it with Torn.
+    Returns {success, player_id, name, has_overdose_x}. The raw key is never stored or logged."""
+    data = json_body()
+    if data is None or not data.get("api_key"):
+        return err("api_key is required.")
+    try:
+        player_id, name, odx, _faction = torn_user(data.get("api_key"))  # checks the key's access level first
+    except TornError as e:
+        return err(str(e), torn_error_status(e))
+    return jsonify({"success": True, "player_id": player_id, "name": name, "has_overdose_x": bool(odx)})
+
+
 @app.post("/api/register")
 def register():
     """Create a policy. Normal players: status 'pending' until the Xanax payment is seen.
@@ -3804,7 +3906,7 @@ def register():
     try:
         key_player, name, odx, faction = torn_user(data.get("api_key"))  # raw key is never stored
     except TornError as e:
-        return err(str(e))
+        return err(str(e), torn_error_status(e))
     if key_player != player_id:
         return err("API key does not belong to this player.", 403)
     fac_id, fac_name = faction if faction else (None, None)
@@ -3941,7 +4043,7 @@ def manual_claim():
     try:
         player_id, _, *_ = torn_user(data.get("api_key"))
     except TornError as e:
-        return err(str(e))
+        return err(str(e), torn_error_status(e))
 
     now = int(time.time())
     conn = db()

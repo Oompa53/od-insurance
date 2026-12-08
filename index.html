@@ -63,7 +63,7 @@
   <section class="card rounded-xl p-6 mb-8">
     <h2 class="text-2xl font-bold text-sky-400 mb-4">Your Policy History</h2>
     <div id="policy-history">
-      <p class="text-slate-400">Validate your API key to load history.</p>
+      <p class="text-slate-400">Validate your Limited API key to load history.</p>
     </div>
   </section>
 
@@ -95,7 +95,7 @@
           <li>• <strong>Gold:</strong> 50+ Xanax → +2 Xanax per claim (not Xanax 1 Dose or Ecstasy)</li>
         </ul>
         <p class="text-xs text-slate-400 mt-1">Only completed policies with no claims count (coverage period ended or doses used up). Active, replaced, cancelled or refunded, and unpaid policies do not count.</p>
-        <p id="loyalty-text" class="mt-2 text-sky-200 font-medium">Validate API key to check your loyalty status.</p>
+        <p id="loyalty-text" class="mt-2 text-sky-200 font-medium">Validate your Limited API key to check your loyalty status.</p>
       </div>
     </div>
   </section>
@@ -112,7 +112,7 @@
     <p class="mb-4 text-sm text-slate-200">File a claim manually if auto-claim did not trigger. Paste your overdose event log below.<br>
     <strong>Please wait at least 5 minutes from the time of your OD to submit a claim manually.</strong></p>
     <select id="claim-policy" class="w-full bg-slate-800 border border-slate-600 rounded p-3 text-sm mb-4 text-slate-100">
-      <option value="">Validate your API key to load your active policies</option>
+      <option value="">Validate your Limited API key to load your active policies</option>
     </select>
     <textarea id="claim-log" rows="5" class="w-full bg-slate-800 border border-slate-600 rounded p-3 text-sm mb-4 text-slate-100" placeholder="Paste overdose log here..."></textarea>
     <button id="submit-claim" class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-2 px-6 rounded btn">Submit Manual Claim</button>
@@ -487,19 +487,25 @@
     async function validateApi() {
       const key = document.getElementById("api-key")?.value?.trim();
       if (!key || key.length < 10) {
-        alert("Please enter a valid Torn API key.");
+        alert("Please enter a valid Limited Torn API key.");
         return;
       }
       try {
-        const res = await fetch(`https://api.torn.com/user/?selections=basic,perks&comment=ODInsurance&key=${encodeURIComponent(key)}`);
+        // Checked by our server: it reads the key's access level from Torn (v2 key/info) and refuses Public keys.
+        const res = await fetch(`${API_BASE}/api/validate-key`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ api_key: key })
+        });
         const data = await res.json();
-        if (data.error) {
-          alert("Invalid API key: " + data.error.error);
+        if (!data.success) {
+          const msg = data.error || "Unknown error";
+          alert(res.ok || msg.includes("Limited Torn API key") || msg.includes("access level") ? msg : "Invalid API key: " + msg);
           return;
         }
         currentPlayerId = data.player_id;
         currentApiKey = key;
-        hasOdx = detectOverdoseX(data);
+        hasOdx = !!data.has_overdose_x;
         alert(`API validated for ${data.name} [${currentPlayerId}]${hasOdx ? " (Overdose X detected)" : ""}`);
         document.getElementById("owner-controls").classList.toggle("hidden", currentPlayerId !== 4504627);
         if (currentPlayerId === 4504627) ownerLogin(); else hideDashboard();
@@ -624,7 +630,8 @@
         });
         const result = await res.json();
         if (!result.success) {
-          alert("Failed: " + (result.error || "Unknown error"));
+          const rmsg = result.error || "Unknown error";
+          alert(rmsg.includes("Limited Torn API key") || rmsg.includes("access level") ? rmsg : "Failed: " + rmsg);
           return;
         }
       } catch (e) {
@@ -644,7 +651,7 @@
 
     document.getElementById("submit-claim").addEventListener("click", async () => {
       if (!currentPlayerId) {
-        alert("Validate your API key first.");
+        alert("Validate your Limited API key first.");
         return;
       }
       const log = document.getElementById("claim-log").value.trim();
@@ -1102,7 +1109,7 @@
     const apiDiv = document.createElement("div");
     apiDiv.className = "mt-6 flex flex-col sm:flex-row gap-2 justify-center items-center";
     apiDiv.innerHTML = `
-      <input id="api-key" type="password" placeholder="Enter your Torn API key" class="px-4 py-2 rounded bg-slate-800 border border-slate-600 text-sm w-64 text-slate-100">
+      <input id="api-key" type="password" placeholder="Enter your Limited Torn API key" aria-label="Enter your Limited Torn API key" class="px-4 py-2 rounded bg-slate-800 border border-slate-600 text-sm w-64 text-slate-100">
       <button onclick="validateApi()" class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-2 px-4 rounded btn">Validate API</button>
     `;
     header.appendChild(apiDiv);
