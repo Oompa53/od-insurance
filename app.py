@@ -77,9 +77,10 @@ POLICIES = {
     "weekly":   {"base": 10, "mults": [1, 2, 3],       "hours": 168, "message": "OD WEEKLY",   "max_claims": 2,
                  "retired": True},
     # Weekly First-Overdose Protection: ONE policy, multiplier chosen by the premium like Ecstasy (10 / 20 / 30
-    # Xanax = 1x / 2x / 3x; payout 30/35 per claim x multiplier + loyalty once). Message OD WEEK. 2 claims,
-    # 7 days, at most 21 Xanax doses over the whole policy (more -> needs_review). "claimed" after the 2nd claim.
-    "weekprot": {"base": 10, "mults": [1, 2, 3],       "hours": 168, "message": "OD WEEK",     "max_claims": 2,
+    # Xanax = 1x / 2x / 3x; payout 30/35 per claim x multiplier + loyalty once). Message OD WEEK. 1 claim,
+    # 7 days, at most 21 Xanax doses over the whole policy (more -> needs_review). "claimed" after the claim.
+    # Each policy row stores its own max_claims: weekprot rows sold while it allowed 2 claims keep 2 (payout unchanged).
+    "weekprot": {"base": 10, "mults": [1, 2, 3],       "hours": 168, "message": "OD WEEK",     "max_claims": 1,
                  "max_doses": 21},
     # Retired: the earlier one-policy-per-tier versions (OD WEEK1/2/3). Not sold or matched any more (payments go
     # to unmatched for refund); existing rows keep their original terms (fixed 30/35, 60/70, 90/105 per claim).
