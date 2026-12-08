@@ -38,10 +38,28 @@
     <p class="text-xl font-semibold text-sky-300 mt-1">You take the drugs. We take the risk.</p>
   </header>
 
+  <section id="customer-status" class="card rounded-xl p-6 mb-8">
+    <p id="loyalty-text" class="mt-2 text-orange-400 font-medium"><span id="loyalty-head">Your Loyalty Bonus:</span><br><span id="loyalty-body">Validate your Limited API key to check your status.</span></p>
+  </section>
+
   <section class="card rounded-xl p-6 mb-8">
     <p class="text-lg leading-relaxed text-slate-200">
       OD Insurance allows you to transfer the financial risk of an overdose to an insurance provider. For a small cost, you receive a guaranteed payout if a covered overdose occurs, helping you recover lost resources and get back to training sooner. It's a simple way to protect your investment and turn an unexpected loss into a manageable expense.
     </p>
+  </section>
+
+  <div id="sales-banner" class="hidden bg-amber-900/40 border border-amber-700 rounded-xl p-4 mb-6 text-center">
+    <p class="text-lg font-bold text-amber-300">Sales paused</p>
+    <p id="sales-banner-text" class="text-sm text-amber-200 mt-1"></p>
+  </div>
+
+  <div class="mb-10" id="policy-cards"></div>
+
+  <section class="card rounded-xl p-6 mb-8">
+    <h2 class="text-2xl font-bold text-orange-400 mb-4">Your Policy History</h2>
+    <div id="policy-history">
+      <p class="text-slate-400">Validate your Limited API key to load history.</p>
+    </div>
   </section>
 
   <section class="card rounded-xl p-6 mb-8">
@@ -91,13 +109,6 @@
   </section>
 
   <section class="card rounded-xl p-6 mb-8">
-    <h2 class="text-2xl font-bold text-orange-400 mb-4">Your Policy History</h2>
-    <div id="policy-history">
-      <p class="text-slate-400">Validate your Limited API key to load history.</p>
-    </div>
-  </section>
-
-  <section class="card rounded-xl p-6 mb-8">
     <h2 class="text-2xl font-bold text-sky-400 mb-4">Customer Bonuses</h2>
     <div class="space-y-4">
       <div>
@@ -113,7 +124,6 @@
           <li>• <strong>Gold:</strong> 50+ Xanax → +2 Xanax per claim (not Single Xanax or Single Ecstasy)</li>
         </ul>
         <p class="text-xs text-slate-400 mt-1">Only completed policies with no claims count (coverage period ended or doses used up). Active, replaced, cancelled or refunded, and unpaid policies do not count.</p>
-        <p id="loyalty-text" class="mt-2 text-orange-400 font-medium"><span id="loyalty-head">Your Loyalty Bonus:</span><br><span id="loyalty-body">Validate your Limited API key to check your status.</span></p>
         <div id="bonus-api-box" class="mt-4 flex flex-col sm:flex-row gap-2 justify-center items-center">
           <input id="api-key-bonus" type="password" placeholder="Enter your Limited Torn API key" aria-label="Enter your Limited Torn API key" class="px-4 py-2 rounded bg-slate-800 border border-slate-600 text-sm w-64 text-slate-100">
           <button onclick="validateApi('api-key-bonus')" class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-2 px-4 rounded btn">Validate API</button>
@@ -121,13 +131,6 @@
       </div>
     </div>
   </section>
-
-  <div id="sales-banner" class="hidden bg-amber-900/40 border border-amber-700 rounded-xl p-4 mb-6 text-center">
-    <p class="text-lg font-bold text-amber-300">Sales paused</p>
-    <p id="sales-banner-text" class="text-sm text-amber-200 mt-1"></p>
-  </div>
-
-  <div class="mb-10" id="policy-cards"></div>
 
   <div id="claimbot-api-box" class="mb-6 flex flex-col sm:flex-row gap-2 justify-center items-center">
     <input id="api-key-claimbot" type="password" placeholder="Enter your Limited Torn API key" aria-label="Enter your Limited Torn API key" class="px-4 py-2 rounded bg-slate-800 border border-slate-600 text-sm w-64 text-slate-100">
@@ -261,6 +264,7 @@
     <h2 class="text-xl font-bold text-sky-400 mb-2">Contact / Support</h2>
     <p class="text-slate-200">Message <strong>OompaX [4504627]</strong> on Torn for support or questions.</p>
   </section>
+
 
   <footer class="text-center text-slate-500 text-sm mt-12 pb-8">
     Underwritten by Torn City Property & Casualty.<br>
