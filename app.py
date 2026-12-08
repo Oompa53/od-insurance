@@ -83,16 +83,17 @@ POLICIES = {
     # original terms (2 claims, 16/20 x multiplier).
     "weekly":   {"base": 10, "mults": [1, 2, 3],       "hours": 168, "message": "OD WEEKLY",   "max_claims": 2,
                  "retired": True},
-    # Weekly Premium (internal id weekprot, message OD WEEK; formerly "Weekly First-Overdose Protection"): ONE policy, multiplier chosen by the premium like Ecstasy (18 / 36 / 54
-    # Xanax = 1x / 2x / 3x; payout 30/35 per claim x multiplier + loyalty once). Message OD WEEK. 1 claim,
+    # Weekly Premium (internal id weekprot, message OD WEEK; formerly "Weekly First-Overdose Protection"): ONE policy, multiplier chosen by the premium like Ecstasy (20 / 40 / 60
+    # Xanax = 1x / 2x / 3x; payout 30/35 per claim x multiplier + loyalty once). Rows bought at the earlier 18 / 36 / 54 (and
+    # 10 / 20 / 30) premiums keep their stored multiplier and terms (see policies.multiplier, LEGACY_PREMIUM_MULTS). Message OD WEEK. 1 claim,
     # 7 days, at most 21 Xanax doses over the whole policy (more -> needs_review). "claimed" after the claim.
     # Each policy row stores its own max_claims: weekprot rows sold while it allowed 2 claims keep 2 (payout unchanged).
-    "weekprot": {"base": 18, "mults": [1, 2, 3],       "hours": 168, "message": "OD WEEK",     "max_claims": 1,
+    "weekprot": {"base": 20, "mults": [1, 2, 3],       "hours": 168, "message": "OD WEEK",     "max_claims": 1,
                  "max_doses": 21},
     # Weekly Essential (internal id weekess, message OD WEEKESS): same terms as Weekly Premium (1 claim, 7 days, at
-    # most 21 Xanax doses, Xanax only, loyalty + ODX) but base 10: 10 / 20 / 30 Xanax = 1x / 2x / 3x, payout
-    # 16/20 per claim x multiplier + loyalty once. Message matching is exact, so OD WEEK and OD WEEKESS never mix.
-    "weekess":  {"base": 10, "mults": [1, 2, 3],       "hours": 168, "message": "OD WEEKESS",  "max_claims": 1,
+    # most 21 Xanax doses, Xanax only, loyalty + ODX) but base 11: 11 / 22 / 33 Xanax = 1x / 2x / 3x, payout
+    # 16/20 per claim x multiplier + loyalty once. Rows bought at the earlier 10 / 20 / 30 keep their stored multiplier. Message matching is exact, so OD WEEK and OD WEEKESS never mix.
+    "weekess":  {"base": 11, "mults": [1, 2, 3],       "hours": 168, "message": "OD WEEKESS",  "max_claims": 1,
                  "max_doses": 21},
     # Retired: the earlier one-policy-per-tier versions (OD WEEK1/2/3). Not sold or matched any more (payments go
     # to unmatched for refund); existing rows keep their original terms (fixed 30/35, 60/70, 90/105 per claim).
@@ -124,6 +125,12 @@ PAYOUTS = {
 # weekprot premiums before the base went from 10 to 18 -> the multiplier they were bought at. 10 / 20 / 30 do not
 # overlap the current 18 / 36 / 54, so the premium alone identifies them. Without this, 20 // 18 = 30 // 18 = 1.
 WEEKPROT_OLD_PREMIUMS = {10: 1, 20: 2, 30: 3}
+# Price changes (t121u): Weekly Premium base 18 -> 20 (20 / 40 / 60), Weekly Essential base 10 -> 11 (11 / 22 / 33). Rows bought at an
+# earlier price keep their terms and payout: the multiplier is stored on the row (policies.multiplier, written at registration and
+# backfilled once for existing rows from these maps). 20 is ambiguous for weekprot (old 2x vs new 1x), so only the stored value decides.
+WEEKPROT_V2_PREMIUMS = {18: 1, 36: 2, 54: 3}
+WEEKESS_OLD_PREMIUMS = {10: 1, 20: 2, 30: 3}
+LEGACY_PREMIUM_MULTS = {"weekprot": {**WEEKPROT_OLD_PREMIUMS, **WEEKPROT_V2_PREMIUMS}, "weekess": WEEKESS_OLD_PREMIUMS}
 LEGACY_PAYOUTS = {("week1", 1): (16, 20)}  # old Weekly Premium (week1) v1: 1 claim, 16 / 20
 # Catastrophic Stack Protection payout per tier, (Standard, Overdose X). Tier N = the Nth Xanax since
 # activation caused the overdose. Mirror `tiers` on the stackcat card in index.html.
@@ -371,7 +378,9 @@ def init_db():
             # Per-row dose cap (30-Day Monthly Flex): 0 = no cap (all rows registered before the cap existed).
             # doses_used = Xanax taken counter rise since the policy's baseline snapshot, updated on every poll.
             ("dose_cap", "INTEGER NOT NULL DEFAULT 0"), ("doses_used", "INTEGER"), ("doses_checked_at", "INTEGER"),
-            ("end_reason", "TEXT"), ("cap_reached_at", "INTEGER")])
+            ("end_reason", "TEXT"), ("cap_reached_at", "INTEGER"),
+            # Multiplier the policy was bought at (premium / base at registration); keeps old-price rows on their old terms.
+            ("multiplier", "INTEGER")])
         _add_columns(conn, "claims", [
             ("source", "TEXT"), ("drug", "TEXT"), ("od_count", "INTEGER"), ("window_start", "INTEGER"),
             ("od_time", "INTEGER"), ("payout", "INTEGER"), ("payout_json", "TEXT"), ("note", "TEXT"),
@@ -396,6 +405,7 @@ def init_db():
         # Unmatched-payment recording starts now (minus a day): old gifts in the event log are not listed.
         conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('unmatched_since', ?)",
                      (str(int(time.time()) - 86400),))
+        backfill_multipliers(conn)
         conn.execute("ANALYZE")
     conn.close()
 
@@ -431,6 +441,18 @@ def ensure_indexes(conn):
     """Create the query-plan indexes if missing. Idempotent."""
     for sql in INDEX_SQL:
         conn.execute(sql)
+
+
+def backfill_multipliers(conn):
+    """One-time (settings flag) fill of policies.multiplier for rows that existed before it: every such row was bought at an earlier
+    price, so the legacy maps apply (weekprot 20 = 2x, 18 = 1x, ...). Rows created afterwards store their multiplier at registration."""
+    if get_setting(conn, "multiplier_backfill_done"):
+        return
+    for r in conn.execute("SELECT id, policy_type, premium FROM policies WHERE multiplier IS NULL").fetchall():
+        m = policy_multiplier(r["policy_type"], r["premium"], legacy=True)
+        if m is not None:
+            conn.execute("UPDATE policies SET multiplier = ? WHERE id = ?", (m, r["id"]))
+    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('multiplier_backfill_done', ?)", (str(int(time.time())),))
 
 
 def get_setting(conn, key, default=None):
@@ -609,6 +631,23 @@ def tier_label(tier):
     return f"Tier {tier} ({_ordinal(tier)} Xanax)" if tier else "Tier unknown"
 
 
+def policy_multiplier(ptype, premium, legacy=False):
+    """Multiplier a policy was bought at. Rows normally store it (policies.multiplier); this derives it for rows without one:
+    premium // base, or 1 for fixed-payout types. Premiums of earlier price points (LEGACY_PREMIUM_MULTS) map to their old
+    multiplier unless they are a current price (weekprot 20 = 1x now). legacy=True is the one-time backfill of rows that
+    existed before the change, where every premium belongs to the old prices."""
+    cfg = POLICIES.get(ptype)
+    if cfg is None:
+        return None
+    premium = int(premium)
+    if cfg.get("fixed_payout"):
+        return 1
+    old = LEGACY_PREMIUM_MULTS.get(ptype, {})
+    if premium in old and (legacy or premium not in [cfg["base"] * m for m in cfg["mults"]]):
+        return old[premium]
+    return max(1, premium // cfg["base"])
+
+
 def calc_payout(conn, policy, drug, at, odx=None, tier=None):
     """Server-side payout for one claim. Returns (total, breakdown dict).
     `odx` is an optional owner override (True/False); otherwise the purchase flag is used.
@@ -617,10 +656,10 @@ def calc_payout(conn, policy, drug, at, odx=None, tier=None):
     and Overdose X totals."""
     ptype = policy["policy_type"]
     base = POLICIES[ptype]["base"]
-    mult = 1 if POLICIES[ptype].get("fixed_payout") else max(1, int(policy["premium"]) // base)
-    if ptype == "weekprot" and int(policy["premium"]) in WEEKPROT_OLD_PREMIUMS:
-        # weekprot rows registered/sold when the premiums were 10 / 20 / 30 (1x / 2x / 3x) keep their multiplier
-        mult = WEEKPROT_OLD_PREMIUMS[int(policy["premium"])]
+    mult = _policy_field(policy, "multiplier")
+    if mult is None:
+        mult = policy_multiplier(ptype, policy["premium"])
+    mult = int(mult)
     policy_odx = bool(_policy_field(policy, "has_overdose_x", 0))
     use_odx = policy_odx if odx is None else bool(odx)
     fulljump_ecstasy = ptype == "fulljump" and drug == "ecstasy"
@@ -3230,11 +3269,12 @@ def register():
             cur = conn.execute(
                 """INSERT INTO policies (player_id, player_name, policy_type, message, premium, xanax_sent,
                                          created_at, end_time, max_claims, has_overdose_x, status, duration_hours,
-                                         test_mode, faction_id, faction_name, odx_detected_at, loyalty_disabled, dose_cap)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)""",
+                                         test_mode, faction_id, faction_name, odx_detected_at, loyalty_disabled, dose_cap, multiplier)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (player_id, name, policy_type, cfg["message"], premium, premium, now,
                  cfg["max_claims"], int(odx), cfg["hours"], int(test_mode),
-                 fac_id, fac_name, now if odx else None, int(not cfg.get("loyalty", True)), int(cfg.get("dose_cap", 0))))
+                 fac_id, fac_name, now if odx else None, int(not cfg.get("loyalty", True)), int(cfg.get("dose_cap", 0)),
+                 policy_multiplier(policy_type, premium)))
             policy_id = cur.lastrowid
             if test_mode:
                 row = conn.execute("SELECT * FROM policies WHERE id = ?", (policy_id,)).fetchone()
