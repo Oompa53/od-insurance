@@ -251,10 +251,10 @@
       (/^https?:$/.test(location.protocol) ? location.origin : "http://localhost:5000")).replace(/\/+$/, "");
 
     const policies = [
+      { id: "xanax1", name: "Xanax 1 Dose", premiumBase: 1, standardPayout: 33, odxPayout: 39, duration: "1 hour, 1 dose of Xanax only", message: "OD XANAX1", maxClaims: 1, multipliers: [1] },
       { id: "ecstasy", name: "Ecstasy", premiumBase: 1, standardPayout: 20, odxPayout: 26, duration: "2 hours", message: "OD ECSTASY", maxClaims: null, multipliers: [1,2,3,4,5] },
       { id: "vicodin", name: "Vicodin", premiumBase: 1, standardPayout: 30, odxPayout: 38, duration: "2 hours", message: "OD VICODIN", maxClaims: null, multipliers: [1,2] },
       { id: "lsd", name: "LSD", premiumBase: 1, standardPayout: 12, odxPayout: 16, duration: "2 hours", message: "OD LSD", maxClaims: null, multipliers: [1,2] },
-      { id: "xanax1", name: "Xanax 1 Dose", premiumBase: 1, standardPayout: 33, odxPayout: 39, duration: "1 hour, 1 dose of Xanax only", message: "OD XANAX1", maxClaims: 1, multipliers: [1] },
       { id: "stack48", name: "48-hour Xanax Stack", premiumBase: 2, standardPayout: 11, odxPayout: 14, duration: "48 hours", message: "OD STACK", maxClaims: 2, multipliers: [1,2,3,4] },
       { id: "fulljump", name: "Full Happy Jump (3 days)", premiumBase: 2, standardPayout: 7, odxPayout: 9, ecstasyPayout: 20, ecstasyOdxPayout: 24, duration: "3 days", message: "OD FULL", maxClaims: 1, isFullJump: true, multipliers: [1,2,3,4] },
       { id: "weekly", name: "7-day Xanax", premiumBase: 10, standardPayout: 16, odxPayout: 20, duration: "7 days", message: "OD WEEKLY", maxClaims: 2, multipliers: [1,2,3] },
