@@ -89,6 +89,11 @@ POLICIES = {
     # Each policy row stores its own max_claims: weekprot rows sold while it allowed 2 claims keep 2 (payout unchanged).
     "weekprot": {"base": 18, "mults": [1, 2, 3],       "hours": 168, "message": "OD WEEK",     "max_claims": 1,
                  "max_doses": 21},
+    # Weekly Essential (internal id weekess, message OD WEEKESS): same terms as Weekly Premium (1 claim, 7 days, at
+    # most 21 Xanax doses, Xanax only, loyalty + ODX) but base 10: 10 / 20 / 30 Xanax = 1x / 2x / 3x, payout
+    # 16/20 per claim x multiplier + loyalty once. Message matching is exact, so OD WEEK and OD WEEKESS never mix.
+    "weekess":  {"base": 10, "mults": [1, 2, 3],       "hours": 168, "message": "OD WEEKESS",  "max_claims": 1,
+                 "max_doses": 21},
     # Retired: the earlier one-policy-per-tier versions (OD WEEK1/2/3). Not sold or matched any more (payments go
     # to unmatched for refund); existing rows keep their original terms (fixed 30/35, 60/70, 90/105 per claim).
     # Rows sold before the 2-claim week1 (max_claims = 1) keep their 16/20 payout: see LEGACY_PAYOUTS.
@@ -97,7 +102,7 @@ POLICIES = {
     "week3":    _week_tier(30, "OD WEEK3"),
     "monthly":  {"base": 40, "mults": [1, 2],          "hours": 720, "message": "OD MONTHLY",  "max_claims": 4},
 }
-XANAX_TYPES = {"xanax1", "stack48", "stackcat", "fulljump", "weekprot", "week1", "week2", "week3", "weekly", "monthly"}  # policies covering Xanax
+XANAX_TYPES = {"xanax1", "stack48", "stackcat", "fulljump", "weekprot", "weekess", "week1", "week2", "week3", "weekly", "monthly"}  # policies covering Xanax
 SELLABLE_TYPES = [pid for pid, cfg in POLICIES.items() if not cfg.get("retired")]
 MESSAGE_TO_TYPE = {cfg["message"]: pid for pid, cfg in POLICIES.items() if not cfg.get("retired")}
 RETIRED_MESSAGES = {cfg["message"]: pid for pid, cfg in POLICIES.items() if cfg.get("retired")}
@@ -105,7 +110,7 @@ RETIRED_MESSAGES = {cfg["message"]: pid for pid, cfg in POLICIES.items() if cfg.
 # Payouts per 1x multiplier, (Standard, Overdose X) - mirror standardPayout/odxPayout in index.html.
 PAYOUTS = {
     "ecstasy": (20, 26), "vicodin": (30, 38), "lsd": (12, 16), "stack48": (11, 14),
-    "fulljump": (7, 9), "weekly": (16, 20), "monthly": (16, 20), "xanax1": (33, 39), "weekprot": (30, 35), "week1": (30, 35), "week2": (60, 70), "week3": (90, 105),
+    "fulljump": (7, 9), "weekly": (16, 20), "monthly": (16, 20), "xanax1": (33, 39), "weekprot": (30, 35), "weekess": (16, 20), "week1": (30, 35), "week2": (60, 70), "week3": (90, 105),
     "stackcat": (45, 65),  # top tier only (shown as "up to" on the card); claims use STACKCAT_TIERS
 }
 # Per-row terms for policies whose terms changed after some were sold. Each policy row stores its own
@@ -123,7 +128,7 @@ FULLJUMP_ECSTASY_PAYOUT = (20, 24)  # ecstasyPayout / ecstasyOdxPayout in index.
 # Which drug overdoses each policy covers.
 POLICY_DRUGS = {
     "ecstasy": {"ecstasy"}, "vicodin": {"vicodin"}, "lsd": {"lsd"},
-    "xanax1": {"xanax"}, "stack48": {"xanax"}, "stackcat": {"xanax"}, "weekprot": {"xanax"}, "week1": {"xanax"}, "week2": {"xanax"}, "week3": {"xanax"}, "weekly": {"xanax"}, "monthly": {"xanax"}, "fulljump": {"xanax", "ecstasy"},
+    "xanax1": {"xanax"}, "stack48": {"xanax"}, "stackcat": {"xanax"}, "weekprot": {"xanax"}, "weekess": {"xanax"}, "week1": {"xanax"}, "week2": {"xanax"}, "week3": {"xanax"}, "weekly": {"xanax"}, "monthly": {"xanax"}, "fulljump": {"xanax", "ecstasy"},
 }
 DRUGS = ("xanax", "ecstasy", "lsd", "vicodin")
 CLAIM_DRUGS = DRUGS + ("other",)
