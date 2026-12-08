@@ -85,13 +85,13 @@ POLICIES = {
                  "retired": True},
     # Weekly Premium (internal id weekprot, message OD WEEK; formerly "Weekly First-Overdose Protection"): ONE policy, multiplier chosen by the premium like Ecstasy (20 / 40 / 60
     # Xanax = 1x / 2x / 3x; payout 30/35 per claim x multiplier + loyalty once). Rows bought at the earlier 18 / 36 / 54 (and
-    # 10 / 20 / 30) premiums keep their stored multiplier and terms (see policies.multiplier, LEGACY_PREMIUM_MULTS). Message OD WEEK. 1 claim,
-    # 7 days, at most 21 Xanax doses over the whole policy (more -> needs_review). "claimed" after the claim.
-    # Each policy row stores its own max_claims: weekprot rows sold while it allowed 2 claims keep 2 (payout unchanged).
-    "weekprot": {"base": 20, "mults": [1, 2, 3],       "hours": 168, "message": "OD WEEK",     "max_claims": 1,
+    # 10 / 20 / 30) premiums keep their stored multiplier and terms (see policies.multiplier, LEGACY_PREMIUM_MULTS). Message OD WEEK. 2 claims,
+    # 7 days, at most 21 Xanax doses over the whole policy (more -> needs_review). Still active after the 1st claim; "claimed" after the 2nd.
+    # Each policy row stores its own max_claims, so policies sold while it allowed 1 claim keep 1 (t122u: back to 2 claims for NEW policies).
+    "weekprot": {"base": 20, "mults": [1, 2, 3],       "hours": 168, "message": "OD WEEK",     "max_claims": 2,
                  "max_doses": 21},
-    # Weekly Essential (internal id weekess, message OD WEEKESS): same terms as Weekly Premium (1 claim, 7 days, at
-    # most 21 Xanax doses, Xanax only, loyalty + ODX) but base 11: 11 / 22 / 33 Xanax = 1x / 2x / 3x, payout
+    # Weekly Essential (internal id weekess, message OD WEEKESS): 1 claim, 7 days, at
+    # most 21 Xanax doses, Xanax only, loyalty + ODX, but base 11: 11 / 22 / 33 Xanax = 1x / 2x / 3x, payout
     # 16/20 per claim x multiplier + loyalty once. Rows bought at the earlier 10 / 20 / 30 keep their stored multiplier. Message matching is exact, so OD WEEK and OD WEEKESS never mix.
     "weekess":  {"base": 11, "mults": [1, 2, 3],       "hours": 168, "message": "OD WEEKESS",  "max_claims": 1,
                  "max_doses": 21},
