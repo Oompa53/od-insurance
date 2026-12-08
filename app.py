@@ -60,10 +60,15 @@ POLICIES = {
     "stackcat": {"base": 3,  "mults": [1],             "hours": 48,  "message": "OD STACKCAT", "max_claims": 1,
                  "fixed_payout": True, "tiers": "stackcat"},
     "fulljump": {"base": 2,  "mults": [1, 2, 3, 4],    "hours": 72,  "message": "OD FULL",     "max_claims": 1},
-    "weekly":   {"base": 10, "mults": [1, 2, 3],       "hours": 168, "message": "OD WEEKLY",   "max_claims": 2},
-    # Weekly First-Overdose Protection: fixed 10 Xanax premium, fixed 16/20 payout, 1 claim (the policy is
-    # "claimed" after the first overdose), and at most 21 Xanax doses during coverage (more -> needs_review).
-    "week1":    {"base": 10, "mults": [1],             "hours": 168, "message": "OD WEEK1",    "max_claims": 1,
+    # Retired: the 7-day Xanax policy is no longer sold or matched (OD WEEKLY payments go to unmatched for
+    # refund). Kept so existing weekly rows still display, follow the stacking rules and claim under their
+    # original terms (2 claims, 16/20 x multiplier).
+    "weekly":   {"base": 10, "mults": [1, 2, 3],       "hours": 168, "message": "OD WEEKLY",   "max_claims": 2,
+                 "retired": True},
+    # Weekly First-Overdose Protection: fixed 10 Xanax premium, fixed 30/35 payout per claim, 2 claims (the
+    # policy is "claimed" after the 2nd), and at most 21 Xanax doses over the whole 7 days (more -> needs_review).
+    # Rows sold before the 2-claim version (max_claims = 1) keep their 16/20 payout: see LEGACY_PAYOUTS.
+    "week1":    {"base": 10, "mults": [1],             "hours": 168, "message": "OD WEEK1",    "max_claims": 2,
                  "max_doses": 21, "fixed_payout": True},
     "monthly":  {"base": 40, "mults": [1, 2],          "hours": 720, "message": "OD MONTHLY",  "max_claims": 4},
 }
@@ -75,9 +80,12 @@ RETIRED_MESSAGES = {cfg["message"]: pid for pid, cfg in POLICIES.items() if cfg.
 # Payouts per 1x multiplier, (Standard, Overdose X) - mirror standardPayout/odxPayout in index.html.
 PAYOUTS = {
     "ecstasy": (20, 26), "vicodin": (30, 38), "lsd": (12, 16), "stack48": (11, 14),
-    "fulljump": (7, 9), "weekly": (16, 20), "monthly": (16, 20), "xanax1": (33, 39), "week1": (16, 20),
+    "fulljump": (7, 9), "weekly": (16, 20), "monthly": (16, 20), "xanax1": (33, 39), "week1": (30, 35),
     "stackcat": (45, 65),  # top tier only (shown as "up to" on the card); claims use STACKCAT_TIERS
 }
+# Per-row terms for policies whose terms changed after some were sold. Each policy row stores its own
+# max_claims, so (type, max_claims) identifies the terms it was sold under.
+LEGACY_PAYOUTS = {("week1", 1): (16, 20)}  # Weekly First-Overdose Protection v1: 1 claim, 16 / 20
 # Catastrophic Stack Protection payout per tier, (Standard, Overdose X). Tier N = the Nth Xanax since
 # activation caused the overdose. Mirror `tiers` on the stackcat card in index.html.
 STACKCAT_TIERS = [(5, 7), (10, 14), (20, 28), (45, 65)]
@@ -516,6 +524,7 @@ def calc_payout(conn, policy, drug, at, odx=None, tier=None):
     else:
         tier = None
         std, odx_amt = FULLJUMP_ECSTASY_PAYOUT if fulljump_ecstasy else PAYOUTS[ptype]
+        std, odx_amt = LEGACY_PAYOUTS.get((ptype, _policy_field(policy, "max_claims")), (std, odx_amt))
     per = odx_amt if use_odx else std
     clean, bonus = loyalty_at(conn, policy["player_id"], at, exclude_policy=policy["id"])
     if not POLICIES[ptype].get("loyalty", True):
