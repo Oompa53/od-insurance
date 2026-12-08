@@ -44,7 +44,7 @@ from flask import Flask, Response, jsonify, request, send_from_directory
 # Keys are the page's policy ids. Cost in Xanax = base * multiplier.
 # Client-sent duration/max_claims are ignored; these values are authoritative.
 def _week_tier(base, message):
-    """Retired Weekly First-Overdose Protection tier (week1/2/3, one policy type per premium). Kept only so
+    """Retired old Weekly Premium tier (week1/2/3, one policy type per premium; formerly "Weekly First-Overdose Protection"). Kept only so
     existing rows keep their terms: fixed premium, 2 claims, 7 days, at most 21 Xanax doses, fixed payout per
     claim (see PAYOUTS), loyalty and Overdose X apply. No longer sold or matched: replaced by `weekprot`."""
     return {"base": base, "mults": [1], "hours": 168, "message": message, "max_claims": 2,
@@ -83,11 +83,11 @@ POLICIES = {
     # original terms (2 claims, 16/20 x multiplier).
     "weekly":   {"base": 10, "mults": [1, 2, 3],       "hours": 168, "message": "OD WEEKLY",   "max_claims": 2,
                  "retired": True},
-    # Weekly First-Overdose Protection: ONE policy, multiplier chosen by the premium like Ecstasy (10 / 20 / 30
+    # Weekly Premium (internal id weekprot, message OD WEEK; formerly "Weekly First-Overdose Protection"): ONE policy, multiplier chosen by the premium like Ecstasy (18 / 36 / 54
     # Xanax = 1x / 2x / 3x; payout 30/35 per claim x multiplier + loyalty once). Message OD WEEK. 1 claim,
     # 7 days, at most 21 Xanax doses over the whole policy (more -> needs_review). "claimed" after the claim.
     # Each policy row stores its own max_claims: weekprot rows sold while it allowed 2 claims keep 2 (payout unchanged).
-    "weekprot": {"base": 10, "mults": [1, 2, 3],       "hours": 168, "message": "OD WEEK",     "max_claims": 1,
+    "weekprot": {"base": 18, "mults": [1, 2, 3],       "hours": 168, "message": "OD WEEK",     "max_claims": 1,
                  "max_doses": 21},
     # Retired: the earlier one-policy-per-tier versions (OD WEEK1/2/3). Not sold or matched any more (payments go
     # to unmatched for refund); existing rows keep their original terms (fixed 30/35, 60/70, 90/105 per claim).
@@ -110,7 +110,10 @@ PAYOUTS = {
 }
 # Per-row terms for policies whose terms changed after some were sold. Each policy row stores its own
 # max_claims, so (type, max_claims) identifies the terms it was sold under.
-LEGACY_PAYOUTS = {("week1", 1): (16, 20)}  # Weekly First-Overdose Protection v1: 1 claim, 16 / 20
+# weekprot premiums before the base went from 10 to 18 -> the multiplier they were bought at. 10 / 20 / 30 do not
+# overlap the current 18 / 36 / 54, so the premium alone identifies them. Without this, 20 // 18 = 30 // 18 = 1.
+WEEKPROT_OLD_PREMIUMS = {10: 1, 20: 2, 30: 3}
+LEGACY_PAYOUTS = {("week1", 1): (16, 20)}  # old Weekly Premium (week1) v1: 1 claim, 16 / 20
 # Catastrophic Stack Protection payout per tier, (Standard, Overdose X). Tier N = the Nth Xanax since
 # activation caused the overdose. Mirror `tiers` on the stackcat card in index.html.
 STACKCAT_TIERS = [(5, 7), (10, 14), (20, 28), (45, 65)]
@@ -536,6 +539,9 @@ def calc_payout(conn, policy, drug, at, odx=None, tier=None):
     ptype = policy["policy_type"]
     base = POLICIES[ptype]["base"]
     mult = 1 if POLICIES[ptype].get("fixed_payout") else max(1, int(policy["premium"]) // base)
+    if ptype == "weekprot" and int(policy["premium"]) in WEEKPROT_OLD_PREMIUMS:
+        # weekprot rows registered/sold when the premiums were 10 / 20 / 30 (1x / 2x / 3x) keep their multiplier
+        mult = WEEKPROT_OLD_PREMIUMS[int(policy["premium"])]
     policy_odx = bool(_policy_field(policy, "has_overdose_x", 0))
     use_odx = policy_odx if odx is None else bool(odx)
     fulljump_ecstasy = ptype == "fulljump" and drug == "ecstasy"
@@ -1175,7 +1181,7 @@ def find_matching_auto_claim(conn, policy_id, parsed, now):
 
 def find_claim_on_other_policy(conn, policy, parsed):
     """A claim for the same overdose already filed against ANOTHER policy of the same player (so one overdose
-    is never paid twice when several policies overlap, e.g. several Weekly First-Overdose Protection tiers)."""
+    is never paid twice when several policies overlap, e.g. several Weekly Premium policies)."""
     t = parsed.get("od_time") if parsed else None
     if not t:
         return None

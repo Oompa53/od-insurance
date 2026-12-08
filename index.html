@@ -80,10 +80,10 @@
       <li>• Ecstasy: loyalty bonus does not apply to Ecstasy policies purchased after this change. Ecstasy policies purchased earlier keep their loyalty bonus. Full Happy Jump is not affected.</li>
       <li>• Xanax 1 Dose: covers 1 Xanax dose only for 1 hour, maximum 1 claim; the premium is 1 to 5 Xanax (1x to 5x, like Ecstasy) and the payout scales with it (33/39 x multiplier); loyalty bonus does not apply. Taking more than 1 Xanax during coverage sends the claim to manual review.</li>
       <li>• Catastrophic Stack Protection (48 hours): maximum 1 claim per policy purchased; coverage ends at the first claim. The payout tier is the Xanax that caused the OD (1st to 4th) counted from when coverage started.</li>
-      <li>• Weekly First-Overdose Protection (7 days, message OD WEEK): choose 10, 20 or 30 Xanax (1x, 2x or 3x; payout per claim is multiplied the same way as Ecstasy). Any other amount is not accepted. Maximum 1 claim per policy purchased; coverage ends after the claim or after 7 days. Xanax only, and no more than 21 Xanax doses in total during coverage, including the doses that overdose you. Each overdose is claimed against only one of your policies. Buying it again replaces your earlier Weekly First-Overdose Protection. Policies bought before this change allow a maximum of 2 claims and keep that term.</li>
+      <li>• Weekly Premium (7 days, message OD WEEK): choose 18, 36 or 54 Xanax (1x, 2x or 3x; payout per claim is multiplied the same way as Ecstasy). Any other amount is not accepted. Maximum 1 claim per policy purchased; coverage ends after the claim or after 7 days. Xanax only, and no more than 21 Xanax doses in total during coverage, including the doses that overdose you. Each overdose is claimed against only one of your policies. Buying it again replaces your earlier Weekly Premium. Policies bought before this change allow a maximum of 2 claims and keep that term.</li>
       <li>• The Vicodin policy is no longer sold. Policies already purchased keep their original terms (2 hours, Vicodin only, maximum 1 claim per policy purchased).</li>
       <li>• The LSD policy is no longer sold. Policies already purchased keep their original terms (2 hours, LSD only, maximum 1 claim per policy purchased).</li>
-      <li>• The separate Weekly First-Overdose Protection policies (OD WEEK1, OD WEEK2, OD WEEK3) are no longer sold; use OD WEEK with 10, 20 or 30 Xanax. Policies already purchased keep their original terms.</li>
+      <li>• The separate old Weekly Premium policies (OD WEEK1, OD WEEK2, OD WEEK3) are no longer sold; use OD WEEK with 18, 36 or 54 Xanax. Policies already purchased keep their original terms.</li>
       <li>• The 7-day Xanax policy is no longer sold. Policies already purchased keep their original terms (maximum 2 claims per policy purchased).</li>
       <li>• 30-day policies: maximum 4 claims per policy purchased.</li>
     </ul>
@@ -259,7 +259,7 @@
       { id: "xanax1", name: "Xanax 1 Dose", premiumBase: 1, standardPayout: 33, odxPayout: 39, duration: "1 hour, 1 dose of Xanax only", message: "OD XANAX1", maxClaims: 1, noLoyalty: true, multipliers: [1,2,3,4,5] },
       { id: "ecstasy", name: "Ecstasy", premiumBase: 1, standardPayout: 20, odxPayout: 26, duration: "2 hours, Ecstasy only (max 1 claim per policy purchased)", message: "OD ECSTASY", maxClaims: null, noLoyalty: true, multipliers: [1,2,3,4,5] },
       { id: "stackcat", name: "Catastrophic Stack Protection", premiumBase: 3, standardPayout: 45, odxPayout: 65, tiers: [[5,7],[10,14],[20,28],[45,65]], duration: "48 hours", message: "OD STACKCAT", maxClaims: 1, multipliers: [1] },
-      { id: "weekprot", name: "Weekly First-Overdose Protection", premiumBase: 10, standardPayout: 30, odxPayout: 35, duration: "7 days, Xanax only", message: "OD WEEK", maxClaims: 1, maxDoses: 21, multipliers: [1,2,3] },
+      { id: "weekprot", name: "Weekly Premium", premiumBase: 18, standardPayout: 30, odxPayout: 35, duration: "7 days, Xanax only", message: "OD WEEK", maxClaims: 1, maxDoses: 21, multipliers: [1,2,3] },
       { id: "fulljump", name: "Full Happy Jump (3 days)", premiumBase: 2, standardPayout: 7, odxPayout: 9, ecstasyPayout: 20, ecstasyOdxPayout: 24, duration: "3 days", message: "OD FULL", maxClaims: 1, isFullJump: true, multipliers: [1,2,3,4] },
       { id: "monthly", name: "30-day Xanax", premiumBase: 40, standardPayout: 16, odxPayout: 20, duration: "30 days", message: "OD MONTHLY", maxClaims: 4, multipliers: [1,2] }
     ];
@@ -269,9 +269,9 @@
       { id: "weekly", name: "7-day Xanax (retired)" },
       { id: "lsd", name: "LSD (retired)" },
       { id: "vicodin", name: "Vicodin (retired)" },
-      { id: "week1", name: "Weekly First-Overdose — 10 Xanax, OD WEEK1 (retired)" },
-      { id: "week2", name: "Weekly First-Overdose — 20 Xanax, OD WEEK2 (retired)" },
-      { id: "week3", name: "Weekly First-Overdose — 30 Xanax, OD WEEK3 (retired)" }
+      { id: "week1", name: "Weekly Premium (old 10 Xanax tier, OD WEEK1, retired)" },
+      { id: "week2", name: "Weekly Premium (old 20 Xanax tier, OD WEEK2, retired)" },
+      { id: "week3", name: "Weekly Premium (old 30 Xanax tier, OD WEEK3, retired)" }
     ];
 
     // Overdose X = Toleration > Overdosing upgrade X. Torn's API lists it in faction_perks as
