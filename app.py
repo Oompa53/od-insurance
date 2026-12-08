@@ -129,7 +129,7 @@ RETIRED_MESSAGES = {cfg["message"]: pid for pid, cfg in POLICIES.items() if cfg.
 PAYOUTS = {
     "ecstasy": (20, 26), "vicodin": (30, 38), "lsd": (12, 16), "stack48": (11, 14),
     "fulljump": (7, 9), "weekly": (16, 20), "monthly": (16, 20), "xanax1": (33, 39), "weekprot": (30, 35), "weekess": (16, 20), "week1": (30, 35), "week2": (60, 70), "week3": (90, 105),
-    "stackcat": (45, 65),  # 1x top tier only (shown as "up to" on the card); claims use STACKCAT_TIERS x the stored multiplier
+    "stackcat": (55, 80),  # 1x top tier only, t130u (shown as "up to" on the card); claims use STACKCAT_TIERS x the stored multiplier
 }
 # Per-row terms for policies whose terms changed after some were sold. Each policy row stores its own
 # max_claims, so (type, max_claims) identifies the terms it was sold under.
@@ -146,8 +146,19 @@ LEGACY_PAYOUTS = {("week1", 1): (16, 20)}  # old Weekly Premium (week1) v1: 1 cl
 # Catastrophic Stack Protection payout per tier, (Standard, Overdose X). Tier N = the Nth Xanax since
 # activation caused the overdose. Mirror `tiers` on the stackcat card in index.html. This is the 1x ladder; the 2x ladder is
 # twice it (10/14, 20/28, 40/56, 90/130).
-STACKCAT_TIERS = [(5, 7), (10, 14), (20, 28), (45, 65)]
+STACKCAT_TIERS = [(8, 10), (15, 20), (30, 40), (55, 80)]   # 1x ladder for NEW rows (t130u); 2x = twice it
+# Ladder versions stored per row (policies.tier_ladder). Existing rows (old 3-Xanax rows and rows sold at 4 / 7 under
+# the previous ladder) are backfilled once with version 1, so changing the numbers never changes what they pay.
+STACKCAT_LADDERS = {1: [(5, 7), (10, 14), (20, 28), (45, 65)], 2: STACKCAT_TIERS}
+STACKCAT_LADDER_CURRENT = 2
 PAYOUT_TIERS = {"stackcat": STACKCAT_TIERS}
+
+
+def tier_ladder_for(policy):
+    """Payout ladder (per dose, (Standard, ODX) at 1x) of a tiered policy row. Rows with no stored version are older
+    rows and use version 1."""
+    v = _policy_field(policy, "tier_ladder")
+    return STACKCAT_LADDERS.get(int(v) if v is not None else 1, STACKCAT_LADDERS[1])
 TIER_MANUAL_MAX_GAP = 600     # manual tiered claim: counters read > 10 min after the OD go to review
 FULLJUMP_ECSTASY_PAYOUT = (20, 24)  # ecstasyPayout / ecstasyOdxPayout in index.html
 # Which drug overdoses each policy covers.
@@ -407,7 +418,10 @@ def init_db():
             ("multiplier", "INTEGER"),
             # Metric snapshots (nullable; NULL = unknown for rows that predate them): the buyer's loyalty tier / qualifying
             # premium when the policy was activated (paid).
-            ("loyalty_tier_at_purchase", "TEXT"), ("qualifying_premium_at_purchase", "INTEGER")])
+            ("loyalty_tier_at_purchase", "TEXT"), ("qualifying_premium_at_purchase", "INTEGER"),
+            # Catastrophic Stack payout-ladder version the row was sold under (1 = 5/7..45/65, 2 = 8/10..55/80).
+            # NULL = older row not yet backfilled; read as version 1.
+            ("tier_ladder", "INTEGER")])
         _add_columns(conn, "claims", [
             ("source", "TEXT"), ("drug", "TEXT"), ("od_count", "INTEGER"), ("window_start", "INTEGER"),
             ("od_time", "INTEGER"), ("payout", "INTEGER"), ("payout_json", "TEXT"), ("note", "TEXT"),
@@ -437,6 +451,7 @@ def init_db():
                      (str(int(time.time()) - 86400),))
         backfill_multipliers(conn)
         backfill_metrics(conn)
+        backfill_tier_ladders(conn)
         conn.execute("ANALYZE")
     conn.close()
 
@@ -501,6 +516,16 @@ def backfill_multipliers(conn):
         if m is not None:
             conn.execute("UPDATE policies SET multiplier = ? WHERE id = ?", (m, r["id"]))
     conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('multiplier_backfill_done', ?)", (str(int(time.time())),))
+
+
+def backfill_tier_ladders(conn):
+    """One-time (settings flag): every Catastrophic Stack row that exists when the ladder changes was sold under ladder
+    version 1, so store 1 on it. Rows registered afterwards store the current version at registration. Guarded so a later
+    ladder change can never rewrite these rows."""
+    if get_setting(conn, "tier_ladder_backfill_done"):
+        return
+    conn.execute("UPDATE policies SET tier_ladder = 1 WHERE policy_type = 'stackcat' AND tier_ladder IS NULL")
+    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('tier_ladder_backfill_done', ?)", (str(int(time.time())),))
 
 
 def get_setting(conn, key, default=None):
@@ -794,6 +819,8 @@ def calc_payout(conn, policy, drug, at, odx=None, tier=None):
     use_odx = policy_odx if odx is None else bool(odx)
     fulljump_ecstasy = ptype == "fulljump" and drug == "ecstasy"
     tiers = PAYOUT_TIERS.get(ptype)
+    if tiers:
+        tiers = tier_ladder_for(policy)  # per-row ladder version (grandfathered rows keep the ladder they were sold under)
     tier_ok = False
     if tiers:
         tier = to_int(tier) if tier is not None else None
@@ -3792,12 +3819,13 @@ def register():
             cur = conn.execute(
                 """INSERT INTO policies (player_id, player_name, policy_type, message, premium, xanax_sent,
                                          created_at, end_time, max_claims, has_overdose_x, status, duration_hours,
-                                         test_mode, faction_id, faction_name, odx_detected_at, loyalty_disabled, dose_cap, multiplier)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                         test_mode, faction_id, faction_name, odx_detected_at, loyalty_disabled, dose_cap, multiplier, tier_ladder)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (player_id, name, policy_type, cfg["message"], premium, premium, now,
                  cfg["max_claims"], int(odx), cfg["hours"], int(test_mode),
                  fac_id, fac_name, now if odx else None, int(not cfg.get("loyalty", True)), int(cfg.get("dose_cap", 0)),
-                 _registered_multiplier(policy_type, premium)))
+                 _registered_multiplier(policy_type, premium),
+                 STACKCAT_LADDER_CURRENT if policy_type in PAYOUT_TIERS else None))
             policy_id = cur.lastrowid
             if test_mode:
                 row = conn.execute("SELECT * FROM policies WHERE id = ?", (policy_id,)).fetchone()
