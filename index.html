@@ -86,7 +86,7 @@
       <li>• The LSD policy is no longer sold. Policies already purchased keep their original terms (2 hours, LSD only, maximum 1 claim per policy purchased).</li>
       <li>• The separate old Weekly Premium policies (OD WEEK1, OD WEEK2, OD WEEK3) are no longer sold; use OD WEEK with 18, 36 or 54 Xanax. Policies already purchased keep their original terms.</li>
       <li>• The 7-day Xanax policy is no longer sold. Policies already purchased keep their original terms (maximum 2 claims per policy purchased).</li>
-      <li>• 30-day policies: maximum 4 claims per policy purchased.</li>
+      <li>• 30-Day Monthly Flex (message OD MONTHLY): choose 40 or 80 Xanax (1x or 2x; payout per claim 16/20 x multiplier). Maximum 4 claims per policy purchased. Xanax only, with a hard cap of 60 covered Xanax doses in total, counted from when coverage starts and including the doses that overdose you; the cap is 60 at both 40 and 80 Xanax. Coverage ends at the earliest of 30 days, 60 Xanax doses taken, or 4 claims paid. An overdose on your 60th dose or earlier is covered; an overdose after the 60th dose is not. Your remaining doses are shown in Your Policy History. 30-day policies purchased before this change keep their original terms (maximum 4 claims, no dose cap).</li>
     </ul>
   </section>
 
@@ -261,9 +261,9 @@
       { id: "ecstasy", name: "Ecstasy", premiumBase: 1, standardPayout: 20, odxPayout: 26, duration: "2 hours, Ecstasy only (max 1 claim per policy purchased)", message: "OD ECSTASY", maxClaims: null, noLoyalty: true, multipliers: [1,2,3,4,5] },
       { id: "stackcat", name: "Catastrophic Stack Protection", premiumBase: 3, standardPayout: 45, odxPayout: 65, tiers: [[5,7],[10,14],[20,28],[45,65]], duration: "48 hours", message: "OD STACKCAT", maxClaims: 1, multipliers: [1] },
       { id: "weekprot", name: "Weekly Premium", premiumBase: 18, standardPayout: 30, odxPayout: 35, duration: "7 days, Xanax only", message: "OD WEEK", maxClaims: 1, maxDoses: 21, multipliers: [1,2,3], tagline: "Higher individual payout", idealFor: "Ideal for ranked wars, intensive training periods and players who prefer larger compensation for their first overdose." },
-      { id: "weekess", name: "Weekly Essential", premiumBase: 10, standardPayout: 16, odxPayout: 20, duration: "7 days, Xanax only", message: "OD WEEKESS", maxClaims: 1, maxDoses: 21, multipliers: [1,2,3] },
+      { id: "weekess", name: "Weekly Essential", premiumBase: 10, standardPayout: 16, odxPayout: 20, duration: "7 days, Xanax only", message: "OD WEEKESS", maxClaims: 1, maxDoses: 21, multipliers: [1,2,3], idealFor: "Protect your daily training with affordable, seven-day Xanax overdose coverage starting at just 10 Xanax. With protection for up to 21 doses and a choice of three payout levels, Weekly Essential delivers peace of mind without breaking the bank." },
       { id: "fulljump", name: "Full Happy Jump (3 days)", premiumBase: 2, standardPayout: 7, odxPayout: 9, ecstasyPayout: 20, ecstasyOdxPayout: 24, duration: "3 days", message: "OD FULL", maxClaims: 1, isFullJump: true, multipliers: [1,2,3,4] },
-      { id: "monthly", name: "30-day Xanax", premiumBase: 40, standardPayout: 16, odxPayout: 20, duration: "30 days", message: "OD MONTHLY", maxClaims: 4, multipliers: [1,2], tagline: "Lower daily insurance cost", idealFor: "Ideal for consistent daily trainers who prefer affordable, continuous protection against multiple overdoses." }
+      { id: "monthly", name: "30-Day Monthly Flex", premiumBase: 40, standardPayout: 16, odxPayout: 20, duration: "30 days or 60 Xanax doses, Xanax only", message: "OD MONTHLY", maxClaims: 4, doseCap: 60, multipliers: [1,2], tagline: "Lower daily insurance cost", idealFor: "Ideal for consistent daily trainers who prefer affordable, continuous protection against multiple overdoses." }
     ];
     // No longer sold; kept so old policies can still be filtered on the owner dashboard.
     const retiredPolicies = [
@@ -347,7 +347,7 @@
       if (p.id === "stackcat") return `Cost ${cost} Xanax → Get up to ${odx} Xanax if the 4th Xanax of your stack ODs you`;
       if (p.id === "fulljump") return `Covers the 4 Xanax + final Ecstasy of a happy jump`;
       if (p.id === "weekprot" || p.id === "weekess") return `Cost ${cost} Xanax → Get up to ${odx} Xanax if you OD on Xanax (max ${p.maxClaims} claim${p.maxClaims === 1 ? "" : "s"}, max ${p.maxDoses} doses)`;
-      if (p.id === "monthly") return `Cost ${cost} Xanax → Get up to ${odx} Xanax per OD (max 4 claims)`;
+      if (p.id === "monthly") return `Cost ${cost} Xanax → Get up to ${odx} Xanax per OD (max 4 claims, 60 Xanax doses)`;
       return "";
     }
 
@@ -401,6 +401,20 @@
           `;
         }
 
+        let capExtra = "";
+        if (p.doseCap) {
+          capExtra = `
+            <div class="text-xs text-slate-300 mt-1 space-y-1 bg-slate-800/50 p-2 rounded">
+              <p><strong>Choose your cost (the amount you send sets the multiplier):</strong></p>
+              ${p.multipliers.map(m => `<p>${p.premiumBase * m} Xanax (${m}x): ${p.standardPayout * m} Xanax (Standard) / ${p.odxPayout * m} Xanax (Overdose X) per claim</p>`).join("")}
+              <p><strong>Max ${p.maxClaims} claims</strong> per policy purchased.</p>
+              <p><strong>Hard cap of ${p.doseCap} covered Xanax doses</strong> in total, including the ones that overdose you (${p.doseCap} at every cost). An overdose after your ${p.doseCap}th dose is not covered.</p>
+              <p><strong>Coverage ends at the earliest of:</strong> 30 days, ${p.doseCap} Xanax doses taken, or ${p.maxClaims} claims paid.</p>
+              <p><strong>Xanax only:</strong> overdoses on other drugs are not covered.</p>
+            </div>
+          `;
+        }
+
         const isOwner = currentPlayerId === 4504627;
         const buttonText = isOwner ? "Test Purchase" : (salesOpen ? "Send Xanax" : "Sales paused");
         const buyDisabled = !salesOpen && !isOwner;  // owner's Test Purchase keeps working while paused
@@ -430,6 +444,7 @@
             </div>
             <div class="mt-auto space-y-2 text-sm">
               ${p.maxDoses ? doseExtra : ""}
+              ${p.doseCap ? capExtra : ""}
               ${p.isFullJump ? fullJumpExtra : p.tiers ? tierExtra : `
                 <p class="text-slate-200"><strong>Claim Payout (Standard):</strong> ${std} Xanax</p>
                 <p class="text-slate-200"><strong>Claim Payout (Overdose X):</strong> ${odx} Xanax</p>
@@ -527,7 +542,7 @@
         fillClaimPolicies(history);
         let rows = history.map(p => `
           <tr class="border-b border-slate-700">
-            <td class="py-2">${p.policy_type}</td>
+            <td class="py-2">${p.policy_type}${doseLine(p)}</td>
             <td>${p.xanax_sent}</td>
             <td>${p.claims_used ?? 0} / ${p.max_claims ?? "—"}</td>
             <td class="${p.active ? 'text-green-400' : (p.status === 'pending' ? 'text-amber-300' : 'text-slate-400')}">${p.status_label || STATUS_LABELS[p.status] || (p.active ? 'Active' : 'Expired')}</td>
@@ -551,6 +566,17 @@
       } catch (e) {
         el.innerHTML = `<p class="text-slate-400">Could not load history.</p>`;
       }
+    }
+
+    // 30-Day Monthly Flex: live dose count from the server (dose_cap / doses_used / doses_remaining / end_reason).
+    function doseLine(p) {
+      let out = "";
+      if (p.dose_cap) {
+        const left = p.doses_remaining == null ? "—" : p.doses_remaining;
+        out += `<div class="text-xs text-sky-200">Doses remaining: ${left} / ${p.dose_cap}</div>`;
+      }
+      if (p.end_reason === "dose_cap") out += `<div class="text-xs text-amber-300">Coverage ended: dose cap reached</div>`;
+      return out;
     }
 
     function fillClaimPolicies(history) {
@@ -1011,16 +1037,17 @@
 
       const pols = (d.policiesPage && d.policiesPage.items) || [];
       document.getElementById("dash-policies").innerHTML = dashTable(
-        ["Policy", "Player", "Type", "Premium", "Status", "Created", "Activated", "Claims", "ODX"],
+        ["Policy", "Player", "Type", "Premium", "Status", "Created", "Activated", "Claims", "Doses", "ODX"],
         pols.map(p => `<tr class="border-b border-slate-700 align-top">
           <td class="py-2 pr-3">#${esc(p.id)}</td>
           <td class="pr-3">${playerLink(p.player_id, p.player_name)}</td>
           <td class="pr-3">${esc(p.policy_type)}</td>
           <td class="pr-3">${esc(p.premium)}</td>
-          <td class="pr-3">${esc(p.status_label || p.status)}</td>
+          <td class="pr-3">${esc(p.status_label || p.status)}${p.end_reason_label ? `<div class="text-xs text-slate-400">${esc(p.end_reason_label)}</div>` : ""}</td>
           <td class="pr-3">${fmtTime(p.created_at)}</td>
           <td class="pr-3">${fmtTime(p.paid_at)}</td>
           <td class="pr-3">${esc(p.claims_used)} / ${esc(p.max_claims)}</td>
+          <td class="pr-3">${p.dose_cap ? `${p.doses_used == null ? "—" : esc(p.doses_used)} / ${esc(p.dose_cap)} used (${p.doses_remaining == null ? "—" : esc(p.doses_remaining)} left)` : "—"}</td>
           <td class="pr-3">${p.has_overdose_x ? "Yes" : "No"}</td>
         </tr>`), "No policies match.");
       renderPager("dash-claims-page", d.claimsPage || { items: d.claims || [], total: (d.claims || []).length, limit: DASH_PAGE, offset: 0 }, "claims");
