@@ -248,13 +248,13 @@
       (/^https?:$/.test(location.protocol) ? location.origin : "http://localhost:5000")).replace(/\/+$/, "");
 
     const policies = [
-      { id: "xanax1", name: "Xanax 1 Dose", premiumBase: 1, standardPayout: 33, odxPayout: 39, duration: "1 hour, 1 dose of Xanax only", message: "OD XANAX1", maxClaims: 1, noLoyalty: true, multipliers: [1,2,3,4,5], tagline: "One Dose. Small Premium. Big Protection.", idealFor: "Big protection for a small premium. Insure your next Xanax dose for just 1 Xanax and receive up to 39 Xanax if you overdose, helping you recover your losses and get back to training sooner." },
-      { id: "ecstasy", name: "Ecstasy", premiumBase: 1, standardPayout: 20, odxPayout: 26, duration: "2 hours, Ecstasy only (max 1 claim per policy purchased)", message: "OD ECSTASY", maxClaims: null, noLoyalty: true, multipliers: [1,2,3,4,5], tagline: "Protect Your Final Jump", idealFor: "Don't let an Ecstasy overdose derail your training investment." },
+      { id: "xanax1", name: "Xanax 1 Dose", premiumBase: 1, standardPayout: 33, odxPayout: 39, duration: "1 hour", covers: "1 dose of Xanax only", message: "OD XANAX1", maxClaims: 1, noLoyalty: true, multipliers: [1,2,3,4,5], tagline: "One Dose. Small Premium. Big Protection.", idealFor: "Big protection for a small premium. Insure your next Xanax dose for just 1 Xanax and receive up to 39 Xanax if you overdose, helping you recover your losses and get back to training sooner." },
+      { id: "ecstasy", name: "Ecstasy", premiumBase: 1, standardPayout: 20, odxPayout: 26, duration: "2 hours", covers: "Ecstasy only", message: "OD ECSTASY", maxClaims: 1, noLoyalty: true, multipliers: [1,2,3,4,5], tagline: "Protect Your Final Jump", idealFor: "Don't let an Ecstasy overdose derail your training investment." },
       { id: "stackcat", name: "Catastrophic Stack Protection", premiumBase: 3, standardPayout: 45, odxPayout: 65, tiers: [[5,7],[10,14],[20,28],[45,65]], duration: "48 hours", message: "OD STACKCAT", maxClaims: 1, multipliers: [1], tagline: "The Bigger Your Stack, the Greater Your Protection.", idealFor: "Protect your growing energy investment with progressive overdose coverage that increases with each Xanax dose." },
-      { id: "weekprot", name: "Weekly Premium", premiumBase: 20, standardPayout: 30, odxPayout: 35, duration: "7 days, Xanax only", message: "OD WEEK", maxClaims: 2, maxDoses: 21, multipliers: [1,2,3], tagline: "Higher individual payout", idealFor: "Ideal for ranked wars, intensive training periods and players who prefer larger compensation for their first overdose." },
-      { id: "weekess", name: "Weekly Essential", premiumBase: 11, standardPayout: 16, odxPayout: 20, duration: "7 days, Xanax only", message: "OD WEEKESS", maxClaims: 1, maxDoses: 21, multipliers: [1,2,3], tagline: "Lower cost option", idealFor: "Protect your daily training with affordable, seven-day Xanax overdose coverage starting at just 11 Xanax. Weekly Essential delivers peace of mind without breaking the bank." },
-      { id: "fulljump", name: "Full Happy Jump (3 days)", premiumBase: 2, standardPayout: 7, odxPayout: 9, ecstasyPayout: 20, ecstasyOdxPayout: 24, duration: "3 days", message: "OD FULL", maxClaims: 1, isFullJump: true, multipliers: [1,2,3,4], tagline: "Four Xanax. One Ecstasy. Complete Jump Protection.", idealFor: "Protect your Happy Jump investment from start to finish with three days of coverage for all four Xanax doses and your final Ecstasy. Train with confidence knowing that a covered overdose won't leave you bearing the full financial loss." },
-      { id: "monthly", name: "30-Day Monthly Flex", premiumBase: 40, standardPayout: 16, odxPayout: 20, duration: "30 days or 60 Xanax doses, Xanax only", message: "OD MONTHLY", maxClaims: 4, doseCap: 60, multipliers: [1,2], tagline: "Lower daily insurance cost", idealFor: "Ideal for consistent daily trainers who prefer affordable, continuous protection against multiple overdoses." }
+      { id: "weekprot", name: "Weekly Premium", premiumBase: 20, standardPayout: 30, odxPayout: 35, duration: "7 days", covers: "Xanax only", message: "OD WEEK", maxClaims: 2, maxDoses: 21, multipliers: [1,2,3], tagline: "Higher individual payout", idealFor: "Ideal for ranked wars, intensive training periods and players who prefer larger compensation for their first overdose." },
+      { id: "weekess", name: "Weekly Essential", premiumBase: 11, standardPayout: 16, odxPayout: 20, duration: "7 days", covers: "Xanax only", message: "OD WEEKESS", maxClaims: 1, maxDoses: 21, multipliers: [1,2,3], tagline: "Lower cost option", idealFor: "Protect your daily training with affordable, seven-day Xanax overdose coverage starting at just 11 Xanax. Weekly Essential delivers peace of mind without breaking the bank." },
+      { id: "fulljump", name: "Full Happy Jump (3 days)", premiumBase: 2, standardPayout: 7, odxPayout: 9, ecstasyPayout: 20, ecstasyOdxPayout: 24, duration: "3 days", covers: "4 Xanax + final Ecstasy", message: "OD FULL", maxClaims: 1, isFullJump: true, multipliers: [1,2,3,4], tagline: "Four Xanax. One Ecstasy. Complete Jump Protection.", idealFor: "Protect your Happy Jump investment from start to finish with three days of coverage for all four Xanax doses and your final Ecstasy. Train with confidence knowing that a covered overdose won't leave you bearing the full financial loss." },
+      { id: "monthly", name: "30-Day Monthly Flex", premiumBase: 40, standardPayout: 16, odxPayout: 20, duration: "30 days or 60 Xanax doses", covers: "Xanax only", message: "OD MONTHLY", maxClaims: 4, doseCap: 60, multipliers: [1,2], tagline: "Lower daily insurance cost", idealFor: "Ideal for consistent daily trainers who prefer affordable, continuous protection against multiple overdoses." }
     ];
     // No longer sold; kept so old policies can still be filtered on the owner dashboard.
     const retiredPolicies = [
@@ -330,16 +330,17 @@
       return 2;
     }
 
-    function getExample(p, mult) {
-      const cost = p.premiumBase * mult;
-      const odx = p.odxPayout * mult;
-      if (p.id === "ecstasy") return `Cost ${cost} Xanax → Get up to ${odx} Xanax if you OD on Ecstasy`;
-      if (p.id === "xanax1") return `Cost ${cost} Xanax → Get up to ${odx} Xanax if you OD on Xanax`;
-      if (p.id === "stackcat") return `Cost ${cost} Xanax → Get up to ${odx} Xanax if the 4th Xanax of your stack ODs you`;
-      if (p.id === "fulljump") return `Covers the 4 Xanax + final Ecstasy of a happy jump`;
-      if (p.id === "weekprot" || p.id === "weekess") return `Cost ${cost} Xanax → Get up to ${odx} Xanax if you OD on Xanax (max ${p.maxClaims} claim${p.maxClaims === 1 ? "" : "s"}, max ${p.maxDoses} doses)`;
-      if (p.id === "monthly") return `Cost ${cost} Xanax → Get up to ${odx} Xanax per OD (max 4 claims, 60 Xanax doses)`;
-      return "";
+    // Compact facts block (same field order on every card): Premium (follows the cost selector), Duration, Max claims,
+    // Covers, Dose limit. Payouts are shown once, below, by payoutPair().
+    function getFacts(p, mult) {
+      const rows = [
+        ["Premium", `${p.premiumBase * mult} Xanax`],
+        ["Duration", p.duration],
+        ["Max claims", String(p.maxClaims)],
+      ];
+      if (p.covers) rows.push(["Covers", p.covers]);
+      if (p.maxDoses) rows.push(["Dose limit", `${p.maxDoses} doses (more: manual review)`]);
+      return rows;
     }
 
     // Uniform payout labels (t97u): "Standard: X Xanax / ODX: Y Xanax" everywhere payouts are shown on the cards.
@@ -351,13 +352,11 @@
       const container = document.getElementById("policy-cards");
       container.innerHTML = policies.map(p => {
         const mult = selectedMultipliers[p.id] || 1;
-        const cost = p.premiumBase * mult;
 
         let std = p.standardPayout * mult;
         let odx = p.odxPayout * mult;
 
-        const maxText = p.maxClaims ? ` (max ${p.maxClaims} claim${p.maxClaims === 1 ? "" : "s"} per policy purchased)` : "";
-        const example = getExample(p, mult);
+        const facts = getFacts(p, mult);
 
         let fullJumpExtra = "";
         if (p.isFullJump) {
@@ -383,26 +382,11 @@
           `;
         }
 
-        let doseExtra = "";
-        if (p.maxDoses) {
-          doseExtra = `
-            <div class="text-xs text-slate-300 mt-1 space-y-1 bg-slate-800/50 p-2 rounded">
-              <p><strong>Max ${p.maxClaims} claim${p.maxClaims === 1 ? "" : "s"}:</strong> ${p.maxClaims === 1 ? "the policy ends after your claim." : "the policy stays active after your first claim and ends after your " + (p.maxClaims === 2 ? "second" : p.maxClaims + "th") + " claim."}</p>
-              <p><strong>Expires:</strong> 7 days after the Xanax is received.</p>
-              <p><strong>Max ${p.maxDoses} Xanax doses</strong> in total during coverage, including the ones that overdose you. More than ${p.maxDoses} sends the claim to manual review.</p>
-              <p><strong>Xanax only:</strong> overdoses on other drugs are not covered.</p>
-            </div>
-          `;
-        }
-
         let capExtra = "";
         if (p.doseCap) {
           capExtra = `
             <div class="text-xs text-slate-300 mt-1 space-y-1 bg-slate-800/50 p-2 rounded">
-              <p><strong>Max ${p.maxClaims} claims</strong> per policy purchased.</p>
-              <p><strong>Hard cap of ${p.doseCap} covered Xanax doses</strong> in total, including the ones that overdose you (${p.doseCap} at every cost). An overdose after your ${p.doseCap}th dose is not covered.</p>
-              <p><strong>Coverage ends at the earliest of:</strong> 30 days, ${p.doseCap} Xanax doses taken, or ${p.maxClaims} claims paid.</p>
-              <p><strong>Xanax only:</strong> overdoses on other drugs are not covered.</p>
+              <p><strong>Hard cap of ${p.doseCap} covered Xanax doses</strong> in total, including the ones that overdose you. An overdose after your ${p.doseCap}th dose is not covered.</p>
             </div>
           `;
         }
@@ -416,14 +400,13 @@
             <h3 class="text-xl font-bold text-sky-300">${p.name}</h3>
             ${p.tagline ? `<p class="mt-2"><span class="inline-block text-xs font-semibold px-2 py-0.5 rounded-full bg-sky-900/50 border border-sky-600 text-sky-200">${p.tagline}</span></p>` : ""}
             ${p.idealFor ? `<p class="text-xs text-slate-300 italic mt-1 mb-1">${p.idealFor}</p>` : ""}
-            <p class="text-sm text-slate-300 mb-1">Coverage: ${p.duration}${maxText}</p>
-            <p class="text-xs text-sky-200 mb-3">${example}</p>
-              ${p.noLoyalty ? `
-            <div class="text-xs text-slate-300 mt-1 space-y-1 bg-slate-800/50 p-2 rounded">
-              <p><strong>Loyalty bonus does not apply.</strong></p>
-            </div>
-              ` : ""}
-            <div class="mb-4">
+            <dl class="text-xs bg-slate-800/50 rounded p-2 mt-2 mb-3 space-y-1">
+              ${facts.map(([k, v]) => `<div class="flex justify-between gap-3"><dt class="text-slate-400 shrink-0">${k}</dt><dd class="text-slate-100 text-right">${v}</dd></div>`).join("")}
+            </dl>
+            ${p.isFullJump ? fullJumpExtra : p.tiers ? "" : `<p class="text-sm text-slate-200 mb-1"><strong>Claim Payout:</strong> ${payoutPair(std, odx)}</p>`}
+            ${p.noLoyalty ? `<p class="text-xs text-slate-400 mb-2">Loyalty bonus does not apply.</p>` : ""}
+            ${p.multipliers.length > 1 ? `
+            <div class="mb-3 mt-2">
               <p class="text-sm font-medium mb-1 text-slate-200">Cost (Xanax):</p>
               <div class="flex flex-wrap gap-2">
                 ${p.multipliers.map(m => {
@@ -434,14 +417,10 @@
                 }).join("")}
               </div>
             </div>
-            <div class="mt-auto space-y-2 text-sm">
-              ${p.maxDoses ? doseExtra : ""}
-              ${p.doseCap ? capExtra : ""}
-              ${p.isFullJump ? fullJumpExtra : p.tiers ? tierExtra : `
-                <p class="text-slate-200"><strong>Claim Payout:</strong> ${payoutPair(std, odx)}</p>
-              `}
-              <p class="text-xs text-slate-400">All payouts are sent in Xanax.</p>
-              <p class="text-sky-300 font-medium">Cost: ${cost} Xanax</p>
+            ` : ""}
+            ${p.tiers ? tierExtra : ""}
+            ${p.doseCap ? capExtra : ""}
+            <div class="mt-auto space-y-2 text-sm pt-2">
               <div class="bg-amber-900/40 border border-amber-700 rounded p-2 text-center">
                 <p class="text-xs text-amber-200">REQUIRED MESSAGE</p>
                 <p class="text-lg font-bold text-amber-300 font-mono">${p.message}</p>
