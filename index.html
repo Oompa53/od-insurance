@@ -22,6 +22,10 @@
       background: linear-gradient(to right, var(--sec-accent, #38bdf8), rgba(56, 189, 248, 0)); opacity: 0.55; }
     @media (min-width: 768px) { .store-section { padding: 1.75rem 2rem 2rem; } .store-section-title { font-size: 1.875rem; line-height: 2.25rem; } }
     .store-section:last-child { margin-bottom: 0; }
+    /* t146u: centre the policy cards inside each section panel; card widths match the old 3-column (lg) / 2-column (md) grid. */
+    .card[data-policy] { width: 100%; }
+    @media (min-width: 768px) { .card[data-policy] { width: calc(50% - 0.75rem); } }
+    @media (min-width: 1024px) { .card[data-policy] { width: calc(33.333% - 1rem); } }
     .btn { transition: all 0.15s; }
     .btn:hover { transform: translateY(-1px); }
   </style>
@@ -75,13 +79,6 @@
   </section>
 
   <section class="card rounded-xl p-6 mb-8">
-    <h2 class="text-2xl font-bold text-sky-400 mb-4">Your Policy History</h2>
-    <div id="policy-history">
-      <p class="text-slate-400">Validate your Limited API key to load history.</p>
-    </div>
-  </section>
-
-  <section class="card rounded-xl p-6 mb-8">
     <h2 class="text-2xl font-bold text-sky-400 mb-4">Key Rules</h2>
     <ul class="space-y-2 text-sm text-slate-200">
       <li>• You must purchase the policy <strong>before</strong> taking the drug. Coverage starts when the Xanax is received.</li>
@@ -91,6 +88,13 @@
       <li>• Payouts are sent within 8 hours (frequently within 2 hours).</li>
       <li>• We automatically detect overdoses through the Torn API and file claims for you. Manual filing is rarely needed, but you can submit the event below if required (within 24 hours).</li>
     </ul>
+  </section>
+
+  <section class="card rounded-xl p-6 mb-8">
+    <h2 class="text-2xl font-bold text-orange-400 mb-4">Your Policy History</h2>
+    <div id="policy-history">
+      <p class="text-slate-400">Validate your Limited API key to load history.</p>
+    </div>
   </section>
 
   <section class="card rounded-xl p-6 mb-8">
@@ -512,7 +516,7 @@
           <div class="store-section-head">
             <h2 id="sec-${s.id}" class="store-section-title">${s.title}</h2>
           </div>
-          <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-6 items-start">
+          <div class="flex flex-wrap justify-center items-start gap-6">
             ${s.ids.map(id => renderCard(policies.find(p => p.id === id))).join("")}
           </div>
         </section>
