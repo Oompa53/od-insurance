@@ -8,6 +8,9 @@
   <style>
     body { background: #0f1117; color: #e2e8f0; font-family: system-ui, sans-serif; }
     .card { background: #1f2937; border: 1px solid #374151; }
+    .card[data-selected="true"] { border-color: #38bdf8; box-shadow: 0 0 0 2px #38bdf8, 0 8px 24px rgba(14, 165, 233, 0.25); }
+    .card[data-policy][data-selected="false"] { cursor: pointer; }
+    .card[data-policy][data-selected="false"]:hover { border-color: #0ea5e9; }
     .btn { transition: all 0.15s; }
     .btn:hover { transform: translateY(-1px); }
   </style>
@@ -109,7 +112,7 @@
     <p id="sales-banner-text" class="text-sm text-amber-200 mt-1"></p>
   </div>
 
-  <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-6 mb-10" id="policy-cards"></div>
+  <div class="mb-10" id="policy-cards"></div>
 
   <div id="claimbot-api-box" class="mb-6 flex flex-col sm:flex-row gap-2 justify-center items-center">
     <input id="api-key-claimbot" type="password" placeholder="Enter your Limited Torn API key" aria-label="Enter your Limited Torn API key" class="px-4 py-2 rounded bg-slate-800 border border-slate-600 text-sm w-64 text-slate-100">
@@ -375,82 +378,99 @@
       return p.multipliers.includes(m) ? m : 1;
     }
 
-    function renderPolicies() {
+    // Storefront (t140u): cards grouped under four customer-objective sections. Nothing is selected on load; the cost
+    // pickers, the premium/payout summary, the REQUIRED MESSAGE box and the Send button only show on the one selected card.
+    const STOREFRONT_SECTIONS = [
+      { id: "single-dose", title: "Single Dose", ids: ["xanax1", "ecstasy"] },
+      { id: "stack-jump", title: "Stack / Jump", ids: ["stackcat", "fulljump"] },
+      { id: "weekly", title: "Weekly", ids: ["weekess", "weekprot"] },
+      { id: "monthly", title: "Monthly", ids: ["monthly"] }
+    ];
+    let selectedPolicyId = null;   // only one card is selected at a time; not saved between visits
+    const lowestTier = p => Math.min(...p.multipliers);
+
+    // Exact premium + payout for the chosen tier. Same data as registration: costOf() is what sendPremium() sends,
+    // the payouts are the card's own payout fields (checked against app.py by the tests).
+    function summaryHtml(p, mult) {
+      const std = p.standardPayout * mult, odx = p.odxPayout * mult;
+      let payout;
+      if (p.isFullJump) {
+        payout = `
+          <p class="text-sm text-slate-200 mb-1"><strong>Claim Payout:</strong></p>
+          <div class="text-xs text-slate-200 mt-1 space-y-1">
+            <p><strong>If you OD on Xanax:</strong> ${payoutPair(std, odx)}</p>
+            <p><strong>If you OD on Ecstasy:</strong> ${payoutPair(p.ecstasyPayout * mult, p.ecstasyOdxPayout * mult)}</p>
+          </div>`;
+      } else if (p.tiers) {
+        const nth = ["1st", "2nd", "3rd", "4th"];
+        payout = `
+          <div class="text-xs text-slate-200 mt-2 space-y-1">
+            <p><strong>Payout depends on which Xanax in your stack caused the OD:</strong></p>
+            ${p.tiers.map(([s, o], i) => `<p><strong>${nth[i]} Xanax:</strong> ${payoutPair(s * mult, o * mult)}</p>`).join("")}
+          </div>
+          ${p.tierRemarks && p.tierRemarks[mult] ? `<p class="text-xs text-sky-200 mt-2">${p.tierRemarks[mult]}</p>` : ""}`;
+      } else {
+        payout = `<p class="text-sm text-slate-200 mb-1"><strong>Claim Payout:</strong> ${payoutPair(std, odx)}</p>`;
+      }
+      return `
+        <div id="summary-${p.id}" class="rounded-lg border-2 border-sky-400 bg-sky-900/40 p-3 mt-3" aria-live="polite">
+          <p class="text-xs uppercase tracking-wide text-sky-300">Your selection</p>
+          <p class="text-lg font-bold text-white">Premium: ${costOf(p, mult)} Xanax</p>
+          ${payout}
+          ${p.noLoyalty ? "" : `<p class="text-xs text-slate-300 mt-2">Your loyalty bonus (if any) is added on top of each claim payout.</p>`}
+        </div>`;
+    }
+
+    function renderPolicies(focusId) {
       const container = document.getElementById("policy-cards");
-      container.innerHTML = policies.map(p => {
+      const isOwner = currentPlayerId === 4504627;
+      const buttonText = isOwner ? "Test Purchase" : (salesOpen ? "Send Xanax" : "Sales paused");
+      const buyDisabled = !salesOpen && !isOwner;  // owner's Test Purchase keeps working while paused
+
+      const renderCard = p => {
+        const selected = selectedPolicyId === p.id;
         const mult = multOf(p);
-
-        let std = p.standardPayout * mult;
-        let odx = p.odxPayout * mult;
-
+        // Premium row: the chosen tier once selected; before that "From <lowest>" for cards that have several tiers.
         const facts = getFacts(p, mult);
+        if (!selected && p.multipliers.length > 1) facts[0] = ["Premium", `From ${costOf(p, lowestTier(p))} Xanax`];
 
-        let fullJumpExtra = "";
-        if (p.isFullJump) {
-          const ecstasyStd = p.ecstasyPayout * mult;
-          const ecstasyOdx = p.ecstasyOdxPayout * mult;
-          fullJumpExtra = `
-            <p class="text-sm text-slate-200 mb-1"><strong>Claim Payout:</strong></p>
-            <div class="text-xs text-slate-300 mt-1 space-y-1 bg-slate-800/50 p-2 rounded">
-              <p><strong>If you OD on Xanax:</strong> ${payoutPair(std, odx)}</p>
-              <p><strong>If you OD on Ecstasy:</strong> ${payoutPair(ecstasyStd, ecstasyOdx)}</p>
-            </div>
-          `;
-        }
-
-        let tierExtra = "";
+        // Rules that always stay visible (they are not tier options).
+        let rulesNote = "";
         if (p.tiers) {
-          const nth = ["1st", "2nd", "3rd", "4th"];
-          tierExtra = `
-            <div class="text-xs text-slate-300 mt-1 space-y-1 bg-slate-800/50 p-2 rounded">
-              <p><strong>Payout depends on which Xanax in your stack caused the OD:</strong></p>
-              ${p.tiers.map(([s, o], i) => `<p><strong>${nth[i]} Xanax:</strong> ${payoutPair(s * mult, o * mult)}</p>`).join("")}
+          rulesNote = `
+            <div class="text-xs text-slate-300 mt-1 mb-2 space-y-1 bg-slate-800/50 p-2 rounded">
               <p>Coverage ends at the first claim or after 48 hours.</p>
               <p>Only the first four Xanax doses are covered.</p>
-            </div>
-            ${p.tierRemarks && p.tierRemarks[mult] ? `<p class="text-xs text-sky-200 mt-2">${p.tierRemarks[mult]}</p>` : ""}
-          `;
+            </div>`;
         }
-
-        let capExtra = "";
         if (p.doseCap) {
-          capExtra = `
-            <div class="text-xs text-slate-300 mt-1 space-y-1 bg-slate-800/50 p-2 rounded">
+          rulesNote = `
+            <div class="text-xs text-slate-300 mt-1 mb-2 space-y-1 bg-slate-800/50 p-2 rounded">
               <p><strong>Hard cap of ${p.doseCap} covered Xanax doses</strong> in total, including the ones that overdose you. An overdose after your ${p.doseCap}th dose is not covered.</p>
-            </div>
-          `;
+            </div>`;
         }
 
-        const isOwner = currentPlayerId === 4504627;
-        const buttonText = isOwner ? "Test Purchase" : (salesOpen ? "Send Xanax" : "Sales paused");
-        const buyDisabled = !salesOpen && !isOwner;  // owner's Test Purchase keeps working while paused
+        const toggle = `
+            <button type="button" id="select-${p.id}" onclick="togglePolicy('${p.id}')" aria-expanded="${selected}" ${selected ? `aria-controls="panel-${p.id}"` : ""} aria-label="${selected ? "Close" : "Select"} ${p.name}"
+              class="w-full mt-2 font-bold py-2 rounded ${selected ? "border border-sky-400 text-sky-200 hover:bg-slate-700" : "bg-sky-600 hover:bg-sky-500 text-white btn"}">${selected ? "Close" : "Select"}</button>`;
 
-        return `
-          <div class="card rounded-xl p-5 flex flex-col">
-            <h3 class="text-xl font-bold text-sky-300">${p.name}</h3>
-            ${p.tagline ? `<p class="mt-2"><span class="inline-block text-xs font-semibold px-2 py-0.5 rounded-full bg-sky-900/50 border border-sky-600 text-sky-200">${p.tagline}</span></p>` : ""}
-            ${p.idealFor ? `<p class="text-xs text-slate-300 italic mt-1 mb-1">${p.idealFor}</p>` : ""}
-            <dl class="text-xs bg-slate-800/50 rounded p-2 mt-2 mb-3 space-y-1">
-              ${facts.map(([k, v]) => `<div class="flex justify-between gap-3"><dt class="text-slate-400 shrink-0">${k}</dt><dd class="text-slate-100 text-right">${v}</dd></div>`).join("")}
-            </dl>
-            ${p.isFullJump ? fullJumpExtra : p.tiers ? "" : `<p class="text-sm text-slate-200 mb-1"><strong>Claim Payout:</strong> ${payoutPair(std, odx)}</p>`}
-            ${p.noLoyalty ? `<p class="text-xs text-slate-400 mb-2">Loyalty bonus does not apply.</p>` : ""}
+        const panel = !selected ? "" : `
+          <div id="panel-${p.id}" class="mt-2">
             ${p.multipliers.length > 1 ? `
-            <div class="mb-3 mt-2">
+            <div class="mb-1 mt-1">
               <p class="text-sm font-medium mb-1 text-slate-200">Cost (Xanax):</p>
               <div class="flex flex-wrap gap-2">
                 ${p.multipliers.map(m => {
                   const c = costOf(p, m);
                   return `
-                    <button onclick="selectMultiplier('${p.id}', ${m})" class="px-3 py-1 rounded border text-sm ${mult === m ? 'bg-sky-600 text-white border-sky-600' : 'border-slate-500 text-slate-200'}">${c}</button>
+                    <button type="button" id="tier-${p.id}-${m}" onclick="selectMultiplier('${p.id}', ${m})" aria-pressed="${mult === m}" class="px-3 py-1 rounded border text-sm ${mult === m ? 'bg-sky-600 text-white border-sky-600' : 'border-slate-500 text-slate-200'}">${c}</button>
                   `;
                 }).join("")}
               </div>
             </div>
             ` : ""}
-            ${p.tiers ? tierExtra : ""}
-            ${p.doseCap ? capExtra : ""}
-            <div class="mt-auto space-y-2 text-sm pt-2">
+            ${summaryHtml(p, mult)}
+            <div class="space-y-2 text-sm pt-3">
               <div class="bg-amber-900/40 border border-amber-700 rounded p-2 text-center">
                 <p class="text-xs text-amber-200">REQUIRED MESSAGE</p>
                 <p class="text-lg font-bold text-amber-300 font-mono">${p.message}</p>
@@ -458,15 +478,66 @@
               <button onclick="sendPremium('${p.id}')" ${buyDisabled ? "disabled" : ""} class="w-full mt-2 ${buyDisabled ? 'bg-slate-600 text-slate-300 cursor-not-allowed opacity-60' : 'bg-sky-600 hover:bg-sky-500 text-white btn'} font-bold py-2 rounded">${buttonText}</button>
               ${currentPlayerId ? "" : `<p class="text-xs text-slate-400 text-center">Must validate Limited API to send Xanax</p>`}
             </div>
+          </div>`;
+
+        return `
+          <div class="card rounded-xl p-5 flex flex-col" data-policy="${p.id}" data-selected="${selected}" onclick="cardClick(event, '${p.id}')">
+            <h3 class="text-xl font-bold text-sky-300">${p.name}</h3>
+            ${p.tagline ? `<p class="mt-2"><span class="inline-block text-xs font-semibold px-2 py-0.5 rounded-full bg-sky-900/50 border border-sky-600 text-sky-200">${p.tagline}</span></p>` : ""}
+            ${p.idealFor ? `<p class="text-xs text-slate-300 italic mt-1 mb-1">${p.idealFor}</p>` : ""}
+            <dl class="text-xs bg-slate-800/50 rounded p-2 mt-2 mb-3 space-y-1">
+              ${facts.map(([k, v]) => `<div class="flex justify-between gap-3"><dt class="text-slate-400 shrink-0">${k}</dt><dd class="text-slate-100 text-right">${v}</dd></div>`).join("")}
+            </dl>
+            ${p.noLoyalty ? `<p class="text-xs text-slate-400 mb-2">Loyalty bonus does not apply.</p>` : ""}
+            ${rulesNote}
+            ${toggle}
+            ${panel}
           </div>
         `;
-      }).join("");
+      };
+
+      container.innerHTML = STOREFRONT_SECTIONS.map(s => `
+        <section class="mb-8" aria-labelledby="sec-${s.id}">
+          <h2 id="sec-${s.id}" class="text-2xl font-bold text-sky-400 mb-4">${s.title}</h2>
+          <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-6 items-start">
+            ${s.ids.map(id => renderCard(policies.find(p => p.id === id))).join("")}
+          </div>
+        </section>
+      `).join("");
+
+      if (focusId) {  // a re-render replaces the buttons; put keyboard focus back where it was
+        const el = document.getElementById(focusId);
+        if (el && el.focus) el.focus();
+      }
+    }
+
+    function chooseTier(id, mult) {
+      selectedMultipliers[id] = mult;
+      localStorage.setItem("selectedMultipliers", JSON.stringify(selectedMultipliers));
     }
 
     function selectMultiplier(id, mult) {
-      selectedMultipliers[id] = mult;
-      localStorage.setItem("selectedMultipliers", JSON.stringify(selectedMultipliers));
-      renderPolicies();
+      chooseTier(id, mult);
+      renderPolicies(`tier-${id}-${mult}`);
+    }
+
+    // Select / Close button (keyboard and screen readers): opens this card and closes any other; pressing it on the open card closes it.
+    function togglePolicy(id) {
+      if (selectedPolicyId === id) {
+        selectedPolicyId = null;
+      } else {
+        selectedPolicyId = id;
+        const p = policies.find(x => x.id === id);
+        chooseTier(id, lowestTier(p));   // a newly selected card always starts at its lowest tier (1x)
+      }
+      renderPolicies(`select-${id}`);
+    }
+
+    // Clicking / tapping anywhere on a closed card selects it (buttons and links inside keep their own action).
+    function cardClick(ev, id) {
+      if (selectedPolicyId === id) return;
+      if (ev.target.closest && ev.target.closest("button, a, input, select, textarea")) return;
+      togglePolicy(id);
     }
 
     async function loadSalesStatus() {
