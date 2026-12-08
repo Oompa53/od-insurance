@@ -11,6 +11,17 @@
     .card[data-selected="true"] { border-color: #38bdf8; box-shadow: 0 0 0 2px #38bdf8, 0 8px 24px rgba(14, 165, 233, 0.25); }
     .card[data-policy][data-selected="false"] { cursor: pointer; }
     .card[data-policy][data-selected="false"]:hover { border-color: #0ea5e9; }
+    /* t144u: each objective section is its own panel, lighter than the page (#0f1117), darker than the cards (#1f2937). */
+    .store-section { background: #151a23; border: 1px solid #2b3444; border-radius: 1rem; padding: 1.25rem; margin-bottom: 3rem; }
+    @media (min-width: 640px) { .store-section { margin-bottom: 3.5rem; } }
+    .store-section-title { font-size: 1.5rem; line-height: 2rem; font-weight: 700; color: #38bdf8; }
+    .store-section-head { display: flex; align-items: center; gap: 0.75rem; margin-bottom: 1.25rem; padding-bottom: 0.75rem;
+      border-bottom: 1px solid #2b3444; }
+    .store-section-head::before { content: ""; width: 5px; height: 1.75rem; border-radius: 3px; background: var(--sec-accent, #38bdf8); }
+    .store-section-head::after { content: ""; flex: 1; height: 2px; border-radius: 1px;
+      background: linear-gradient(to right, var(--sec-accent, #38bdf8), rgba(56, 189, 248, 0)); opacity: 0.55; }
+    @media (min-width: 768px) { .store-section { padding: 1.75rem 2rem 2rem; } .store-section-title { font-size: 1.875rem; line-height: 2.25rem; } }
+    .store-section:last-child { margin-bottom: 0; }
     .btn { transition: all 0.15s; }
     .btn:hover { transform: translateY(-1px); }
   </style>
@@ -497,8 +508,10 @@
       };
 
       container.innerHTML = STOREFRONT_SECTIONS.map(s => `
-        <section class="mb-8" aria-labelledby="sec-${s.id}">
-          <h2 id="sec-${s.id}" class="text-2xl font-bold text-sky-400 mb-4">${s.title}</h2>
+        <section class="store-section" aria-labelledby="sec-${s.id}">
+          <div class="store-section-head">
+            <h2 id="sec-${s.id}" class="store-section-title">${s.title}</h2>
+          </div>
           <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-6 items-start">
             ${s.ids.map(id => renderCard(policies.find(p => p.id === id))).join("")}
           </div>
