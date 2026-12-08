@@ -95,7 +95,7 @@
           <li>• <strong>Gold:</strong> 50+ Xanax → +2 Xanax per claim (not Xanax 1 Dose or Ecstasy)</li>
         </ul>
         <p class="text-xs text-slate-400 mt-1">Only completed policies with no claims count (coverage period ended or doses used up). Active, replaced, cancelled or refunded, and unpaid policies do not count.</p>
-        <p id="loyalty-text" class="mt-2 text-orange-400 font-medium">Your Loyalty Bonus: Validate your Limited API key to check your status.</p>
+        <p id="loyalty-text" class="mt-2 text-orange-400 font-medium"><span id="loyalty-head">Your Loyalty Bonus:</span><br><span id="loyalty-body">Validate your Limited API key to check your status.</span></p>
         <div id="bonus-api-box" class="mt-4 flex flex-col sm:flex-row gap-2 justify-center items-center">
           <input id="api-key-bonus" type="password" placeholder="Enter your Limited Torn API key" aria-label="Enter your Limited Torn API key" class="px-4 py-2 rounded bg-slate-800 border border-slate-600 text-sm w-64 text-slate-100">
           <button onclick="validateApi('api-key-bonus')" class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-2 px-4 rounded btn">Validate API</button>
@@ -607,6 +607,16 @@
       if (active.some(p => String(p.id) === previous)) select.value = previous;
     }
 
+    // Loyalty status line, shown on two lines: `head` ("Your Loyalty Bonus: <Tier> tier.") then a <br> then `rest`.
+    // Text is set with textContent only, so API data is never parsed as HTML.
+    function setLoyaltyLines(head, rest) {
+      const el = document.getElementById("loyalty-text");
+      if (!el) return;
+      const h = document.createElement("span"); h.id = "loyalty-head"; h.textContent = head;
+      const b = document.createElement("span"); b.id = "loyalty-body"; b.textContent = rest;
+      el.replaceChildren(h, document.createElement("br"), b);
+    }
+
     async function loadLoyalty() {
       if (!currentPlayerId) return;
       try {
@@ -617,17 +627,18 @@
         // Bonus per claim of each tier, from the API's tier list (fallback: Silver +1, Gold +2).
         const tierBonus = { Silver: 1, Gold: 2 };
         (Array.isArray(data.tiers) ? data.tiers : []).forEach(t => { if (t && t.name) tierBonus[t.name] = t.bonus_xanax || 0; });
-        let line = `Your Loyalty Bonus: ${tier} tier. You have ${earned} Xanax of qualifying premium from the last 90 days, so `;
+        const head = `Your Loyalty Bonus: ${tier} tier.`;
+        let line = `You have ${earned} Xanax of qualifying premium from the last 90 days, so `;
         line += data.bonus_xanax > 0 ? `you get +${data.bonus_xanax} Xanax per claim.` : "no bonus yet.";
         if (data.next_tier) {
           const nb = tierBonus[data.next_tier];
-          line += ` ${data.next_tier_needs - earned} more Xanax gets you to ${data.next_tier}` + (nb > 0 ? ` (+${nb} Xanax per claim).` : ".");
+          line += ` Spending ${data.next_tier_needs - earned} more Xanax gets you to ${data.next_tier}` + (nb > 0 ? ` (+${nb} Xanax per claim).` : ".");
         } else if (tier !== "Base") {
           line += " You're at the top tier.";
         }
-        document.getElementById("loyalty-text").textContent = line;
+        setLoyaltyLines(head, line);
       } catch (e) {
-        document.getElementById("loyalty-text").textContent = "Your Loyalty Bonus: Could not load your loyalty status. Validate your Limited API key to check your status.";
+        setLoyaltyLines("Your Loyalty Bonus:", "Could not load your loyalty status. Validate your Limited API key to check your status.");
       }
     }
 
