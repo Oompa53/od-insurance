@@ -385,8 +385,6 @@
         if (p.maxDoses) {
           doseExtra = `
             <div class="text-xs text-slate-300 mt-1 space-y-1 bg-slate-800/50 p-2 rounded">
-              <p><strong>Choose your cost (the amount you send sets the multiplier):</strong></p>
-              ${p.multipliers.map(m => `<p>${p.premiumBase * m} Xanax (${m}x): ${payoutPair(p.standardPayout * m, p.odxPayout * m)} per claim</p>`).join("")}
               <p><strong>Max 1 claim:</strong> the policy ends after your claim.</p>
               <p><strong>Expires:</strong> 7 days after the Xanax is received.</p>
               <p><strong>Max ${p.maxDoses} Xanax doses</strong> in total during coverage, including the ones that overdose you. More than ${p.maxDoses} sends the claim to manual review.</p>
@@ -399,8 +397,6 @@
         if (p.doseCap) {
           capExtra = `
             <div class="text-xs text-slate-300 mt-1 space-y-1 bg-slate-800/50 p-2 rounded">
-              <p><strong>Choose your cost (the amount you send sets the multiplier):</strong></p>
-              ${p.multipliers.map(m => `<p>${p.premiumBase * m} Xanax (${m}x): ${payoutPair(p.standardPayout * m, p.odxPayout * m)} per claim</p>`).join("")}
               <p><strong>Max ${p.maxClaims} claims</strong> per policy purchased.</p>
               <p><strong>Hard cap of ${p.doseCap} covered Xanax doses</strong> in total, including the ones that overdose you (${p.doseCap} at every cost). An overdose after your ${p.doseCap}th dose is not covered.</p>
               <p><strong>Coverage ends at the earliest of:</strong> 30 days, ${p.doseCap} Xanax doses taken, or ${p.maxClaims} claims paid.</p>
