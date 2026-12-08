@@ -76,7 +76,6 @@
       <li>• <strong>Standard vs ODX:</strong> every card shows two payouts per claim. <strong>Standard</strong> is the payout for players without the Overdose X perk. <strong>ODX</strong> is the higher payout for players with the verified Overdose X faction perk. Both amounts are in Xanax, and the loyalty bonus (where it applies) is added on top.</li>
       <li>• Payouts are sent within 8 hours (frequently within 2 hours).</li>
       <li>• We automatically detect overdoses through the Torn API and file claims for you. Manual filing is rarely needed, but you can submit the event below if required (within 24 hours).</li>
-      <li>• If you already have a longer policy, buying a shorter one for the same drug will not replace it.</li>
     </ul>
   </section>
 
@@ -247,7 +246,7 @@
       (/^https?:$/.test(location.protocol) ? location.origin : "http://localhost:5000")).replace(/\/+$/, "");
 
     const policies = [
-      { id: "xanax1", name: "Xanax 1 Dose", premiumBase: 1, standardPayout: 33, odxPayout: 39, duration: "1 hour, 1 dose of Xanax only", message: "OD XANAX1", maxClaims: 1, noLoyalty: true, multipliers: [1,2,3,4,5], idealFor: "Big protection for a small premium. Insure your next Xanax dose for just 1 Xanax and receive up to 39 Xanax if you overdose, helping you recover your losses and get back to training sooner." },
+      { id: "xanax1", name: "Xanax 1 Dose", premiumBase: 1, standardPayout: 33, odxPayout: 39, duration: "1 hour, 1 dose of Xanax only", message: "OD XANAX1", maxClaims: 1, noLoyalty: true, multipliers: [1,2,3,4,5], tagline: "One Dose. Small Premium. Big Protection.", idealFor: "Big protection for a small premium. Insure your next Xanax dose for just 1 Xanax and receive up to 39 Xanax if you overdose, helping you recover your losses and get back to training sooner." },
       { id: "ecstasy", name: "Ecstasy", premiumBase: 1, standardPayout: 20, odxPayout: 26, duration: "2 hours, Ecstasy only (max 1 claim per policy purchased)", message: "OD ECSTASY", maxClaims: null, noLoyalty: true, multipliers: [1,2,3,4,5], tagline: "Protect Your Final Jump", idealFor: "Don't let an Ecstasy overdose derail your training investment." },
       { id: "stackcat", name: "Catastrophic Stack Protection", premiumBase: 3, standardPayout: 45, odxPayout: 65, tiers: [[5,7],[10,14],[20,28],[45,65]], duration: "48 hours", message: "OD STACKCAT", maxClaims: 1, multipliers: [1], tagline: "The Bigger Your Stack, the Greater Your Protection.", idealFor: "Protect your growing energy investment with progressive overdose coverage that increases with each Xanax dose." },
       { id: "weekprot", name: "Weekly Premium", premiumBase: 18, standardPayout: 30, odxPayout: 35, duration: "7 days, Xanax only", message: "OD WEEK", maxClaims: 1, maxDoses: 21, multipliers: [1,2,3], tagline: "Higher individual payout", idealFor: "Ideal for ranked wars, intensive training periods and players who prefer larger compensation for their first overdose." },
