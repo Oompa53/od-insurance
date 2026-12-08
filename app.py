@@ -53,7 +53,11 @@ def _week_tier(base, message):
 
 POLICIES = {
     "ecstasy":  {"base": 1,  "mults": [1, 2, 3, 4, 5], "hours": 2,   "message": "OD ECSTASY",  "max_claims": 1},
-    "vicodin":  {"base": 1,  "mults": [1, 2],          "hours": 2,   "message": "OD VICODIN",  "max_claims": 1},
+    # Retired: the Vicodin policy is no longer sold or matched (OD VICODIN payments go to unmatched for refund).
+    # Kept so existing Vicodin rows still display and claim under their original terms (2 hours, Vicodin only,
+    # 1 claim, 30/38 x mult).
+    "vicodin":  {"base": 1,  "mults": [1, 2],          "hours": 2,   "message": "OD VICODIN",  "max_claims": 1,
+                 "retired": True},
     # Retired: the LSD policy is no longer sold or matched (OD LSD payments go to unmatched for refund). Kept so
     # existing LSD rows still display and claim under their original terms (2 hours, LSD only, 1 claim, 12/16 x mult).
     "lsd":      {"base": 1,  "mults": [1, 2],          "hours": 2,   "message": "OD LSD",      "max_claims": 1,
