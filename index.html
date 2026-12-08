@@ -77,7 +77,7 @@
       <li>• We automatically detect overdoses through the Torn API and file claims for you. Manual filing is rarely needed, but you can submit the event below if required (within 24 hours).</li>
       <li>• If you already have a longer policy, buying a shorter one for the same drug will not replace it.</li>
       <li>• Full Happy Jump is only available if you have no other Xanax policy active.</li>
-      <li>• Xanax 1 Dose: covers 1 Xanax dose only for 1 hour, maximum 1 claim, fixed payout (no loyalty bonus). Taking more than 1 Xanax during coverage sends the claim to manual review.</li>
+      <li>• Xanax 1 Dose: covers 1 Xanax dose only for 1 hour, maximum 1 claim, fixed payout (1 Xanax premium only, no multipliers; no loyalty bonus). Taking more than 1 Xanax during coverage sends the claim to manual review.</li>
       <li>• Catastrophic Stack Protection (48 hours): maximum 1 claim per policy purchased; coverage ends at the first claim. The payout tier is the Xanax that caused the OD (1st to 4th) counted from when coverage started.</li>
       <li>• Weekly First-Overdose Protection (7 days, message OD WEEK): choose 10, 20 or 30 Xanax (1x, 2x or 3x; payout per claim is multiplied the same way as Ecstasy). Any other amount is not accepted. Maximum 1 claim per policy purchased; coverage ends after the claim or after 7 days. Xanax only, and no more than 21 Xanax doses in total during coverage, including the doses that overdose you. Each overdose is claimed against only one of your policies. Buying it again replaces your earlier Weekly First-Overdose Protection. Policies bought before this change allow a maximum of 2 claims and keep that term.</li>
       <li>• The Vicodin policy is no longer sold. Policies already purchased keep their original terms (2 hours, Vicodin only, maximum 1 claim per policy purchased).</li>
@@ -407,7 +407,12 @@
             <h3 class="text-xl font-bold text-sky-300">${p.name}</h3>
             <p class="text-sm text-slate-300 mb-1">Coverage: ${p.duration}${maxText}</p>
             <p class="text-xs text-sky-200 mb-3">${example}</p>
-            <div class="mb-4">
+              ${p.noLoyalty ? `
+            <div class="text-xs text-slate-300 mt-1 space-y-1 bg-slate-800/50 p-2 rounded">
+              <p><strong>Fixed payout:</strong> 1 Xanax premium only (no multipliers); loyalty bonus does not apply.</p>
+            </div>
+              ` : ""}
+            ${p.noLoyalty ? "" : `<div class="mb-4">
               <p class="text-sm font-medium mb-1 text-slate-200">Cost (Xanax):</p>
               <div class="flex flex-wrap gap-2">
                 ${p.multipliers.map(m => {
@@ -417,14 +422,13 @@
                   `;
                 }).join("")}
               </div>
-            </div>
+            </div>`}
             <div class="mt-auto space-y-2 text-sm">
               ${p.maxDoses ? doseExtra : ""}
               ${p.isFullJump ? fullJumpExtra : p.tiers ? tierExtra : `
                 <p class="text-slate-200"><strong>Claim Payout (Standard):</strong> ${std} Xanax</p>
                 <p class="text-slate-200"><strong>Claim Payout (Overdose X):</strong> ${odx} Xanax</p>
               `}
-              ${p.noLoyalty ? `<p class="text-xs text-slate-300">Fixed payout: loyalty bonus does not apply.</p>` : ""}
               <p class="text-xs text-slate-400">All payouts are sent in Xanax.</p>
               <p class="text-sky-300 font-medium">Cost: ${cost} Xanax</p>
               <div class="bg-amber-900/40 border border-amber-700 rounded p-2 text-center">
