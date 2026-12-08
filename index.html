@@ -96,6 +96,10 @@
         </ul>
         <p class="text-xs text-slate-400 mt-1">Only completed policies with no claims count (coverage period ended or doses used up). Active, replaced, cancelled or refunded, and unpaid policies do not count.</p>
         <p id="loyalty-text" class="mt-2 text-orange-400 font-medium">Your Loyalty Bonus: Validate your Limited API key to check your status.</p>
+        <div id="bonus-api-box" class="mt-4 flex flex-col sm:flex-row gap-2 justify-center items-center">
+          <input id="api-key-bonus" type="password" placeholder="Enter your Limited Torn API key" aria-label="Enter your Limited Torn API key" class="px-4 py-2 rounded bg-slate-800 border border-slate-600 text-sm w-64 text-slate-100">
+          <button onclick="validateApi('api-key-bonus')" class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-2 px-4 rounded btn">Validate API</button>
+        </div>
       </div>
     </div>
   </section>
@@ -107,10 +111,15 @@
 
   <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-6 mb-10" id="policy-cards"></div>
 
+  <div id="claimbot-api-box" class="mb-6 flex flex-col sm:flex-row gap-2 justify-center items-center">
+    <input id="api-key-claimbot" type="password" placeholder="Enter your Limited Torn API key" aria-label="Enter your Limited Torn API key" class="px-4 py-2 rounded bg-slate-800 border border-slate-600 text-sm w-64 text-slate-100">
+    <button onclick="validateApi('api-key-claimbot')" class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-2 px-4 rounded btn">Validate API</button>
+  </div>
+
   <section class="card rounded-xl p-6 mb-8">
     <h2 class="text-2xl font-bold text-sky-400 mb-4">Claim Bot</h2>
     <p class="mb-4 text-sm text-slate-200">File a claim manually if auto-claim did not trigger. Paste your overdose event log below.<br>
-    <strong>Please wait at least 5 minutes from the time of your OD to submit a claim manually.</strong></p>
+    <strong>Please wait at least 15 minutes from the time of your OD to submit a claim manually.</strong></p>
     <select id="claim-policy" class="w-full bg-slate-800 border border-slate-600 rounded p-3 text-sm mb-4 text-slate-100">
       <option value="">Validate your Limited API key to load your active policies</option>
     </select>
@@ -484,8 +493,27 @@
       loadSalesStatus();
     }
 
-    async function validateApi() {
-      const key = document.getElementById("api-key")?.value?.trim();
+    // All three API key boxes (header, under Customer Bonuses, above Claim Bot) share one page session.
+    const API_KEY_INPUT_IDS = ["api-key", "api-key-bonus", "api-key-claimbot"];
+    function syncApiKeyInputs(source) {
+      API_KEY_INPUT_IDS.forEach(id => {
+        const el = document.getElementById(id);
+        if (el && el !== source && el.value !== source.value) el.value = source.value;
+      });
+    }
+    function bindApiKeySync() {
+      API_KEY_INPUT_IDS.forEach(id => {
+        const el = document.getElementById(id);
+        if (el && !el.dataset.syncBound) {
+          el.dataset.syncBound = "1";
+          el.addEventListener("input", () => syncApiKeyInputs(el));
+        }
+      });
+    }
+    async function validateApi(inputId) {
+      const source = (typeof inputId === "string" && document.getElementById(inputId)) || document.getElementById("api-key");
+      if (source) syncApiKeyInputs(source);
+      const key = source?.value?.trim();
       if (!key || key.length < 10) {
         alert("Please enter a valid Limited Torn API key.");
         return;
@@ -1122,6 +1150,7 @@
       <button onclick="validateApi()" class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-2 px-4 rounded btn">Validate API</button>
     `;
     header.appendChild(apiDiv);
+    bindApiKeySync();
 
     const ownerDiv = document.createElement("div");
     ownerDiv.id = "owner-controls";
