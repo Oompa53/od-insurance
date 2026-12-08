@@ -43,10 +43,20 @@ from flask import Flask, Response, jsonify, request, send_from_directory
 # Server-side policy config, mirroring `const policies` in index.html.
 # Keys are the page's policy ids. Cost in Xanax = base * multiplier.
 # Client-sent duration/max_claims are ignored; these values are authoritative.
+def _week_tier(base, message):
+    """Weekly First-Overdose Protection tier: fixed premium, 2 claims, 7 days, at most 21 Xanax doses over the
+    whole policy (more -> needs_review), fixed payout per claim (see PAYOUTS), loyalty and Overdose X apply."""
+    return {"base": base, "mults": [1], "hours": 168, "message": message, "max_claims": 2,
+            "max_doses": 21, "fixed_payout": True}
+
+
 POLICIES = {
     "ecstasy":  {"base": 1,  "mults": [1, 2, 3, 4, 5], "hours": 2,   "message": "OD ECSTASY",  "max_claims": 1},
     "vicodin":  {"base": 1,  "mults": [1, 2],          "hours": 2,   "message": "OD VICODIN",  "max_claims": 1},
-    "lsd":      {"base": 1,  "mults": [1, 2],          "hours": 2,   "message": "OD LSD",      "max_claims": 1},
+    # Retired: the LSD policy is no longer sold or matched (OD LSD payments go to unmatched for refund). Kept so
+    # existing LSD rows still display and claim under their original terms (2 hours, LSD only, 1 claim, 12/16 x mult).
+    "lsd":      {"base": 1,  "mults": [1, 2],          "hours": 2,   "message": "OD LSD",      "max_claims": 1,
+                 "retired": True},
     # Xanax 1 Dose: fixed 1 Xanax premium, fixed 33/39 payout (no multiplier scaling), no loyalty bonus,
     # and at most 1 Xanax dose may be taken during coverage (more -> claim goes to needs_review).
     "xanax1":   {"base": 1,  "mults": [1],             "hours": 1,   "message": "OD XANAX1",   "max_claims": 1,
@@ -65,14 +75,15 @@ POLICIES = {
     # original terms (2 claims, 16/20 x multiplier).
     "weekly":   {"base": 10, "mults": [1, 2, 3],       "hours": 168, "message": "OD WEEKLY",   "max_claims": 2,
                  "retired": True},
-    # Weekly First-Overdose Protection: fixed 10 Xanax premium, fixed 30/35 payout per claim, 2 claims (the
-    # policy is "claimed" after the 2nd), and at most 21 Xanax doses over the whole 7 days (more -> needs_review).
-    # Rows sold before the 2-claim version (max_claims = 1) keep their 16/20 payout: see LEGACY_PAYOUTS.
-    "week1":    {"base": 10, "mults": [1],             "hours": 168, "message": "OD WEEK1",    "max_claims": 2,
-                 "max_doses": 21, "fixed_payout": True},
+    # Weekly First-Overdose Protection tiers (10 / 20 / 30 Xanax premium; payouts 30/35, 60/70, 90/105 per claim).
+    # The policy is "claimed" after the 2nd claim. Rows sold before the 2-claim week1 (max_claims = 1) keep
+    # their 16/20 payout: see LEGACY_PAYOUTS.
+    "week1":    _week_tier(10, "OD WEEK1"),
+    "week2":    _week_tier(20, "OD WEEK2"),
+    "week3":    _week_tier(30, "OD WEEK3"),
     "monthly":  {"base": 40, "mults": [1, 2],          "hours": 720, "message": "OD MONTHLY",  "max_claims": 4},
 }
-XANAX_TYPES = {"xanax1", "stack48", "stackcat", "fulljump", "week1", "weekly", "monthly"}  # policies covering Xanax
+XANAX_TYPES = {"xanax1", "stack48", "stackcat", "fulljump", "week1", "week2", "week3", "weekly", "monthly"}  # policies covering Xanax
 SELLABLE_TYPES = [pid for pid, cfg in POLICIES.items() if not cfg.get("retired")]
 MESSAGE_TO_TYPE = {cfg["message"]: pid for pid, cfg in POLICIES.items() if not cfg.get("retired")}
 RETIRED_MESSAGES = {cfg["message"]: pid for pid, cfg in POLICIES.items() if cfg.get("retired")}
@@ -80,7 +91,7 @@ RETIRED_MESSAGES = {cfg["message"]: pid for pid, cfg in POLICIES.items() if cfg.
 # Payouts per 1x multiplier, (Standard, Overdose X) - mirror standardPayout/odxPayout in index.html.
 PAYOUTS = {
     "ecstasy": (20, 26), "vicodin": (30, 38), "lsd": (12, 16), "stack48": (11, 14),
-    "fulljump": (7, 9), "weekly": (16, 20), "monthly": (16, 20), "xanax1": (33, 39), "week1": (30, 35),
+    "fulljump": (7, 9), "weekly": (16, 20), "monthly": (16, 20), "xanax1": (33, 39), "week1": (30, 35), "week2": (60, 70), "week3": (90, 105),
     "stackcat": (45, 65),  # top tier only (shown as "up to" on the card); claims use STACKCAT_TIERS
 }
 # Per-row terms for policies whose terms changed after some were sold. Each policy row stores its own
@@ -95,7 +106,7 @@ FULLJUMP_ECSTASY_PAYOUT = (20, 24)  # ecstasyPayout / ecstasyOdxPayout in index.
 # Which drug overdoses each policy covers.
 POLICY_DRUGS = {
     "ecstasy": {"ecstasy"}, "vicodin": {"vicodin"}, "lsd": {"lsd"},
-    "xanax1": {"xanax"}, "stack48": {"xanax"}, "stackcat": {"xanax"}, "week1": {"xanax"}, "weekly": {"xanax"}, "monthly": {"xanax"}, "fulljump": {"xanax", "ecstasy"},
+    "xanax1": {"xanax"}, "stack48": {"xanax"}, "stackcat": {"xanax"}, "week1": {"xanax"}, "week2": {"xanax"}, "week3": {"xanax"}, "weekly": {"xanax"}, "monthly": {"xanax"}, "fulljump": {"xanax", "ecstasy"},
 }
 DRUGS = ("xanax", "ecstasy", "lsd", "vicodin")
 CLAIM_DRUGS = DRUGS + ("other",)
@@ -1142,6 +1153,24 @@ def find_matching_auto_claim(conn, policy_id, parsed, now):
     # no timestamp: only link an auto claim that has not already been acknowledged
     recents = [r for r in rows if r["manual_ack"] == 0 and r["created_at"] >= now - CLAIM_GRACE - 3600]
     return recents[0] if recents else None
+
+
+def find_claim_on_other_policy(conn, policy, parsed):
+    """A claim for the same overdose already filed against ANOTHER policy of the same player (so one overdose
+    is never paid twice when several policies overlap, e.g. several Weekly First-Overdose Protection tiers)."""
+    t = parsed.get("od_time") if parsed else None
+    if not t:
+        return None
+    rows = conn.execute("""SELECT * FROM claims WHERE player_id = ? AND policy_id != ? AND status != 'rejected'
+                           AND (od_time IS NOT NULL OR window_start IS NOT NULL) ORDER BY id""",
+                        (policy["player_id"], policy["id"])).fetchall()
+    for r in rows:
+        lo, hi = r["window_start"], r["od_time"]
+        if hi and abs(hi - t) <= CLAIM_CLOCK_SLACK:
+            return r
+        if lo is not None and hi is not None and lo - CLAIM_CLOCK_SLACK <= t <= hi + CLAIM_CLOCK_SLACK:
+            return r
+    return None
 
 
 def _sender_clause(p):
@@ -3079,6 +3108,10 @@ def file_manual_claim(conn, policy, event_text, now, stats=None, fetch_error=Non
         return ("already", auto["id"],
                 f"Claim #{auto['id']} for this overdose was already filed automatically. "
                 "Payouts are sent within 8 hours.")
+    other = find_claim_on_other_policy(conn, policy, parsed)
+    if other:
+        return ("error", f"This overdose already has claim #{other['id']} on another of your policies "
+                "(one overdose is only paid once).", 409)
     ok, problem = assess_manual_claim(policy, parsed, now)
     if not ok:
         return "error", problem, 409
