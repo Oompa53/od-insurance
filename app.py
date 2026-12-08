@@ -80,8 +80,11 @@ POLICIES = {
     # Only the first four Xanax doses are covered (t127u): new rows store dose_cap 4, so coverage ends once 4 Xanax have
     # been taken and an overdose on the 5th+ dose is not covered (same dose-cap code path as Monthly Flex / Weekly).
     # Rows sold before keep dose_cap 0 (a 5th+ dose still goes to owner review, as before).
-    "stackcat": {"base": 3,  "mults": [1],             "hours": 48,  "message": "OD STACKCAT", "max_claims": 1,
-                 "fixed_payout": True, "tiers": "stackcat", "dose_cap": 4},
+    # Two tiers (t128u): 1x = 4 Xanax, 2x = 7 Xanax (not a multiple of 4, so the premiums are listed per multiplier in
+    # "premiums"). Payout ladder = STACKCAT_TIERS x the row's stored multiplier. Rows sold at the earlier 3 Xanax (and
+    # pending 3-Xanax rows) keep premium 3 and their stored multiplier 1, i.e. the 1x ladder, unchanged.
+    "stackcat": {"base": 4,  "mults": [1, 2],          "hours": 48,  "message": "OD STACKCAT", "max_claims": 1,
+                 "tiers": "stackcat", "dose_cap": 4, "premiums": {1: 4, 2: 7}},
     "fulljump": {"base": 2,  "mults": [1, 2, 3, 4],    "hours": 72,  "message": "OD FULL",     "max_claims": 1},
     # Retired: the 7-day Xanax policy is no longer sold or matched (OD WEEKLY payments go to unmatched for
     # refund). Kept so existing weekly rows still display, follow the stacking rules and claim under their
@@ -126,7 +129,7 @@ RETIRED_MESSAGES = {cfg["message"]: pid for pid, cfg in POLICIES.items() if cfg.
 PAYOUTS = {
     "ecstasy": (20, 26), "vicodin": (30, 38), "lsd": (12, 16), "stack48": (11, 14),
     "fulljump": (7, 9), "weekly": (16, 20), "monthly": (16, 20), "xanax1": (33, 39), "weekprot": (30, 35), "weekess": (16, 20), "week1": (30, 35), "week2": (60, 70), "week3": (90, 105),
-    "stackcat": (45, 65),  # top tier only (shown as "up to" on the card); claims use STACKCAT_TIERS
+    "stackcat": (45, 65),  # 1x top tier only (shown as "up to" on the card); claims use STACKCAT_TIERS x the stored multiplier
 }
 # Per-row terms for policies whose terms changed after some were sold. Each policy row stores its own
 # max_claims, so (type, max_claims) identifies the terms it was sold under.
@@ -141,7 +144,8 @@ WEEKESS_OLD_PREMIUMS = {10: 1, 20: 2, 30: 3}
 LEGACY_PREMIUM_MULTS = {"weekprot": {**WEEKPROT_OLD_PREMIUMS, **WEEKPROT_V2_PREMIUMS}, "weekess": WEEKESS_OLD_PREMIUMS}
 LEGACY_PAYOUTS = {("week1", 1): (16, 20)}  # old Weekly Premium (week1) v1: 1 claim, 16 / 20
 # Catastrophic Stack Protection payout per tier, (Standard, Overdose X). Tier N = the Nth Xanax since
-# activation caused the overdose. Mirror `tiers` on the stackcat card in index.html.
+# activation caused the overdose. Mirror `tiers` on the stackcat card in index.html. This is the 1x ladder; the 2x ladder is
+# twice it (10/14, 20/28, 40/56, 90/130).
 STACKCAT_TIERS = [(5, 7), (10, 14), (20, 28), (45, 65)]
 PAYOUT_TIERS = {"stackcat": STACKCAT_TIERS}
 TIER_MANUAL_MAX_GAP = 600     # manual tiered claim: counters read > 10 min after the OD go to review
@@ -732,17 +736,42 @@ def tier_label(tier):
     return f"Tier {tier} ({_ordinal(tier)} Xanax)" if tier else "Tier unknown"
 
 
+def premium_options(cfg):
+    """Premium (Xanax) for each sellable multiplier of a policy type, as [(multiplier, premium)] in multiplier order.
+    Normally base x multiplier; a type with "premiums" (Catastrophic Stack: 1x = 4, 2x = 7) lists them explicitly."""
+    table = cfg.get("premiums")
+    return [(m, int(table[m]) if table else cfg["base"] * m) for m in cfg["mults"]]
+
+
+def _registered_multiplier(ptype, premium):
+    """Multiplier stored on a NEW row at registration: from the explicit premium table when the type has one (Catastrophic
+    Stack), else derived from the premium."""
+    cfg = POLICIES[ptype]
+    if cfg.get("premiums"):
+        for m, p in cfg["premiums"].items():
+            if int(p) == int(premium):
+                return m
+        return 1
+    return policy_multiplier(ptype, premium)
+
+
 def policy_multiplier(ptype, premium, legacy=False):
     """Multiplier a policy was bought at. Rows normally store it (policies.multiplier); this derives it for rows without one:
     premium // base, or 1 for fixed-payout types. Premiums of earlier price points (LEGACY_PREMIUM_MULTS) map to their old
     multiplier unless they are a current price (weekprot 20 = 1x now). legacy=True is the one-time backfill of rows that
-    existed before the change, where every premium belongs to the old prices."""
+    existed before the change, where every premium belongs to the old prices. A type with explicit "premiums" maps the premium
+    to its multiplier (Catastrophic Stack 4 -> 1, 7 -> 2; the earlier 3 -> 1)."""
     cfg = POLICIES.get(ptype)
     if cfg is None:
         return None
     premium = int(premium)
     if cfg.get("fixed_payout"):
         return 1
+    if cfg.get("premiums"):
+        for m, p in cfg["premiums"].items():
+            if int(p) == premium:
+                return m
+        return 1  # sold at an earlier price (stackcat 3): 1x terms
     old = LEGACY_PREMIUM_MULTS.get(ptype, {})
     if premium in old and (legacy or premium not in [cfg["base"] * m for m in cfg["mults"]]):
         return old[premium]
@@ -3731,7 +3760,7 @@ def register():
     if str(data.get("message", "")).strip() != cfg["message"]:
         return err(f"Wrong message. Required message: {cfg['message']}")
     premium = to_int(data.get("premium"))
-    allowed = [cfg["base"] * m for m in cfg["mults"]]
+    allowed = [p for _, p in premium_options(cfg)]
     if premium not in allowed:
         return err(f"Invalid Xanax amount for {policy_type}. Allowed: {', '.join(map(str, allowed))}.")
     if "xanax_sent" in data and to_int(data.get("xanax_sent")) != premium:
@@ -3768,7 +3797,7 @@ def register():
                 (player_id, name, policy_type, cfg["message"], premium, premium, now,
                  cfg["max_claims"], int(odx), cfg["hours"], int(test_mode),
                  fac_id, fac_name, now if odx else None, int(not cfg.get("loyalty", True)), int(cfg.get("dose_cap", 0)),
-                 policy_multiplier(policy_type, premium)))
+                 _registered_multiplier(policy_type, premium)))
             policy_id = cur.lastrowid
             if test_mode:
                 row = conn.execute("SELECT * FROM policies WHERE id = ?", (policy_id,)).fetchone()
