@@ -47,24 +47,28 @@ POLICIES = {
     "ecstasy":  {"base": 1,  "mults": [1, 2, 3, 4, 5], "hours": 2,   "message": "OD ECSTASY",  "max_claims": 1},
     "vicodin":  {"base": 1,  "mults": [1, 2],          "hours": 2,   "message": "OD VICODIN",  "max_claims": 1},
     "lsd":      {"base": 1,  "mults": [1, 2],          "hours": 2,   "message": "OD LSD",      "max_claims": 1},
+    # Xanax 1 Dose: fixed 1 Xanax premium, fixed 33/39 payout (no multiplier scaling), no loyalty bonus,
+    # and at most 1 Xanax dose may be taken during coverage (more -> claim goes to needs_review).
+    "xanax1":   {"base": 1,  "mults": [1],             "hours": 1,   "message": "OD XANAX1",   "max_claims": 1,
+                 "max_doses": 1, "fixed_payout": True, "loyalty": False},
     "stack48":  {"base": 2,  "mults": [1, 2, 3, 4],    "hours": 48,  "message": "OD STACK",    "max_claims": 2},
     "fulljump": {"base": 2,  "mults": [1, 2, 3, 4],    "hours": 72,  "message": "OD FULL",     "max_claims": 1},
     "weekly":   {"base": 10, "mults": [1, 2, 3],       "hours": 168, "message": "OD WEEKLY",   "max_claims": 2},
     "monthly":  {"base": 40, "mults": [1, 2],          "hours": 720, "message": "OD MONTHLY",  "max_claims": 4},
 }
-XANAX_TYPES = {"stack48", "fulljump", "weekly", "monthly"}  # policies covering Xanax
+XANAX_TYPES = {"xanax1", "stack48", "fulljump", "weekly", "monthly"}  # policies covering Xanax
 MESSAGE_TO_TYPE = {cfg["message"]: pid for pid, cfg in POLICIES.items()}
 
 # Payouts per 1x multiplier, (Standard, Overdose X) - mirror standardPayout/odxPayout in index.html.
 PAYOUTS = {
     "ecstasy": (20, 26), "vicodin": (30, 38), "lsd": (12, 16), "stack48": (11, 14),
-    "fulljump": (7, 9), "weekly": (16, 20), "monthly": (16, 20),
+    "fulljump": (7, 9), "weekly": (16, 20), "monthly": (16, 20), "xanax1": (33, 39),
 }
 FULLJUMP_ECSTASY_PAYOUT = (20, 24)  # ecstasyPayout / ecstasyOdxPayout in index.html
 # Which drug overdoses each policy covers.
 POLICY_DRUGS = {
     "ecstasy": {"ecstasy"}, "vicodin": {"vicodin"}, "lsd": {"lsd"},
-    "stack48": {"xanax"}, "weekly": {"xanax"}, "monthly": {"xanax"}, "fulljump": {"xanax", "ecstasy"},
+    "xanax1": {"xanax"}, "stack48": {"xanax"}, "weekly": {"xanax"}, "monthly": {"xanax"}, "fulljump": {"xanax", "ecstasy"},
 }
 DRUGS = ("xanax", "ecstasy", "lsd", "vicodin")
 CLAIM_DRUGS = DRUGS + ("other",)
@@ -468,13 +472,15 @@ def calc_payout(conn, policy, drug, at, odx=None):
     The breakdown always includes both the standard and Overdose X totals."""
     ptype = policy["policy_type"]
     base = POLICIES[ptype]["base"]
-    mult = max(1, int(policy["premium"]) // base)
+    mult = 1 if POLICIES[ptype].get("fixed_payout") else max(1, int(policy["premium"]) // base)
     policy_odx = bool(_policy_field(policy, "has_overdose_x", 0))
     use_odx = policy_odx if odx is None else bool(odx)
     fulljump_ecstasy = ptype == "fulljump" and drug == "ecstasy"
     std, odx_amt = FULLJUMP_ECSTASY_PAYOUT if fulljump_ecstasy else PAYOUTS[ptype]
     per = odx_amt if use_odx else std
     clean, bonus = loyalty_at(conn, policy["player_id"], at, exclude_policy=policy["id"])
+    if not POLICIES[ptype].get("loyalty", True):
+        bonus = 0  # e.g. Xanax 1 Dose: fixed payout, loyalty never adds to it (it still counts toward others' tiers)
     total = per * mult + bonus
     std_total = std * mult + bonus
     odx_total = odx_amt * mult + bonus
@@ -1327,6 +1333,12 @@ def verify_claim_counters(conn, policy, drug, now, stats=None, exclude_claim_id=
     if drug not in covered:
         info["verdict"] = "unconfirmed"
         info["reason"] = f"this policy does not cover {DRUG_DISPLAY.get(drug, drug)}"
+        return info["verdict"], info
+    max_doses = POLICIES.get(policy["policy_type"], {}).get("max_doses")
+    if max_doses and drug == "xanax" and info["drug_delta"] > max_doses:
+        info["verdict"] = "unconfirmed"
+        info["reason"] = (f"this policy covers {max_doses} Xanax dose only, but the Xanax taken counter rose by "
+                          f"{info['drug_delta']} since purchase (Xanax {baseline.get(drug)}→{current.get(drug)})")
         return info["verdict"], info
     info["verdict"] = "confirmed"
     name = DRUG_DISPLAY.get(drug, drug)
