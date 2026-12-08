@@ -79,6 +79,7 @@
       <li>• Full Happy Jump is only available if you have no other Xanax policy active.</li>
       <li>• Xanax 1 Dose: covers 1 Xanax dose only for 1 hour, maximum 1 claim, fixed payout (no loyalty bonus). Taking more than 1 Xanax during coverage sends the claim to manual review.</li>
       <li>• Catastrophic Stack Protection (48 hours): maximum 1 claim per policy purchased; coverage ends at the first claim. The payout tier is the Xanax that caused the OD (1st to 4th) counted from when coverage started.</li>
+      <li>• Weekly First-Overdose Protection (7 days): maximum 1 claim per policy purchased; coverage ends at the first claim. Xanax only, and no more than 21 Xanax doses during coverage.</li>
       <li>• 7-day policies: maximum 2 claims per policy purchased.</li>
       <li>• 30-day policies: maximum 4 claims per policy purchased.</li>
     </ul>
@@ -257,6 +258,7 @@
       { id: "lsd", name: "LSD", premiumBase: 1, standardPayout: 12, odxPayout: 16, duration: "2 hours", message: "OD LSD", maxClaims: null, multipliers: [1,2] },
       { id: "stackcat", name: "Catastrophic Stack Protection", premiumBase: 3, standardPayout: 45, odxPayout: 65, tiers: [[5,7],[10,14],[20,28],[45,65]], duration: "48 hours", message: "OD STACKCAT", maxClaims: 1, multipliers: [1] },
       { id: "fulljump", name: "Full Happy Jump (3 days)", premiumBase: 2, standardPayout: 7, odxPayout: 9, ecstasyPayout: 20, ecstasyOdxPayout: 24, duration: "3 days", message: "OD FULL", maxClaims: 1, isFullJump: true, multipliers: [1,2,3,4] },
+      { id: "week1", name: "Weekly First-Overdose Protection", premiumBase: 10, standardPayout: 16, odxPayout: 20, duration: "7 days, Xanax only", message: "OD WEEK1", maxClaims: 1, maxDoses: 21, multipliers: [1] },
       { id: "weekly", name: "7-day Xanax", premiumBase: 10, standardPayout: 16, odxPayout: 20, duration: "7 days", message: "OD WEEKLY", maxClaims: 2, multipliers: [1,2,3] },
       { id: "monthly", name: "30-day Xanax", premiumBase: 40, standardPayout: 16, odxPayout: 20, duration: "30 days", message: "OD MONTHLY", maxClaims: 4, multipliers: [1,2] }
     ];
@@ -323,6 +325,7 @@
       if (p.id === "xanax1") return 1;
       if (p.id === "stackcat") return 48;
       if (p.id === "fulljump") return 72;
+      if (p.id === "week1") return 168;
       if (p.id === "weekly") return 168;
       if (p.id === "monthly") return 720;
       return 2;
@@ -335,6 +338,7 @@
       if (p.id === "xanax1") return `Cost ${cost} Xanax → Get up to ${odx} Xanax if you OD on Xanax`;
       if (p.id === "stackcat") return `Cost ${cost} Xanax → Get up to ${odx} Xanax if the 4th Xanax of your stack ODs you`;
       if (p.id === "fulljump") return `Covers the 4 Xanax + final Ecstasy of a happy jump`;
+      if (p.id === "week1") return `Cost ${cost} Xanax → Get up to ${odx} Xanax if you OD on Xanax (1 claim, max ${p.maxDoses} doses)`;
       if (p.id === "weekly") return `Cost ${cost} Xanax → Get up to ${odx} Xanax per OD (max 2 claims)`;
       if (p.id === "monthly") return `Cost ${cost} Xanax → Get up to ${odx} Xanax per OD (max 4 claims)`;
       if (p.id === "vicodin") return `Cost ${cost} Xanax → Get up to ${odx} Xanax if you OD on Vicodin`;
@@ -378,6 +382,18 @@
           `;
         }
 
+        let doseExtra = "";
+        if (p.maxDoses) {
+          doseExtra = `
+            <div class="text-xs text-slate-300 mt-1 space-y-1 bg-slate-800/50 p-2 rounded">
+              <p><strong>Max 1 claim:</strong> the policy ends at your first overdose / claim.</p>
+              <p><strong>Expires:</strong> 7 days after the Xanax is received.</p>
+              <p><strong>Max ${p.maxDoses} Xanax doses</strong> during coverage, including the one that overdoses you. More than ${p.maxDoses} sends the claim to manual review.</p>
+              <p><strong>Xanax only:</strong> overdoses on other drugs are not covered.</p>
+            </div>
+          `;
+        }
+
         const isOwner = currentPlayerId === 4504627;
         const buttonText = isOwner ? "Test Purchase" : (salesOpen ? "Send Xanax" : "Sales paused");
         const buyDisabled = !salesOpen && !isOwner;  // owner's Test Purchase keeps working while paused
@@ -399,6 +415,7 @@
               </div>
             </div>
             <div class="mt-auto space-y-2 text-sm">
+              ${p.maxDoses ? doseExtra : ""}
               ${p.isFullJump ? fullJumpExtra : p.tiers ? tierExtra : `
                 <p class="text-slate-200"><strong>Claim Payout (Standard):</strong> ${std} Xanax</p>
                 <p class="text-slate-200"><strong>Claim Payout (Overdose X):</strong> ${odx} Xanax</p>

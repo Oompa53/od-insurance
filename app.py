@@ -61,9 +61,13 @@ POLICIES = {
                  "fixed_payout": True, "tiers": "stackcat"},
     "fulljump": {"base": 2,  "mults": [1, 2, 3, 4],    "hours": 72,  "message": "OD FULL",     "max_claims": 1},
     "weekly":   {"base": 10, "mults": [1, 2, 3],       "hours": 168, "message": "OD WEEKLY",   "max_claims": 2},
+    # Weekly First-Overdose Protection: fixed 10 Xanax premium, fixed 16/20 payout, 1 claim (the policy is
+    # "claimed" after the first overdose), and at most 21 Xanax doses during coverage (more -> needs_review).
+    "week1":    {"base": 10, "mults": [1],             "hours": 168, "message": "OD WEEK1",    "max_claims": 1,
+                 "max_doses": 21, "fixed_payout": True},
     "monthly":  {"base": 40, "mults": [1, 2],          "hours": 720, "message": "OD MONTHLY",  "max_claims": 4},
 }
-XANAX_TYPES = {"xanax1", "stack48", "stackcat", "fulljump", "weekly", "monthly"}  # policies covering Xanax
+XANAX_TYPES = {"xanax1", "stack48", "stackcat", "fulljump", "week1", "weekly", "monthly"}  # policies covering Xanax
 SELLABLE_TYPES = [pid for pid, cfg in POLICIES.items() if not cfg.get("retired")]
 MESSAGE_TO_TYPE = {cfg["message"]: pid for pid, cfg in POLICIES.items() if not cfg.get("retired")}
 RETIRED_MESSAGES = {cfg["message"]: pid for pid, cfg in POLICIES.items() if cfg.get("retired")}
@@ -71,7 +75,7 @@ RETIRED_MESSAGES = {cfg["message"]: pid for pid, cfg in POLICIES.items() if cfg.
 # Payouts per 1x multiplier, (Standard, Overdose X) - mirror standardPayout/odxPayout in index.html.
 PAYOUTS = {
     "ecstasy": (20, 26), "vicodin": (30, 38), "lsd": (12, 16), "stack48": (11, 14),
-    "fulljump": (7, 9), "weekly": (16, 20), "monthly": (16, 20), "xanax1": (33, 39),
+    "fulljump": (7, 9), "weekly": (16, 20), "monthly": (16, 20), "xanax1": (33, 39), "week1": (16, 20),
     "stackcat": (45, 65),  # top tier only (shown as "up to" on the card); claims use STACKCAT_TIERS
 }
 # Catastrophic Stack Protection payout per tier, (Standard, Overdose X). Tier N = the Nth Xanax since
@@ -83,7 +87,7 @@ FULLJUMP_ECSTASY_PAYOUT = (20, 24)  # ecstasyPayout / ecstasyOdxPayout in index.
 # Which drug overdoses each policy covers.
 POLICY_DRUGS = {
     "ecstasy": {"ecstasy"}, "vicodin": {"vicodin"}, "lsd": {"lsd"},
-    "xanax1": {"xanax"}, "stack48": {"xanax"}, "stackcat": {"xanax"}, "weekly": {"xanax"}, "monthly": {"xanax"}, "fulljump": {"xanax", "ecstasy"},
+    "xanax1": {"xanax"}, "stack48": {"xanax"}, "stackcat": {"xanax"}, "week1": {"xanax"}, "weekly": {"xanax"}, "monthly": {"xanax"}, "fulljump": {"xanax", "ecstasy"},
 }
 DRUGS = ("xanax", "ecstasy", "lsd", "vicodin")
 CLAIM_DRUGS = DRUGS + ("other",)
@@ -1396,7 +1400,8 @@ def verify_claim_counters(conn, policy, drug, now, stats=None, exclude_claim_id=
     max_doses = POLICIES.get(policy["policy_type"], {}).get("max_doses")
     if max_doses and drug == "xanax" and info["drug_delta"] > max_doses:
         info["verdict"] = "unconfirmed"
-        info["reason"] = (f"this policy covers {max_doses} Xanax dose only, but the Xanax taken counter rose by "
+        limit = "1 Xanax dose only" if max_doses == 1 else f"up to {max_doses} Xanax doses"
+        info["reason"] = (f"this policy covers {limit}, but the Xanax taken counter rose by "
                           f"{info['drug_delta']} since purchase (Xanax {baseline.get(drug)}→{current.get(drug)})")
         return info["verdict"], info
     info["verdict"] = "confirmed"
