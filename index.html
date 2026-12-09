@@ -42,7 +42,8 @@
        Same header-button pattern as the groups (a full-width button over the header row with a rotating chevron). */
     #buy-a-policy { position: relative; background: #151a23; border: 1px solid #3b4a63; border-top: 3px solid #38bdf8; border-radius: 1rem;
       padding: 0.85rem 1rem; margin-bottom: 2.5rem; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); }
-    .buy-policy-head { position: relative; display: flex; align-items: center; min-height: 2.75rem; padding-right: 2.5rem; }
+    /* t179u: the box is twice as tall as before (85.6px -> 171.2px on desktop, 75.2px -> 150.4px on mobile): taller header row, title stays centred. */
+    .buy-policy-head { position: relative; display: flex; align-items: center; min-height: 7.45rem; padding-right: 2.5rem; }
     .buy-policy-title { font-size: 1.5rem; line-height: 2rem; font-weight: 800; color: #e0f2fe; letter-spacing: -0.01em; padding-left: 1rem; position: relative; }
     .buy-policy-title::before { content: ""; position: absolute; left: 0; top: 50%; transform: translateY(-50%); width: 5px; height: 1.75rem; border-radius: 3px; background: #38bdf8; }
     .buy-policy-toggle { position: absolute; inset: 0; width: 100%; display: flex; align-items: center; justify-content: flex-end; padding: 0 0.25rem 0 0;
@@ -54,25 +55,21 @@
     #buy-a-policy-body { margin-top: 1rem; padding-top: 1.1rem; border-top: 1px solid #2b3444; }
     #buy-a-policy-body[hidden] { display: none; }
     #buy-a-policy-body #policy-cards { margin-bottom: 0; }
-    /* t176u: the customer referral dashboard is collapsible. Same header-button pattern as "Buy A Policy" (full-width button
-       over the header row, rotating chevron), in the referral component's own colours; full content width (t178u). */
-    #referral-collapse { background: #17212e; border: 1px solid #334155; border-top: 3px solid #60a5fa;
-      border-radius: 14px; padding: 0; color: #f1f5f9; font-family: Arial, sans-serif; }
-    .referral-collapse-head { padding: 0.6rem 1rem; position: relative; display: flex; align-items: center; min-height: 2.5rem; padding-right: 2.5rem; }
-    .referral-collapse-title { margin: 0; font-size: 1.15rem; line-height: 1.75rem; font-weight: 700; color: #60a5fa; padding-left: 0.9rem; position: relative; }
-    .referral-collapse-title::before { content: ""; position: absolute; left: 0; top: 50%; transform: translateY(-50%); width: 5px; height: 1.25rem; border-radius: 3px; background: #60a5fa; }
-    .referral-collapse-toggle { position: absolute; inset: 0; width: 100%; display: flex; align-items: center; justify-content: flex-end; padding: 0 0.25rem 0 0;
-      background: transparent; border: 0; border-radius: 0.6rem; color: #93c5fd; cursor: pointer; }
-    .referral-collapse-toggle:hover { background: rgba(96, 165, 250, 0.08); color: #dbeafe; }
-    .referral-collapse-toggle:focus-visible { outline: 2px solid #93c5fd; outline-offset: 2px; }
-    .referral-collapse-toggle .store-section-chevron { width: 1.6rem; height: 1.6rem; }
-    .referral-collapse-toggle[aria-expanded="true"] .store-section-chevron { transform: rotate(0deg); }
-    #referral-collapse-body { border-top: 1px solid #334155; }
-    #referral-collapse-body[hidden] { display: none; }
-    /* t178u: same width as the other main content cards (the component's own 760px max-width / auto margins stay verbatim). */
-    #referrals #tcpc-referrals { max-width: none; width: 100%; margin: 0; }
-    #tcpc-referral-heading { cursor: pointer; }
-    @media (min-width: 768px) { #buy-a-policy { padding: 1.1rem 1.5rem 1.25rem; } .buy-policy-title { font-size: 1.875rem; line-height: 2.25rem; } }
+    /* t179u: collapsible content cards (Policy History, Key Rules, Customer Bonuses, TCP&C Referral Partners). Same header-button
+       pattern as "Buy A Policy" and the policy groups: a full-width button over the header row, rotating chevron, hidden body.
+       Closed = compact header-only card; open = the normal card with its content. */
+    .collapsible-card .collapse-head { position: relative; display: flex; align-items: center; min-height: 2.5rem; padding-right: 2.5rem; margin-bottom: 1rem; }
+    .collapsible-card .collapse-head h2 { margin-bottom: 0; }
+    .collapse-toggle { position: absolute; inset: 0; width: 100%; display: flex; align-items: center; justify-content: flex-end; padding: 0 0.25rem 0 0;
+      background: transparent; border: 0; border-radius: 0.6rem; color: #7dd3fc; cursor: pointer; }
+    .collapse-toggle:hover { background: rgba(56, 189, 248, 0.07); color: #e0f2fe; }
+    .collapse-toggle:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; }
+    .collapse-toggle .store-section-chevron { width: 1.6rem; height: 1.6rem; }
+    .collapse-toggle[aria-expanded="true"] .store-section-chevron { transform: rotate(0deg); }
+    .collapsible-card:has(> .collapse-head > .collapse-toggle[aria-expanded="false"]) { padding: 0.6rem 1rem; }
+    .collapsible-card:has(> .collapse-head > .collapse-toggle[aria-expanded="false"]) > .collapse-head { margin-bottom: 0; }
+    .collapse-body[hidden] { display: none; }
+    @media (min-width: 768px) { .buy-policy-head { min-height: 8.1rem; } #buy-a-policy { padding: 1.1rem 1.5rem 1.25rem; } .buy-policy-title { font-size: 1.875rem; line-height: 2.25rem; } }
     /* t146u: centre the policy cards inside each section panel; card widths match the old 3-column (lg) / 2-column (md) grid. */
     .card[data-policy] { width: 100%; }
     @media (min-width: 768px) { .card[data-policy] { width: calc(50% - 0.75rem); } }
@@ -272,10 +269,17 @@
     </div>
   </div>
 
-  <section id="policy-history-section" class="quicknav-target card rounded-xl p-6 mb-8">
-    <h2 class="text-2xl font-bold text-orange-400 mb-4">Your Policy History</h2>
+  <section id="policy-history-section" class="quicknav-target collapsible-card card rounded-xl p-6 mb-8">
+    <div class="collapse-head" id="policy-history-section-title">
+      <h2 class="text-2xl font-bold text-orange-400 mb-4">Your Policy History</h2>
+      <button type="button" id="toggle-policy-history-section" class="collapse-toggle" onclick="toggleCollapsible('policy-history-section')" aria-expanded="false" aria-controls="policy-history-section-body" aria-labelledby="policy-history-section-title">
+        <svg class="store-section-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+    </div>
+    <div id="policy-history-section-body" class="collapse-body" hidden>
     <div id="policy-history">
       <p class="text-slate-400">Validate your Limited API key to load history.</p>
+    </div>
     </div>
   </section>
 
@@ -321,8 +325,14 @@
     </div>
   </section>
 
-  <section id="key-rules" class="quicknav-target card rounded-xl p-6 mb-8">
-    <h2 class="text-2xl font-bold text-sky-400 mb-4">Key Rules</h2>
+  <section id="key-rules" class="quicknav-target collapsible-card card rounded-xl p-6 mb-8">
+    <div class="collapse-head" id="key-rules-title">
+      <h2 class="text-2xl font-bold text-sky-400 mb-4">Key Rules</h2>
+      <button type="button" id="toggle-key-rules" class="collapse-toggle" onclick="toggleCollapsible('key-rules')" aria-expanded="false" aria-controls="key-rules-body" aria-labelledby="key-rules-title">
+        <svg class="store-section-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+    </div>
+    <div id="key-rules-body" class="collapse-body" hidden>
     <ul class="space-y-2 text-sm text-slate-200">
       <li>• You must purchase the policy <strong>before</strong> taking the drug. Coverage starts when the Xanax is received.</li>
       <li>• You must send the exact number of Xanax shown on the card and use the exact message. Wrong amount or wrong message = no coverage.</li>
@@ -341,10 +351,17 @@
       <li>• Payouts are sent within 8 hours (frequently within 2 hours).</li>
       <li>• We automatically detect overdoses through the Torn API and file claims for you. Manual filing is rarely needed, but you can submit the event below if required (within 24 hours).</li>
     </ul>
+    </div>
   </section>
 
-  <section id="customer-bonuses" class="quicknav-target card rounded-xl p-6 mb-8">
-    <h2 class="text-2xl font-bold text-sky-400 mb-4">Customer Bonuses</h2>
+  <section id="customer-bonuses" class="quicknav-target collapsible-card card rounded-xl p-6 mb-8">
+    <div class="collapse-head" id="customer-bonuses-title">
+      <h2 class="text-2xl font-bold text-sky-400 mb-4">Customer Bonuses</h2>
+      <button type="button" id="toggle-customer-bonuses" class="collapse-toggle" onclick="toggleCollapsible('customer-bonuses')" aria-expanded="false" aria-controls="customer-bonuses-body" aria-labelledby="customer-bonuses-title">
+        <svg class="store-section-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+    </div>
+    <div id="customer-bonuses-body" class="collapse-body" hidden>
     <div class="space-y-4">
       <div>
         <h3 class="font-semibold text-sky-300">Overdose X Perk</h3>
@@ -361,263 +378,62 @@
         <p class="text-xs text-slate-400 mt-1">Only completed policies with no claims count (coverage period ended or doses used up). Active, replaced, cancelled or refunded, and unpaid policies do not count.</p>
       </div>
     </div>
+    </div>
   </section>
 
-  <!-- t175u: customer referral dashboard component, verbatim from tcpc-referrals-source.html. The wrapper keeps the
-       #referrals quick-nav anchor and the ?ref= notice; it is hidden until the customer's key validates. -->
+  <!-- t175u/t179u: customer referral dashboard. The wrapper keeps the #referrals quick-nav anchor; it is hidden until the
+       customer's key validates. Styled like the other cards (t179u); one heading, which is also the collapsible header. -->
   <div id="referrals" class="quicknav-target hidden mb-8">
-    <!-- t176u: collapsible wrapper around the verbatim component (closed by default). -->
-    <div id="referral-collapse">
-    <div class="referral-collapse-head">
-      <h2 id="referral-collapse-title" class="referral-collapse-title">TCP&amp;C Referral Partners</h2>
-      <button type="button" id="toggle-referrals" class="referral-collapse-toggle" onclick="toggleReferrals()" aria-expanded="false" aria-controls="referral-collapse-body" aria-labelledby="referral-collapse-title">
+    <div id="referral-collapse" class="collapsible-card card rounded-xl p-6">
+    <div class="collapse-head">
+      <h2 id="tcpc-referral-heading" class="text-2xl font-bold text-sky-400">TCP&amp;C Referral Partners</h2>
+      <button type="button" id="toggle-referrals" class="collapse-toggle" onclick="toggleReferrals()" aria-expanded="false" aria-controls="referral-collapse-body" aria-labelledby="tcpc-referral-heading">
         <svg class="store-section-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
       </button>
     </div>
-    <div id="referral-collapse-body" hidden>
-    <p id="referral-notice" class="hidden text-sm text-amber-300 mb-3 mx-auto" style="max-width:760px"></p>
-<!-- ==========================================
-     TCP&C REFERRAL PARTNERS DASHBOARD
-     Customer-Side Illustrative Component
-     ========================================== -->
-
+    <div id="referral-collapse-body" class="collapse-body" hidden>
+    <p id="referral-notice" class="hidden text-sm text-amber-300 mb-3"></p>
 <style>
-  #tcpc-referrals {
-    --ref-bg: #17212e;
-    --ref-card: #223143;
-    --ref-border: #334155;
-    --ref-text: #f1f5f9;
-    --ref-muted: #94a3b8;
-    --ref-blue: #60a5fa;
-    --ref-green: #86efac;
-
-    max-width: 760px;
-    margin: 24px auto;
-    padding: 24px;
-    background: var(--ref-bg);
-    color: var(--ref-text);
-    border: 1px solid var(--ref-border);
-    border-radius: 14px;
-    font-family: Arial, sans-serif;
-    font-size: 14px;
-    line-height: 1.5;
-  }
-
-  #tcpc-referrals * {
-    box-sizing: border-box;
-  }
-
-  #tcpc-referrals h2 {
-    margin: 0 0 5px;
-    color: var(--ref-blue);
-    font-size: 24px;
-    font-weight: 700;
-  }
-
-  #tcpc-referrals h3 {
-    margin: 0 0 14px;
-    color: #dbeafe;
-    font-size: 17px;
-  }
-
-  #tcpc-referrals .ref-subtitle {
-    color: var(--ref-muted);
-    margin: 0 0 22px;
-  }
-
-  #tcpc-referrals .ref-section {
-    margin-top: 24px;
-    padding-top: 20px;
-    border-top: 1px solid var(--ref-border);
-  }
-
-  #tcpc-referrals .ref-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px;
-  }
-
-  #tcpc-referrals .ref-stat {
-    background: var(--ref-card);
-    border: 1px solid var(--ref-border);
-    border-radius: 10px;
-    padding: 16px;
-  }
-
-  #tcpc-referrals .ref-label {
-    color: var(--ref-muted);
-    font-size: 12px;
-    line-height: 1.4;
-  }
-
-  #tcpc-referrals .ref-value {
-    font-size: 27px;
-    font-weight: 700;
-    margin-top: 5px;
-    overflow-wrap: anywhere;
-  }
-
-  #tcpc-referrals .ref-green {
-    color: var(--ref-green);
-  }
-
-  #tcpc-referrals .ref-earnings {
-    margin-top: 18px;
-    padding: 18px;
-    background: #142c26;
-    border: 1px solid #275b45;
-    border-radius: 10px;
-  }
-
-  #tcpc-referrals .ref-earnings-value {
-    font-size: 32px;
-    font-weight: 700;
-    color: var(--ref-green);
-    margin-top: 5px;
-  }
-
-  #tcpc-referrals .ref-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 15px;
-    padding: 12px 0;
-    border-bottom: 1px solid var(--ref-border);
-  }
-
-  #tcpc-referrals .ref-row:last-child {
-    border-bottom: none;
-  }
-
-  #tcpc-referrals .ref-row strong {
-    text-align: right;
-    white-space: nowrap;
-  }
-
-  #tcpc-referrals .ref-link {
-    display: block;
-    width: 100%;
-    padding: 13px;
-    margin-top: 10px;
-    background: #0f172a;
-    color: #bfdbfe;
-    border: 1px solid #475569;
-    border-radius: 7px;
-    font-size: 13px;
-  }
-
-  #tcpc-referrals .ref-button {
-    width: 100%;
-    padding: 13px;
-    margin-top: 10px;
-    background: #2563eb;
-    color: #ffffff;
-    border: none;
-    border-radius: 7px;
-    font-size: 14px;
-    font-weight: 700;
-    cursor: pointer;
-    transition: background 0.2s ease;
-  }
-
-  #tcpc-referrals .ref-button:hover {
-    background: #1d4ed8;
-  }
-
-  #tcpc-referrals .ref-button:focus-visible,
-  #tcpc-referrals .ref-link:focus-visible {
-    outline: 2px solid #93c5fd;
-    outline-offset: 3px;
-  }
-
-  #tcpc-referrals .ref-description {
-    margin: 12px 0;
-    color: var(--ref-muted);
-    font-size: 13px;
-    line-height: 1.6;
-  }
-
-  #tcpc-referrals .ref-progress {
-    width: 100%;
-    height: 14px;
-    background: #334155;
-    border-radius: 20px;
-    overflow: hidden;
-    margin: 12px 0;
-  }
-
-  #tcpc-referrals .ref-progress-fill {
-    width: 0;
-    height: 100%;
-    background: #22c55e;
-    border-radius: 20px;
-    transition: width 0.3s ease;
-  }
-
-  #tcpc-referrals .ref-status {
-    margin-top: 8px;
-    font-size: 12px;
-    color: var(--ref-green);
-  }
-
-  #tcpc-referrals .ref-details {
-    background: var(--ref-card);
-    border: 1px solid var(--ref-border);
-    border-radius: 8px;
-    margin-top: 20px;
-    padding: 14px;
-  }
-
-  #tcpc-referrals .ref-details summary {
-    cursor: pointer;
-    font-weight: 600;
-    color: #dbeafe;
-  }
-
-  #tcpc-referrals .ref-details li {
-    margin: 7px 0;
-  }
-
-  #tcpc-referrals .ref-footer {
-    margin-top: 20px;
-    text-align: center;
-    font-size: 11px;
-    color: var(--ref-muted);
-  }
-
-  #tcpc-referrals [hidden] {
-    display: none !important;
-  }
-
-  @media (max-width: 480px) {
-    #tcpc-referrals {
-      padding: 16px;
-    }
-
-    #tcpc-referrals .ref-grid {
-      gap: 8px;
-    }
-
-    #tcpc-referrals .ref-stat {
-      padding: 12px;
-    }
-
-    #tcpc-referrals .ref-value {
-      font-size: 23px;
-    }
-
-    #tcpc-referrals .ref-earnings-value {
-      font-size: 27px;
-    }
-  }
+  /* t179u: restyled to match the rest of the page (same slate cards/borders, Tailwind font, sky headings); no embedded-component look. */
+  #tcpc-referrals { color: #e2e8f0; font-size: 0.875rem; line-height: 1.25rem; }
+  #tcpc-referrals * { box-sizing: border-box; }
+  #tcpc-referrals h3 { margin: 0 0 0.75rem; color: #7dd3fc; font-size: 1rem; line-height: 1.5rem; font-weight: 600; }
+  #tcpc-referrals h4 { margin: 1rem 0 0.25rem; color: #7dd3fc; font-size: 0.9rem; line-height: 1.4rem; font-weight: 600; }
+  #tcpc-referrals h4:first-of-type { margin-top: 0.75rem; }
+  #tcpc-referrals .ref-subtitle { color: #94a3b8; margin: 0 0 1.25rem; }
+  #tcpc-referrals .ref-section { margin-top: 1.5rem; padding-top: 1.25rem; border-top: 1px solid #374151; }
+  #tcpc-referrals .ref-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
+  @media (min-width: 768px) { #tcpc-referrals .ref-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+  #tcpc-referrals .ref-stat { background: rgba(30, 41, 59, 0.5); border: 1px solid #334155; border-radius: 0.375rem; padding: 0.75rem; }
+  #tcpc-referrals .ref-label { color: #94a3b8; font-size: 0.75rem; line-height: 1rem; }
+  #tcpc-referrals .ref-value { font-size: 1.25rem; line-height: 1.75rem; font-weight: 700; margin-top: 0.25rem; color: #7dd3fc; overflow-wrap: anywhere; }
+  #tcpc-referrals .ref-green { color: #4ade80; }
+  #tcpc-referrals .ref-earnings { margin-top: 1rem; padding: 0.75rem; background: rgba(20, 83, 45, 0.25); border: 1px solid #166534; border-radius: 0.375rem; }
+  #tcpc-referrals .ref-earnings-value { font-size: 1.5rem; line-height: 2rem; font-weight: 700; color: #4ade80; margin-top: 0.25rem; }
+  #tcpc-referrals .ref-row { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 0.6rem 0; border-bottom: 1px solid #374151; }
+  #tcpc-referrals .ref-row:last-child { border-bottom: none; }
+  #tcpc-referrals .ref-row strong { text-align: right; white-space: nowrap; color: #f1f5f9; }
+  #tcpc-referrals .ref-row strong.ref-green { color: #4ade80; }
+  #tcpc-referrals .ref-stat .ref-row { margin-top: 0.25rem; }
+  #tcpc-referrals .ref-link { display: block; width: 100%; padding: 0.5rem 0.75rem; margin-top: 0.5rem; background: #1e293b; color: #f1f5f9; border: 1px solid #475569;
+    border-radius: 0.25rem; font-size: 0.875rem; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  #tcpc-referrals .ref-button { width: 100%; margin-top: 0.5rem; padding: 0.5rem 1rem; background: #0284c7; color: #fff; border: 0; border-radius: 0.25rem;
+    font-size: 0.875rem; font-weight: 700; cursor: pointer; transition: all 0.15s; }
+  #tcpc-referrals .ref-button:hover { background: #0ea5e9; transform: translateY(-1px); }
+  #tcpc-referrals .ref-button:focus-visible, #tcpc-referrals .ref-link:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; }
+  #tcpc-referrals .ref-description { margin: 0.75rem 0; color: #94a3b8; font-size: 0.8rem; line-height: 1.5; }
+  #tcpc-referrals .ref-progress { width: 100%; height: 0.75rem; background: #374151; border-radius: 9999px; overflow: hidden; margin: 0.75rem 0; }
+  #tcpc-referrals .ref-progress-fill { width: 0; height: 100%; background: #22c55e; border-radius: 9999px; transition: width 0.3s ease; }
+  #tcpc-referrals .ref-status { margin-top: 0.5rem; font-size: 0.75rem; color: #4ade80; }
+  #tcpc-referrals .ref-details { background: rgba(30, 41, 59, 0.5); border: 1px solid #334155; border-radius: 0.375rem; margin-top: 1.25rem; padding: 0.75rem; }
+  #tcpc-referrals .ref-details summary { cursor: pointer; font-weight: 600; color: #7dd3fc; }
+  #tcpc-referrals .ref-details ul { list-style: disc; margin: 0.25rem 0 0; padding-left: 1.25rem; color: #e2e8f0; }
+  #tcpc-referrals .ref-details li { margin: 0.35rem 0; }
+  #tcpc-referrals .ref-footer { margin-top: 1.25rem; text-align: center; font-size: 0.7rem; color: #94a3b8; }
+  #tcpc-referrals [hidden] { display: none !important; }
 </style>
 
-<section id="tcpc-referrals"
-         aria-labelledby="tcpc-referral-heading">
-
-  <h2 id="tcpc-referral-heading">
-    TCP&amp;C Referral Partners
-  </h2>
+<section id="tcpc-referrals" aria-labelledby="tcpc-referral-heading">
 
   <p class="ref-subtitle">
     Protect your friends. Earn Xanax.
@@ -2407,7 +2223,29 @@
       el.className = (r.status === "recorded" ? "text-green-400" : "text-amber-300") + " text-sm mb-3 mx-auto";
     }
     const REF_STATUS_LABELS = { queued: "Queued", paid: "Paid", void: "Void", in_progress: "In progress" };
-    // t176u: collapsible customer referral dashboard (closed by default). Only visibility changes: the component and its
+    // t179u: generic open/close for the collapsible content cards (visibility only: the content, and anything that renders into
+    // it such as the policy history, stays in the DOM and keeps updating while closed).
+    function setCollapsibleOpen(secId, open) {
+      const btn = document.getElementById("toggle-" + secId);
+      const body = document.getElementById(secId + "-body");
+      if (!btn || !body) return false;
+      btn.setAttribute("aria-expanded", String(!!open));
+      body.hidden = !open;
+      return true;
+    }
+    function toggleCollapsible(secId) {
+      const btn = document.getElementById("toggle-" + secId);
+      setCollapsibleOpen(secId, !(btn && btn.getAttribute("aria-expanded") === "true"));
+    }
+    (function openCollapsibleFromHash() {   // a direct link such as /#key-rules opens that card
+      const id = (window.location.hash || "").slice(1);
+      if (id && document.getElementById(id) && document.getElementById(id).classList.contains("collapsible-card")) {
+        if (id === "referrals") return;
+        setCollapsibleOpen(id, true);
+      }
+    })();
+
+    // t176u/t179u: collapsible customer referral dashboard (closed by default). Only visibility changes: the component and its
     // live data rendering are untouched, so values are up to date whenever it is opened.
     let referralsOpen = false;
     function setReferralsOpen(open) {
@@ -2418,11 +2256,6 @@
       if (body) body.hidden = !referralsOpen;
     }
     function toggleReferrals() { setReferralsOpen(!referralsOpen); }
-    (function referralHeadingToggle() {   // a click on the component's own heading (#tcpc-referral-heading) collapses it
-      const h = document.getElementById("tcpc-referral-heading");
-      if (!h || !h.addEventListener) return;
-      h.addEventListener("click", () => setReferralsOpen(false));
-    })();
 
     // t175u: live data for the #tcpc-referrals component. /api/referral/dashboard returns exactly
     // { playerId, referringCustomer, referredCustomer } for the verified player only; /api/referral/me says whether that
@@ -2558,10 +2391,13 @@
         // t176u: the Referrals pill opens the (collapsed-by-default) referral dashboard, then scrolls to it and flashes it.
         const isReferrals = id === "referrals";
         if (isReferrals && typeof setReferralsOpen === "function") setReferralsOpen(true);
+        // t179u: Policy History / Key Rules / Customer Bonuses pills open their (closed-by-default) card first, then scroll and flash it.
+        const isCollapsible = !isReferrals && !isPolicy && target.classList && target.classList.contains("collapsible-card");
+        if (isCollapsible && typeof setCollapsibleOpen === "function") setCollapsibleOpen(id, true);
         const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
         target.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
         if (history.replaceState) history.replaceState(null, "", "#" + id);
-        if ((isPolicy && target.id === id) || isReferrals) {
+        if ((isPolicy && target.id === id) || isReferrals || isCollapsible) {
           const flashEl = isReferrals ? (document.getElementById("referral-collapse") || target) : target;
           flashEl.classList.remove("quicknav-flash");
           void flashEl.offsetWidth;  // restart the animation if the same pill is clicked twice
