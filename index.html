@@ -233,19 +233,6 @@
     </div>
   </nav>
 
-  <section id="customer-status" class="card rounded-xl p-6 mb-8">
-    <!-- t156u: account status indicator, shown only after a successful API key validation (replaces the validation success alert) -->
-    <div id="account-status" class="hidden mb-4 pb-4 border-b border-slate-700 text-center" aria-live="polite">
-      <p class="text-xs uppercase tracking-wide text-sky-300">Account status</p>
-      <p id="account-status-name" class="text-xl font-bold text-white mt-1"></p>
-      <div class="mt-2 flex flex-wrap justify-center gap-2">
-        <span class="inline-block text-xs font-semibold px-2 py-0.5 rounded-full border">ODX: <span id="account-status-odx"></span></span>
-        <span class="inline-block text-xs font-semibold px-2 py-0.5 rounded-full border border-sky-600 bg-sky-900/50 text-sky-200">Loyalty tier: <span id="account-status-tier" class="text-yellow-400"></span></span>
-      </div>
-    </div>
-    <p id="loyalty-text" class="mt-2 text-orange-400 font-medium"><span id="loyalty-head">Your Loyalty Bonus:</span><br><span id="loyalty-body">Validate your Limited API key to check your status.</span></p>
-  </section>
-
   <section class="card rounded-xl p-6 mb-8">
     <p class="text-lg leading-relaxed text-slate-200">
       OD Insurance allows you to transfer the financial risk of an overdose to an insurance provider. For a small cost, you receive a guaranteed payout if a covered overdose occurs, helping you recover lost resources and get back to training sooner. It's a simple way to protect your investment and turn an unexpected loss into a manageable expense.
@@ -268,6 +255,19 @@
       <div class="mb-10" id="policy-cards"></div>
     </div>
   </div>
+
+  <section id="customer-status" class="card rounded-xl p-6 mb-8">
+    <!-- t156u: account status indicator, shown only after a successful API key validation (replaces the validation success alert) -->
+    <div id="account-status" class="hidden mb-4 pb-4 border-b border-slate-700 text-center" aria-live="polite">
+      <p class="text-xs uppercase tracking-wide text-sky-300">Account status</p>
+      <p id="account-status-name" class="text-xl font-bold text-white mt-1"></p>
+      <div class="mt-2 flex flex-wrap justify-center gap-2">
+        <span class="inline-block text-xs font-semibold px-2 py-0.5 rounded-full border">ODX: <span id="account-status-odx"></span></span>
+        <span class="inline-block text-xs font-semibold px-2 py-0.5 rounded-full border border-sky-600 bg-sky-900/50 text-sky-200">Loyalty tier: <span id="account-status-tier" class="text-yellow-400"></span></span>
+      </div>
+    </div>
+    <p id="loyalty-text" class="mt-2 text-orange-400 font-medium"><span id="loyalty-head">Your Loyalty Bonus:</span><br><span id="loyalty-body">Validate your Limited API key to check your status.</span></p>
+  </section>
 
   <section id="policy-history-section" class="quicknav-target collapsible-card card rounded-xl p-6 mb-8">
     <div class="collapse-head" id="policy-history-section-title">
