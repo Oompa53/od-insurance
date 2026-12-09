@@ -435,6 +435,44 @@
   #tcpc-referrals .ref-details li { margin: 0.35rem 0; }
   #tcpc-referrals .ref-footer { margin-top: 1.25rem; text-align: center; font-size: 0.7rem; color: #94a3b8; }
   #tcpc-referrals [hidden] { display: none !important; }
+
+  /* t182u: "How the Referral Program Works" is an attention-grabbing click box (native details/summary), closed by default. */
+  #tcpc-referrals details.ref-clickbox { margin-top: 1.5rem; padding: 0; border-radius: 0.75rem; border: 1px solid #22c55e;
+    background: linear-gradient(135deg, rgba(21, 128, 61, 0.28) 0%, rgba(30, 41, 59, 0.85) 55%, rgba(3, 105, 161, 0.30) 100%);
+    box-shadow: 0 0 0 1px rgba(34, 197, 94, 0.25), 0 0 22px rgba(34, 197, 94, 0.22), 0 8px 24px rgba(0, 0, 0, 0.35);
+    transition: box-shadow 0.2s ease, border-color 0.2s ease; overflow: hidden; }
+  #tcpc-referrals details.ref-clickbox:hover { border-color: #4ade80; box-shadow: 0 0 0 1px rgba(74, 222, 128, 0.45), 0 0 30px rgba(34, 197, 94, 0.38), 0 8px 24px rgba(0, 0, 0, 0.35); }
+  #tcpc-referrals .ref-clickbox-summary { list-style: none; display: flex; align-items: center; gap: 1rem; padding: 1.1rem 1.25rem; cursor: pointer; border-radius: 0.75rem; }
+  #tcpc-referrals .ref-clickbox-summary::-webkit-details-marker { display: none; }
+  #tcpc-referrals .ref-clickbox-summary:hover { background: rgba(74, 222, 128, 0.07); }
+  #tcpc-referrals .ref-clickbox-summary:focus-visible { outline: 2px solid #86efac; outline-offset: -3px; }
+  #tcpc-referrals .ref-clickbox-icon { flex: 0 0 auto; display: flex; align-items: center; justify-content: center; width: 3rem; height: 3rem; border-radius: 9999px;
+    background: rgba(34, 197, 94, 0.18); border: 1px solid rgba(74, 222, 128, 0.55); color: #86efac; }
+  #tcpc-referrals .ref-clickbox-icon svg { width: 1.6rem; height: 1.6rem; }
+  #tcpc-referrals .ref-clickbox-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 0.15rem; }
+  #tcpc-referrals .ref-clickbox-title { font-size: 1.375rem; line-height: 1.75rem; font-weight: 700; color: #f0fdf4; }
+  #tcpc-referrals .ref-clickbox-cue { font-size: 0.9rem; line-height: 1.3rem; color: #86efac; }
+  #tcpc-referrals .ref-clickbox-chevron { flex: 0 0 auto; width: 1.75rem; height: 1.75rem; fill: none; stroke: #86efac; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round;
+    transform: rotate(0deg); transition: transform 0.2s ease; }
+  #tcpc-referrals details.ref-clickbox[open] > .ref-clickbox-summary .ref-clickbox-chevron { transform: rotate(180deg); }
+  #tcpc-referrals details.ref-clickbox[open] > .ref-clickbox-summary { border-bottom: 1px solid rgba(74, 222, 128, 0.35); border-radius: 0.75rem 0.75rem 0 0; }
+  #tcpc-referrals .ref-clickbox-body { padding: 1.1rem 1.25rem 1.25rem; font-size: 1rem; line-height: 1.6; }
+  #tcpc-referrals .ref-clickbox-body h4 { font-size: 1.125rem; line-height: 1.6rem; }
+  #tcpc-referrals .ref-clickbox-body li { margin: 0.4rem 0; }
+  #tcpc-referrals .ref-earn-panel { padding: 1rem 1.1rem; border-radius: 0.6rem; border: 1px solid rgba(74, 222, 128, 0.5);
+    background: linear-gradient(135deg, rgba(20, 83, 45, 0.45), rgba(15, 23, 42, 0.35)); box-shadow: inset 0 0 18px rgba(34, 197, 94, 0.10); }
+  #tcpc-referrals .ref-earn-panel h4 { margin-top: 0; font-size: 1.375rem; line-height: 1.75rem; color: #bbf7d0; }
+  #tcpc-referrals .ref-earn-panel .ref-earn-text { font-size: 1rem; line-height: 1.6; color: #f1f5f9; }
+  #tcpc-referrals .ref-earn-panel .ref-earn-money { font-size: 1.5rem; line-height: 2rem; color: #4ade80; font-weight: 800; white-space: nowrap; }
+  #tcpc-referrals .ref-earn-panel .ref-earn-note { font-size: 0.78rem; }
+  @media (max-width: 480px) {
+    #tcpc-referrals .ref-clickbox-summary { gap: 0.7rem; padding: 0.9rem; }
+    #tcpc-referrals .ref-clickbox-icon { width: 2.5rem; height: 2.5rem; }
+    #tcpc-referrals .ref-clickbox-title { font-size: 1.15rem; line-height: 1.5rem; }
+    #tcpc-referrals .ref-clickbox-body { padding: 0.9rem; }
+    #tcpc-referrals .ref-earn-panel .ref-earn-money { font-size: 1.25rem; }
+  }
+  @media (prefers-reduced-motion: reduce) { #tcpc-referrals .ref-clickbox-chevron, #tcpc-referrals details.ref-clickbox { transition: none; } }
 </style>
 
 <section id="tcpc-referrals" aria-labelledby="tcpc-referral-heading">
@@ -538,15 +576,25 @@
     <p class="ref-description">As a referred customer, you receive a one-time reward of one Xanax after completing 50 Xanax in qualifying insurance premiums. Legitimate insurance claims do not disqualify your welcome reward.</p>
   </div>
 
-  <details class="ref-details">
-    <summary>How the Referral Program Works</summary>
+  <details class="ref-details ref-clickbox">
+    <summary class="ref-clickbox-summary">
+      <span class="ref-clickbox-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M5 12v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7"/><path d="M7.5 8a2.5 2.5 0 0 1 0-5C11 3 12 8 12 8s1-5 4.5-5a2.5 2.5 0 0 1 0 5"/></svg></span>
+      <span class="ref-clickbox-text">
+        <span class="ref-clickbox-title">How the Referral Program Works</span>
+        <span class="ref-clickbox-cue">Tap to see how much you can earn</span>
+      </span>
+      <svg class="ref-clickbox-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+    </summary>
+    <div class="ref-clickbox-body">
     <!-- t181u: marketing text, word for word -->
+    <div class="ref-earn-panel">
     <h4>How Much Can You Earn?</h4>
     <p class="ref-earn-text">As a TCP&amp;C Referral Partner, you earn 2% of qualifying insurance premiums paid by your referred customers for 365 days.</p>
     <p class="ref-earn-text">For example, if you refer just 10 players who consistently purchase Weekly Essential coverage at 11 Xanax per week, you could earn 114.4 Xanax over one year — approximately <span class="ref-earn-money">$93.8 million</span>!</p>
     <p class="ref-earn-text">Refer 25 players and your potential earnings increase to <span class="ref-earn-money">$234.5 million</span>, or refer 50 players and earn approximately <span class="ref-earn-money">$469 million</span>!</p>
     <p class="ref-earn-text">There is no limit to the number of customers you can refer. The more you refer, the more you can earn.</p>
     <p class="ref-earn-note">Illustrative earnings assume 52 consecutive weekly policy purchases per referred customer and a Xanax market value of $820,000. Actual earnings may vary.</p>
+    </div>
     <h4>Referring Customer Benefits</h4>
     <ul>
       <li>Earn 2% of qualifying premiums generated by your referred customers.</li>
@@ -571,6 +619,7 @@
       <li>No second-level or multi-level commissions are permitted.</li>
       <li>Referral rewards do not directly generate loyalty credits.</li>
     </ul>
+    </div>
   </details>
 
   <div class="ref-footer" id="ref-dashboard-footer">
