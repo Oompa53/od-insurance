@@ -36,7 +36,7 @@
     .quicknav-pill:hover { border-color: #fb923c; color: #fdba74; background: rgba(124, 45, 18, 0.35); }
     .quicknav-pill:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; }
     @media (min-width: 768px) { .quicknav-list { flex-wrap: wrap; overflow-x: visible; justify-content: flex-start; padding-bottom: 3px; } }
-    .quicknav-target, .card[data-policy] { scroll-margin-top: 1rem; }
+    .quicknav-target, .card[data-policy], .store-section { scroll-margin-top: 1rem; }
     @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
     @keyframes quicknavFlash { 0%, 100% { box-shadow: 0 0 0 0 rgba(251, 146, 60, 0); } 20%, 70% { box-shadow: 0 0 0 3px #fb923c, 0 0 22px rgba(251, 146, 60, 0.45); } }
     .quicknav-flash { animation: quicknavFlash 1.8s ease-out 1; }
@@ -54,13 +54,10 @@
     <div class="quicknav-row">
       <span class="quicknav-label" id="quicknav-policies-label">Policies</span>
       <div class="quicknav-list" role="group" aria-labelledby="quicknav-policies-label">
-        <a class="quicknav-pill" href="#policy-card-xanax1" data-quicknav-policy="xanax1">Single Xanax</a>
-        <a class="quicknav-pill" href="#policy-card-ecstasy" data-quicknav-policy="ecstasy">Single Ecstasy</a>
-        <a class="quicknav-pill" href="#policy-card-stackcat" data-quicknav-policy="stackcat">Energy Stack Protection</a>
-        <a class="quicknav-pill" href="#policy-card-fulljump" data-quicknav-policy="fulljump">Happy Jump Protection</a>
-        <a class="quicknav-pill" href="#policy-card-weekess" data-quicknav-policy="weekess">Weekly Essential</a>
-        <a class="quicknav-pill" href="#policy-card-weekprot" data-quicknav-policy="weekprot">Weekly Premium</a>
-        <a class="quicknav-pill" href="#policy-card-monthly" data-quicknav-policy="monthly">Monthly Protection</a>
+        <a class="quicknav-pill" href="#section-single-dose" data-quicknav-section="single-dose">Single Dose</a>
+        <a class="quicknav-pill" href="#section-stack-jump" data-quicknav-section="stack-jump">Stack / Jump</a>
+        <a class="quicknav-pill" href="#section-weekly" data-quicknav-section="weekly">Weekly</a>
+        <a class="quicknav-pill" href="#section-monthly" data-quicknav-section="monthly">Monthly</a>
       </div>
     </div>
     <div class="quicknav-row">
@@ -83,7 +80,7 @@
       <p id="account-status-name" class="text-xl font-bold text-white mt-1"></p>
       <div class="mt-2 flex flex-wrap justify-center gap-2">
         <span class="inline-block text-xs font-semibold px-2 py-0.5 rounded-full border">ODX: <span id="account-status-odx"></span></span>
-        <span class="inline-block text-xs font-semibold px-2 py-0.5 rounded-full border border-sky-600 bg-sky-900/50 text-sky-200">Loyalty tier: <span id="account-status-tier"></span></span>
+        <span class="inline-block text-xs font-semibold px-2 py-0.5 rounded-full border border-sky-600 bg-sky-900/50 text-sky-200">Loyalty tier: <span id="account-status-tier" class="text-yellow-400"></span></span>
       </div>
     </div>
     <p id="loyalty-text" class="mt-2 text-orange-400 font-medium"><span id="loyalty-head">Your Loyalty Bonus:</span><br><span id="loyalty-body">Validate your Limited API key to check your status.</span></p>
@@ -639,7 +636,7 @@
       };
 
       container.innerHTML = STOREFRONT_SECTIONS.map(s => `
-        <section class="store-section" aria-labelledby="sec-${s.id}">
+        <section id="section-${s.id}" class="store-section" aria-labelledby="sec-${s.id}">
           <div class="store-section-head">
             <h2 id="sec-${s.id}" class="store-section-title">${s.title}</h2>
           </div>
@@ -755,7 +752,12 @@
     }
     function setAccountStatusTier(tier) {
       const el = document.getElementById("account-status-tier");
-      if (el) el.textContent = tier || "Unavailable";
+      if (!el) return;
+      if (!tier) { el.textContent = "Unavailable"; return; }
+      const d = typeof LOYALTY_TIER_DEFS === "object" ? LOYALTY_TIER_DEFS[tier] : null;
+      if (!d) { el.textContent = tier; return; }   // unknown tier: name only
+      el.textContent = "";
+      el.appendChild(yellowSpan(`${tier} - ${d}`));   // t167u: "Base - No Bonus", yellow
     }
 
     async function validateApi(inputId) {
@@ -864,11 +866,50 @@
     function setLoyaltyLines(head, rest) {
       const el = document.getElementById("loyalty-text");
       if (!el) return;
-      const h = document.createElement("span"); h.id = "loyalty-head"; h.textContent = head;
-      const b = document.createElement("span"); b.id = "loyalty-body"; b.textContent = rest;
+      const h = document.createElement("span"); h.id = "loyalty-head";
+      fillTierText(h, head, /(?<=^Your Loyalty Bonus: ).+ tier(?: - .+)?(?=\.$)/);   // "Base tier - No Bonus" / "Silver tier - +1 Xanax per claim" / ...
+      const b = document.createElement("span"); b.id = "loyalty-body";
+      fillTierText(b, rest, /(?<=gets you to )[A-Z][A-Za-z]*(?= \(|\.)/);   // line 2: the next tier name, "... gets you to Silver (+1 Xanax per claim)."
       el.replaceChildren(h, document.createElement("br"), b);
     }
 
+    // t166u / t167u: the tier name ("Base", "Silver", "Gold", ...) is followed by its definition, e.g. "Base tier - No Bonus".
+    // The tier name AND its definition sit in one yellow span (text-yellow-400); the rest of the line keeps the line's orange.
+    // Definitions come from the loyalty API's `tiers` list (name + bonus_xanax, the backend's own rules); until it has loaded,
+    // LOYALTY_TIER_DEFS (kept identical to app.py's LOYALTY_TIERS / LOYALTY_BASE_NAME by a test) is used.
+    // Text is set with textContent only, so API data is never parsed as HTML.
+    var LOYALTY_TIER_SPAN_CLASS = "text-yellow-400";
+    var LOYALTY_TIER_DEFS = { Base: "No Bonus", Silver: "+1 Xanax per claim", Gold: "+2 Xanax per claim" };
+    function setLoyaltyTierDefs(tiers) {
+      const m = {};
+      (Array.isArray(tiers) ? tiers : []).forEach(t => {
+        if (t && typeof t.name === "string" && t.name && Number.isFinite(Number(t.bonus_xanax))) {
+          const b = Number(t.bonus_xanax);
+          m[t.name] = b > 0 ? `+${b} Xanax per claim` : "No Bonus";
+        }
+      });
+      if (Object.keys(m).length) LOYALTY_TIER_DEFS = m;
+    }
+    function tierLabel(name) {
+      const d = LOYALTY_TIER_DEFS[name];
+      return d ? `${name} tier - ${d}` : `${name} tier`;
+    }
+    // Wraps `text` in yellow. If `anchor` is given, the text starts after that phrase.
+    function yellowSpan(text) {
+      const t = document.createElement("span");
+      t.className = LOYALTY_TIER_SPAN_CLASS;
+      t.setAttribute("data-loyalty-tier", "");
+      t.textContent = text;
+      return t;
+    }
+    function fillTierText(span, text, re) {
+      const m = re.exec(text);
+      if (!m) { span.textContent = text; return; }
+      span.textContent = "";
+      span.appendChild(document.createTextNode(text.slice(0, m.index)));
+      span.appendChild(yellowSpan(m[0]));
+      span.appendChild(document.createTextNode(text.slice(m.index + m[0].length)));
+    }
     async function loadLoyalty() {
       if (!currentPlayerId) return;
       try {
@@ -876,6 +917,7 @@
         const data = await res.json();
         const earned = data.qualifying_premium_90d || 0;
         const tier = data.tier || "Base";
+        setLoyaltyTierDefs(data.tiers);
         if (typeof setAccountStatusTier === "function") setAccountStatusTier(tier);   // t156u: same tier source as the loyalty line
         // Bonus per claim of each tier, from the API's tier list (fallback: Silver +1, Gold +2).
         const tierBonus = { Silver: 1, Gold: 2 };
@@ -889,7 +931,7 @@
         } else if (tier !== "Base") {
           line += " You're at the top tier.";
         }
-        setLoyaltyLines(head, line);
+        setLoyaltyLines(`Your Loyalty Bonus: ${tierLabel(tier)}.`, line);
       } catch (e) {
         setLoyaltyLines("Your Loyalty Bonus:", "Could not load your loyalty status. Validate your Limited API key to check your status.");
         if (typeof setAccountStatusTier === "function") setAccountStatusTier(null);
@@ -1517,8 +1559,8 @@
     header.appendChild(ownerDiv);
     loadSalesStatus();
 
-    // t163u: quick navigation. The pills are real anchors (they work without JS); this adds smooth scrolling and, for a
-    // policy pill, a brief highlight on the card. It never selects or expands a card.
+    // t163u / t165u: quick navigation. The pills are real anchors (they work without JS); this adds smooth scrolling and,
+    // for a Policies pill, a brief highlight on the whole policy-type section panel. It never selects or expands a card.
     (function quickNav() {
       const nav = document.getElementById("quick-nav");
       if (!nav) return;
@@ -1526,7 +1568,7 @@
         const a = ev.target && ev.target.closest ? ev.target.closest("a.quicknav-pill") : null;
         if (!a) return;
         const id = (a.getAttribute("href") || "").slice(1);
-        const isPolicy = a.hasAttribute("data-quicknav-policy");
+        const isPolicy = a.hasAttribute("data-quicknav-section");
         const target = document.getElementById(id) || (isPolicy ? document.getElementById("policy-cards") : null);
         if (!target) return;
         ev.preventDefault();
