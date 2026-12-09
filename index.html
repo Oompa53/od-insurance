@@ -65,6 +65,19 @@
     #buy-a-policy:has(#toggle-buy-a-policy[aria-expanded="false"]):hover { border-color: #7dd3fc;
       box-shadow: 0 0 0 1px rgba(125, 211, 252, 0.45), 0 0 30px rgba(56, 189, 248, 0.38), 0 10px 30px rgba(0, 0, 0, 0.35); }
     @media (prefers-reduced-motion: reduce) { #buy-a-policy, #buy-a-policy:has(#toggle-buy-a-policy[aria-expanded="false"]) { transition: none; } }
+    /* t190u: the collapsed halo breathes slowly (2.8s ease-in-out, infinite) between the t189u glow and a modestly brighter one.
+       Only box-shadow and border colour change: no scale, movement, flash or size change. Collapsed only (aria-expanded="false");
+       when open the box has animation: none and looks exactly as before. On hover the animation is off and the brighter static hover glow shows. */
+    @keyframes buyPolicyHaloPulse {
+      0%, 100% { border-color: #38bdf8; box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.25), 0 0 22px rgba(56, 189, 248, 0.22), 0 10px 30px rgba(0, 0, 0, 0.35); }
+      50% { border-color: #7dd3fc; box-shadow: 0 0 0 1px rgba(125, 211, 252, 0.42), 0 0 30px rgba(56, 189, 248, 0.38), 0 10px 30px rgba(0, 0, 0, 0.35); }
+    }
+    #buy-a-policy { animation: none; }
+    #buy-a-policy:has(#toggle-buy-a-policy[aria-expanded="false"]) { animation: buyPolicyHaloPulse 2.8s ease-in-out infinite; }
+    #buy-a-policy:has(#toggle-buy-a-policy[aria-expanded="false"]):hover { animation: none; }   /* hover shows the static brighter hover glow */
+    @media (prefers-reduced-motion: reduce) {
+      #buy-a-policy, #buy-a-policy:has(#toggle-buy-a-policy[aria-expanded="false"]) { animation: none; }
+    }
     /* t179u: collapsible content cards (Policy History, Key Rules, Customer Bonuses, TCP&C Referral Partners). Same header-button
        pattern as "Buy A Policy" and the policy groups: a full-width button over the header row, rotating chevron, hidden body.
        Closed = compact header-only card; open = the normal card with its content. */
