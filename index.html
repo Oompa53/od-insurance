@@ -64,32 +64,40 @@
 
   <section class="card rounded-xl p-6 mb-8">
     <h2 class="text-2xl font-bold text-sky-400 mb-6">How it works</h2>
-    <p class="text-slate-300 mb-6">Three steps.</p>
     <div class="space-y-6">
       <div class="flex gap-4">
         <div class="flex-shrink-0 w-10 h-10 rounded-full bg-sky-600 flex items-center justify-center font-bold text-white">1</div>
         <div>
-          <h3 class="font-semibold text-sky-300">Buy the policy first</h3>
+          <h3 class="font-semibold text-sky-300">Validate your API key</h3>
           <p class="text-sm text-slate-300 mt-1">
-            Send the correct number of Xanax to <a href="https://www.torn.com/profiles.php?XID=4504627" target="_blank" class="text-sky-400 underline">OompaX [4504627]</a> with the exact message shown on the policy card. Coverage starts when the Xanax is received. You must do this before you take the drug.
+            Enter your Limited Torn API key so we can verify your account, insurance eligibility and loyalty benefits.
           </p>
         </div>
       </div>
       <div class="flex gap-4">
         <div class="flex-shrink-0 w-10 h-10 rounded-full bg-sky-600 flex items-center justify-center font-bold text-white">2</div>
         <div>
-          <h3 class="font-semibold text-sky-300">Use the drug inside the policy time frame</h3>
+          <h3 class="font-semibold text-sky-300">Choose and purchase your coverage</h3>
           <p class="text-sm text-slate-300 mt-1">
-            Take the covered drug within the time shown on the card. If you do not overdose, the policy expires.
+            Select your policy and coverage amount. Click Purchase Policy to register your coverage, then send the required Xanax to OompaX using the exact payment message provided.
           </p>
         </div>
       </div>
       <div class="flex gap-4">
         <div class="flex-shrink-0 w-10 h-10 rounded-full bg-sky-600 flex items-center justify-center font-bold text-white">3</div>
         <div>
-          <h3 class="font-semibold text-sky-300">Get paid if you overdose</h3>
+          <h3 class="font-semibold text-sky-300">Confirm coverage and train</h3>
           <p class="text-sm text-slate-300 mt-1">
-            All payouts are sent in Xanax. Payouts are sent within 8 hours (frequently within 2 hours).
+            Once your payment is received, your policy becomes active. Confirm your coverage before taking the insured drug.
+          </p>
+        </div>
+      </div>
+      <div class="flex gap-4">
+        <div class="flex-shrink-0 w-10 h-10 rounded-full bg-sky-600 flex items-center justify-center font-bold text-white">4</div>
+        <div>
+          <h3 class="font-semibold text-sky-300">Receive your payout if you overdose</h3>
+          <p class="text-sm text-slate-300 mt-1">
+            We automatically monitor for covered overdoses and file claims on your behalf. All approved payouts are made in Xanax within eight hours, frequently within two.
           </p>
         </div>
       </div>
@@ -467,7 +475,7 @@
     function renderPolicies(focusId) {
       const container = document.getElementById("policy-cards");
       const isOwner = currentPlayerId === 4504627;
-      const buttonText = isOwner ? "Test Purchase" : (salesOpen ? "Send Xanax" : "Sales paused");
+      const buttonText = isOwner ? "Test Purchase" : (salesOpen ? "Purchase Policy" : "Sales paused");
       const buyDisabled = !salesOpen && !isOwner;  // owner's Test Purchase keeps working while paused
 
       const renderCard = p => {
