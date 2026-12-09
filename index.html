@@ -55,6 +55,16 @@
     #buy-a-policy-body { margin-top: 1rem; padding-top: 1.1rem; border-top: 1px solid #2b3444; }
     #buy-a-policy-body[hidden] { display: none; }
     #buy-a-policy-body #policy-cards { margin-bottom: 0; }
+    /* t189u: while collapsed, "Buy A Policy" gets the same halo treatment as the referral click box (border ring + soft outer glow,
+       stronger on hover), in its own sky-blue accent (#38bdf8). Keyed off the header button's aria-expanded="false"; when open the box is
+       exactly as before (no glow). Only colours and shadows change, so the doubled header height is unaffected. */
+    #buy-a-policy:has(#toggle-buy-a-policy[aria-expanded="false"]) { border-color: #38bdf8;
+      background: linear-gradient(135deg, rgba(3, 105, 161, 0.30) 0%, #151a23 55%, rgba(56, 189, 248, 0.10) 100%);
+      box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.25), 0 0 22px rgba(56, 189, 248, 0.22), 0 10px 30px rgba(0, 0, 0, 0.35);
+      transition: box-shadow 0.2s ease, border-color 0.2s ease; }
+    #buy-a-policy:has(#toggle-buy-a-policy[aria-expanded="false"]):hover { border-color: #7dd3fc;
+      box-shadow: 0 0 0 1px rgba(125, 211, 252, 0.45), 0 0 30px rgba(56, 189, 248, 0.38), 0 10px 30px rgba(0, 0, 0, 0.35); }
+    @media (prefers-reduced-motion: reduce) { #buy-a-policy, #buy-a-policy:has(#toggle-buy-a-policy[aria-expanded="false"]) { transition: none; } }
     /* t179u: collapsible content cards (Policy History, Key Rules, Customer Bonuses, TCP&C Referral Partners). Same header-button
        pattern as "Buy A Policy" and the policy groups: a full-width button over the header row, rotating chevron, hidden body.
        Closed = compact header-only card; open = the normal card with its content. */
