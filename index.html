@@ -410,6 +410,30 @@
 
     // Exact premium + payout for the chosen tier. Same data as registration: costOf() is what sendPremium() sends,
     // the payouts are the card's own payout fields (checked against app.py by the tests).
+    // t151u: base (1x) payout shown on the collapsed card, right under the facts block. Same data and labels as the
+    // expanded summary (summaryHtml): standardPayout / odxPayout, the Stack tier ladder, the Happy Jump Ecstasy payout.
+    function basePayoutHtml(p) {
+      const m = lowestTier(p);
+      const row = (label, value) => `<div><dt class="text-slate-200 font-normal">${label}</dt><dd class="whitespace-nowrap">${value}</dd></div>`;
+      let rows;
+      if (p.isFullJump) {
+        rows = row("If you OD on Xanax:", payoutPair(p.standardPayout * m, p.odxPayout * m))
+             + row("If you OD on Ecstasy:", payoutPair(p.ecstasyPayout * m, p.ecstasyOdxPayout * m));
+      } else if (p.tiers) {
+        const nth = ["1st", "2nd", "3rd", "4th"];
+        rows = p.tiers.map(([st, o], i) => row(`${nth[i]} Xanax:`, payoutPair(st * m, o * m))).join("");
+      } else {
+        rows = row("Claim Payout:", payoutPair(p.standardPayout * m, p.odxPayout * m));
+      }
+      return `
+            <div class="rounded-lg border-2 border-sky-400 bg-sky-900/40 p-3 -mt-1 mb-3" data-base-payout="${p.id}">
+              <p class="text-xs uppercase tracking-wide text-sky-300 mb-1">Base payout (1x)</p>
+              <dl class="text-sm font-semibold text-white space-y-1">
+                ${rows}
+              </dl>
+            </div>`;
+    }
+
     function summaryHtml(p, mult) {
       const std = p.standardPayout * mult, odx = p.odxPayout * mult;
       let payout;
@@ -507,6 +531,7 @@
             <dl class="text-xs bg-slate-800/50 rounded p-2 mt-2 mb-3 space-y-1">
               ${facts.map(([k, v]) => `<div class="flex justify-between gap-3"><dt class="text-slate-400 shrink-0">${k}</dt><dd class="text-slate-100 text-right">${v}</dd></div>`).join("")}
             </dl>
+            ${selected ? "" : basePayoutHtml(p)}
             ${p.noLoyalty ? `<p class="text-xs text-slate-400 mb-2">Loyalty bonus does not apply.</p>` : ""}
             ${rulesNote}
             ${toggle}
