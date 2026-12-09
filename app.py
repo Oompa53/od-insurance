@@ -457,6 +457,7 @@ def init_db():
         backfill_multipliers(conn)
         backfill_metrics(conn)
         backfill_tier_ladders(conn)
+        init_referral_schema(conn)
         conn.execute("ANALYZE")
     conn.close()
 
@@ -2256,6 +2257,11 @@ def poll_once(blocking=True, overdoses=True):
                     log.warning("Payment check failed: %s", e)
             with conn:
                 expire_unpaid(conn, now)
+            try:
+                with conn:
+                    referral_tick(conn, now)   # t172u: commission sweep every cycle, weekly payout job
+            except Exception:
+                log.exception("Referral sweep failed")
         finally:
             conn.close()
     finally:
@@ -3659,6 +3665,452 @@ def action_refund_policy(conn, policy_id, now):
     return True, f"Policy #{policy_id} marked refunded ({r['premium']} Xanax)."
 
 
+# ----------------------------------------------------------------------------- TCP&C Referral Partners (t172u)
+# 2% recurring commission model. All amounts are INTEGER hundredths of a Xanax (1 Xanax = 100); never floats.
+#  - Referring customer: 2 hundredths per qualifying premium Xanax (1 Xanax per 50), for 365 days from the referred
+#    customer's first genuine paid policy activation. Fractions accumulate across all referred customers and carry forward.
+#  - Referred customer: one-time 1 Xanax welcome reward once their completed qualifying premiums reach 50 Xanax.
+#  - Qualifying policy ("completed / retained"): paid (paid_at set), not a test purchase, never refunded, status 'active'
+#    or 'replaced' (so never rejected / unpaid / pending), and its coverage is over (end_time passed, which also covers a
+#    reached dose cap; or all claims used; or replaced by a newer purchase). Claims do not disqualify it. It must have been
+#    purchased (created) and activated (paid) on or before the referral's expires_at.
+#  - Weekly job (background poller and `python app.py referral-payouts`): sweep, then turn each referrer's balance into
+#    whole-Xanax queued payouts with unique txn ids. The owner sends the Xanax by hand in Torn and marks them paid.
+import secrets as _secrets
+
+REFERRAL_RATE_HUNDREDTHS_PER_XANAX = 2      # 2% of 1 Xanax = 2 hundredths
+REFERRAL_DAYS = 365
+REFERRAL_WELCOME_THRESHOLD_HUNDREDTHS = 5000  # 50 Xanax of completed qualifying premium
+REFERRAL_WELCOME_XANAX = 1
+REFERRAL_MIN_PAYOUT_XANAX = 1
+REFERRAL_PILOT_DAYS = 90
+REFERRAL_PAYOUT_INTERVAL = 7 * 86400
+REFERRAL_RETENTION_DAYS = 90
+REFERRAL_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+REFERRAL_CODE_RE = re.compile(r"^[A-Z0-9]{4,16}$")
+# Completed + retained (see the header comment). Params: now, now.
+REFERRAL_COMPLETED_SQL = ("p.paid_at IS NOT NULL AND p.test_mode = 0 AND p.refund_status IS NULL "
+                          "AND p.status IN ('active', 'replaced') "
+                          "AND (p.status = 'replaced' OR (p.end_time > 0 AND p.end_time <= ?) OR p.claims_used >= p.max_claims)")
+REFERRAL_GENUINE_PAID_SQL = ("p.paid_at IS NOT NULL AND p.test_mode = 0 AND p.refund_status IS NULL "
+                             "AND p.status IN ('active', 'replaced')")
+
+
+def init_referral_schema(conn):
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS referral_codes (
+            player_id  INTEGER PRIMARY KEY,
+            code       TEXT NOT NULL UNIQUE,
+            created_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS referrals (
+            id            INTEGER PRIMARY KEY AUTOINCREMENT,
+            referring_id  INTEGER NOT NULL,
+            referred_id   INTEGER NOT NULL UNIQUE,      -- one permanent referrer per referred customer
+            code          TEXT NOT NULL,
+            registered_at INTEGER NOT NULL,             -- when the verified key + link were recorded
+            first_paid_at INTEGER,                      -- first genuine paid policy activation (clock start)
+            expires_at    INTEGER,                      -- first_paid_at + 365 days
+            status        TEXT NOT NULL DEFAULT 'registered'   -- registered / active / expired
+        );
+        CREATE INDEX IF NOT EXISTS idx_referrals_referring ON referrals(referring_id);
+        -- commission ledger: one credit per policy, ever
+        CREATE TABLE IF NOT EXISTS referral_commissions (
+            id                INTEGER PRIMARY KEY AUTOINCREMENT,
+            referral_id       INTEGER NOT NULL REFERENCES referrals(id),
+            referring_id      INTEGER NOT NULL,
+            referred_id       INTEGER NOT NULL,
+            policy_id         INTEGER NOT NULL UNIQUE,
+            premium           INTEGER NOT NULL,         -- whole Xanax
+            amount_hundredths INTEGER NOT NULL,
+            status            TEXT NOT NULL DEFAULT 'credited',   -- credited / void
+            created_at        INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_refcomm_referring ON referral_commissions(referring_id);
+        CREATE INDEX IF NOT EXISTS idx_refcomm_referred ON referral_commissions(referred_id);
+        -- reward payments (commission payouts and welcome rewards); every row has a unique transaction id
+        CREATE TABLE IF NOT EXISTS referral_rewards (
+            id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            txn_id       TEXT NOT NULL UNIQUE,
+            kind         TEXT NOT NULL,                 -- commission / welcome
+            player_id    INTEGER NOT NULL,
+            amount_xanax INTEGER NOT NULL,
+            status       TEXT NOT NULL DEFAULT 'queued', -- queued / paid / void
+            created_at   INTEGER NOT NULL,
+            paid_at      INTEGER,
+            voided_at    INTEGER,
+            note         TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_refrew_player ON referral_rewards(player_id);
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_refrew_welcome ON referral_rewards(player_id) WHERE kind = 'welcome';
+    """)
+    now = int(time.time())
+    conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('referral_enrollment_open', '1')")
+    conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('referral_pilot_start', ?)", (str(now),))
+    start = int(get_setting(conn, "referral_pilot_start", now))
+    conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('referral_pilot_end', ?)",
+                 (str(start + REFERRAL_PILOT_DAYS * 86400),))
+
+
+def fmt_hundredths(h):
+    h = int(h or 0)
+    sign = "-" if h < 0 else ""
+    h = abs(h)
+    return f"{sign}{h // 100}.{h % 100:02d}"
+
+
+def referral_settings(conn, now=None):
+    now = int(now or time.time())
+    start = int(get_setting(conn, "referral_pilot_start", now))
+    end = int(get_setting(conn, "referral_pilot_end", start + REFERRAL_PILOT_DAYS * 86400))
+    switch = get_setting(conn, "referral_enrollment_open", "1") != "0"
+    return {"enrollment_switch": switch, "pilot_start": start, "pilot_end": end,
+            "enrollment_open": switch and now < end, "pilot_over": now >= end,
+            "last_payout_run": int(get_setting(conn, "referral_last_payout_run", 0) or 0) or None}
+
+
+def set_referral_settings(conn, enrollment_open=None, pilot_end=None):
+    if enrollment_open is not None:
+        conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('referral_enrollment_open', ?)",
+                     ("1" if enrollment_open else "0",))
+    if pilot_end is not None:
+        conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('referral_pilot_end', ?)", (str(int(pilot_end)),))
+
+
+def _new_code(conn):
+    for _ in range(50):
+        code = "".join(_secrets.choice(REFERRAL_CODE_ALPHABET) for _ in range(8))
+        if not conn.execute("SELECT 1 FROM referral_codes WHERE code = ?", (code,)).fetchone():
+            return code
+    raise RuntimeError("could not allocate a referral code")
+
+
+def _new_txn_id(conn, kind, now):
+    prefix = "RC" if kind == "commission" else "RW"
+    day = datetime.datetime.fromtimestamp(now, datetime.timezone.utc).strftime("%Y%m%d")
+    for _ in range(50):
+        txn = f"{prefix}-{day}-{_secrets.token_hex(4).upper()}"
+        if not conn.execute("SELECT 1 FROM referral_rewards WHERE txn_id = ?", (txn,)).fetchone():
+            return txn
+    raise RuntimeError("could not allocate a transaction id")
+
+
+def has_genuine_paid_policy(conn, player_id):
+    """Any real (non-test) policy that was ever paid for, refunded or not, rejected or not: an existing paying customer."""
+    return conn.execute("SELECT 1 FROM policies p WHERE p.player_id = ? AND p.paid_at IS NOT NULL AND p.test_mode = 0 LIMIT 1",
+                        (player_id,)).fetchone() is not None
+
+
+def referral_code_for(conn, player_id, now, create=True):
+    """The player's permanent referral code. Only existing customers (a genuine, retained paid policy) get one."""
+    r = conn.execute("SELECT code FROM referral_codes WHERE player_id = ?", (player_id,)).fetchone()
+    if r:
+        return r["code"]
+    if not create or player_id == OWNER_ID:
+        return None
+    if not conn.execute(f"SELECT 1 FROM policies p WHERE p.player_id = ? AND {REFERRAL_GENUINE_PAID_SQL} LIMIT 1",
+                        (player_id,)).fetchone():
+        return None
+    code = _new_code(conn)
+    conn.execute("INSERT INTO referral_codes (player_id, code, created_at) VALUES (?, ?, ?)", (player_id, code, now))
+    return code
+
+
+REFERRAL_REJECT_MESSAGES = {
+    "invalid_code": "That referral code is not valid.",
+    "unknown_code": "That referral code does not exist.",
+    "self_referral": "You cannot use your own referral link.",
+    "already_referred": "You already have a referring customer; it cannot be changed.",
+    "existing_customer": "Referral links are for new customers only; existing customers cannot be assigned a referrer.",
+    "enrollment_paused": "New referral enrollment is currently paused.",
+    "owner": "The owner account cannot take part in the referral program.",
+}
+
+
+def attribute_referral(conn, player_id, code, now):
+    """Record a referral for a VERIFIED player id (from the key check). Returns (status, message):
+    'recorded' or a rejection reason from REFERRAL_REJECT_MESSAGES. Call inside a transaction."""
+    code = str(code or "").strip().upper()
+    if not REFERRAL_CODE_RE.match(code):
+        return "invalid_code", REFERRAL_REJECT_MESSAGES["invalid_code"]
+    if player_id == OWNER_ID:
+        return "owner", REFERRAL_REJECT_MESSAGES["owner"]
+    owner = conn.execute("SELECT player_id FROM referral_codes WHERE code = ?", (code,)).fetchone()
+    if owner is None:
+        return "unknown_code", REFERRAL_REJECT_MESSAGES["unknown_code"]
+    referring = owner["player_id"]
+    if referring == player_id:
+        return "self_referral", REFERRAL_REJECT_MESSAGES["self_referral"]
+    if conn.execute("SELECT 1 FROM referrals WHERE referred_id = ?", (player_id,)).fetchone():
+        return "already_referred", REFERRAL_REJECT_MESSAGES["already_referred"]
+    if has_genuine_paid_policy(conn, player_id):
+        return "existing_customer", REFERRAL_REJECT_MESSAGES["existing_customer"]
+    if not referral_settings(conn, now)["enrollment_open"]:
+        return "enrollment_paused", REFERRAL_REJECT_MESSAGES["enrollment_paused"]
+    try:
+        conn.execute("INSERT INTO referrals (referring_id, referred_id, code, registered_at, status) VALUES (?, ?, ?, ?, 'registered')",
+                     (referring, player_id, code, now))
+    except sqlite3.IntegrityError:
+        return "already_referred", REFERRAL_REJECT_MESSAGES["already_referred"]
+    log.info("Referral recorded: %s referred by %s", player_id, referring)
+    return "recorded", "Referral recorded. Welcome to TCP&C!"
+
+
+def referral_sweep(conn, now):
+    """Idempotent: start clocks, credit completed qualifying policies (once each), void credits whose policy was later
+    refunded/rejected, and queue welcome rewards (once per referred customer). Returns counts. Call inside a transaction."""
+    out = {"clocks": 0, "credits": 0, "voided": 0, "welcome": 0}
+    for ref in conn.execute("SELECT * FROM referrals").fetchall():
+        first, expires = ref["first_paid_at"], ref["expires_at"]
+        if first is None:
+            r = conn.execute(f"SELECT MIN(p.paid_at) AS t FROM policies p WHERE p.player_id = ? AND {REFERRAL_GENUINE_PAID_SQL}",
+                             (ref["referred_id"],)).fetchone()
+            if r and r["t"]:
+                first, expires = int(r["t"]), int(r["t"]) + REFERRAL_DAYS * 86400
+                conn.execute("UPDATE referrals SET first_paid_at = ?, expires_at = ?, status = 'active' WHERE id = ?",
+                             (first, expires, ref["id"]))
+                out["clocks"] += 1
+        if first is None:
+            continue
+        status = "expired" if now > expires else "active"
+        if status != ref["status"]:
+            conn.execute("UPDATE referrals SET status = ? WHERE id = ?", (status, ref["id"]))
+        rows = conn.execute(f"""SELECT p.id, p.premium FROM policies p
+                                WHERE p.player_id = ? AND {REFERRAL_COMPLETED_SQL}
+                                  AND p.created_at <= ? AND p.paid_at <= ?
+                                  AND NOT EXISTS (SELECT 1 FROM referral_commissions rc WHERE rc.policy_id = p.id)""",
+                            (ref["referred_id"], now, expires, expires)).fetchall()
+        for p in rows:
+            amount = int(p["premium"]) * REFERRAL_RATE_HUNDREDTHS_PER_XANAX
+            cur = conn.execute("""INSERT OR IGNORE INTO referral_commissions (referral_id, referring_id, referred_id, policy_id,
+                                      premium, amount_hundredths, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'credited', ?)""",
+                               (ref["id"], ref["referring_id"], ref["referred_id"], p["id"], int(p["premium"]), amount, now))
+            out["credits"] += cur.rowcount
+        # a credited policy that was later refunded or rejected no longer qualifies
+        cur = conn.execute("""UPDATE referral_commissions SET status = 'void'
+                              WHERE referral_id = ? AND status = 'credited' AND policy_id IN (
+                                  SELECT id FROM policies WHERE refund_status IS NOT NULL OR status NOT IN ('active', 'replaced')
+                                                             OR test_mode != 0)""", (ref["id"],))
+        out["voided"] += cur.rowcount
+        q = conn.execute("""SELECT COALESCE(SUM(premium), 0) AS s FROM referral_commissions
+                            WHERE referred_id = ? AND status = 'credited'""", (ref["referred_id"],)).fetchone()["s"]
+        if int(q) * 100 >= REFERRAL_WELCOME_THRESHOLD_HUNDREDTHS and not conn.execute(
+                "SELECT 1 FROM referral_rewards WHERE player_id = ? AND kind = 'welcome'", (ref["referred_id"],)).fetchone():
+            conn.execute("""INSERT OR IGNORE INTO referral_rewards (txn_id, kind, player_id, amount_xanax, status, created_at, note)
+                            VALUES (?, 'welcome', ?, ?, 'queued', ?, 'Welcome reward: 50 Xanax of completed policies')""",
+                         (_new_txn_id(conn, "welcome", now), ref["referred_id"], REFERRAL_WELCOME_XANAX, now))
+            out["welcome"] += 1
+    return out
+
+
+def referrer_balance(conn, player_id):
+    """(credited_hundredths, paid_xanax, queued_xanax, carry_hundredths) for a referring customer. The carry is what has
+    not been turned into a payout yet: credited - 100 * (queued + paid). Void payouts go back into the carry."""
+    credited = conn.execute("""SELECT COALESCE(SUM(amount_hundredths), 0) AS s FROM referral_commissions
+                               WHERE referring_id = ? AND status = 'credited'""", (player_id,)).fetchone()["s"]
+    paid = conn.execute("""SELECT COALESCE(SUM(amount_xanax), 0) AS s FROM referral_rewards
+                           WHERE player_id = ? AND kind = 'commission' AND status = 'paid'""", (player_id,)).fetchone()["s"]
+    queued = conn.execute("""SELECT COALESCE(SUM(amount_xanax), 0) AS s FROM referral_rewards
+                             WHERE player_id = ? AND kind = 'commission' AND status = 'queued'""", (player_id,)).fetchone()["s"]
+    credited, paid, queued = int(credited), int(paid), int(queued)
+    return credited, paid, queued, credited - 100 * (paid + queued)
+
+
+def run_referral_payouts(conn, now):
+    """Weekly payout job (also the owner's 'Run weekly payout now'). Idempotent: a second run right after the first
+    queues nothing, because queued payouts already count against the balance. Returns the new payout rows."""
+    referral_sweep(conn, now)
+    made = []
+    for r in conn.execute("SELECT DISTINCT referring_id FROM referral_commissions WHERE status = 'credited'").fetchall():
+        pid = r["referring_id"]
+        _, _, _, carry = referrer_balance(conn, pid)
+        whole = carry // 100
+        if whole >= REFERRAL_MIN_PAYOUT_XANAX:
+            txn = _new_txn_id(conn, "commission", now)
+            conn.execute("""INSERT INTO referral_rewards (txn_id, kind, player_id, amount_xanax, status, created_at, note)
+                            VALUES (?, 'commission', ?, ?, 'queued', ?, ?)""",
+                         (txn, pid, int(whole), now, f"Weekly commission payout ({fmt_hundredths(whole * 100)} of {fmt_hundredths(carry)} Xanax)"))
+            made.append({"txn_id": txn, "player_id": pid, "amount_xanax": int(whole)})
+    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('referral_last_payout_run', ?)", (str(now),))
+    return made
+
+
+def referral_tick(conn, now):
+    """Background loop hook: sweep every cycle, run the payout job once a week."""
+    referral_sweep(conn, now)
+    last = int(get_setting(conn, "referral_last_payout_run", 0) or 0)
+    if now - last >= REFERRAL_PAYOUT_INTERVAL:
+        return run_referral_payouts(conn, now)
+    return []
+
+
+def action_referral_reward(conn, reward_id, new_status, now):
+    r = conn.execute("SELECT * FROM referral_rewards WHERE id = ?", (reward_id,)).fetchone()
+    if r is None:
+        return False, "Referral payout not found."
+    if r["status"] != "queued":
+        return False, f"Payout {r['txn_id']} is already {r['status']}."
+    if new_status == "paid":
+        conn.execute("UPDATE referral_rewards SET status = 'paid', paid_at = ? WHERE id = ?", (now, reward_id))
+        return True, f"Payout {r['txn_id']} marked paid ({r['amount_xanax']} Xanax to [{r['player_id']}])."
+    conn.execute("UPDATE referral_rewards SET status = 'void', voided_at = ? WHERE id = ?", (now, reward_id))
+    extra = " The amount goes back into the referrer's balance." if r["kind"] == "commission" else " Welcome rewards are not re-issued."
+    return True, f"Payout {r['txn_id']} voided.{extra}"
+
+
+def _player_names(conn):
+    return {r["player_id"]: r["player_name"] for r in conn.execute(
+        "SELECT player_id, player_name FROM policies WHERE player_name IS NOT NULL ORDER BY id")}
+
+
+def _reward_dict(r, names=None):
+    return {"id": r["id"], "txn_id": r["txn_id"], "kind": r["kind"], "player_id": r["player_id"],
+            "player_name": (names or {}).get(r["player_id"]), "amount_xanax": r["amount_xanax"], "status": r["status"],
+            "created_at": r["created_at"], "paid_at": r["paid_at"], "voided_at": r["voided_at"], "note": r["note"]}
+
+
+def customer_referral_info(conn, player_id, now):
+    """Customer-facing data for ONE verified player: only their own numbers (never other players' data)."""
+    st = referral_settings(conn, now)
+    code = referral_code_for(conn, player_id, now, create=True)
+    credited, paid, queued, carry = referrer_balance(conn, player_id)
+    refs = conn.execute("SELECT status FROM referrals WHERE referring_id = ?", (player_id,)).fetchall()
+    mine = conn.execute("SELECT * FROM referrals WHERE referred_id = ?", (player_id,)).fetchone()
+    welcome = None
+    if mine:
+        q = int(conn.execute("SELECT COALESCE(SUM(premium), 0) AS s FROM referral_commissions WHERE referred_id = ? AND status = 'credited'",
+                             (player_id,)).fetchone()["s"])
+        w = conn.execute("SELECT * FROM referral_rewards WHERE player_id = ? AND kind = 'welcome'", (player_id,)).fetchone()
+        welcome = {"status": w["status"] if w else "in_progress", "txn_id": w["txn_id"] if w else None,
+                   "qualifying_premium": q, "threshold_xanax": REFERRAL_WELCOME_THRESHOLD_HUNDREDTHS // 100,
+                   "reward_xanax": REFERRAL_WELCOME_XANAX}
+    rewards = [_reward_dict(r) for r in conn.execute(
+        "SELECT * FROM referral_rewards WHERE player_id = ? ORDER BY id DESC LIMIT 100", (player_id,))]
+    for r in rewards:
+        r.pop("player_name", None)
+    return {"success": True, "code": code, "eligible": code is not None,
+            "enrollment_open": st["enrollment_open"], "pilot_end": st["pilot_end"],
+            "referral_count": len(refs), "active_referrals": sum(1 for r in refs if r["status"] == "active"),
+            "accrued_hundredths": credited, "accrued": fmt_hundredths(credited),
+            "unpaid_hundredths": credited - 100 * paid, "unpaid": fmt_hundredths(credited - 100 * paid),
+            "queued_xanax": queued, "carry_hundredths": carry, "carry": fmt_hundredths(carry),
+            "paid_xanax": paid, "referred": bool(mine), "welcome": welcome, "payouts": rewards,
+            "program": {"rate_percent": 2, "xanax_per_commission": 50, "days": REFERRAL_DAYS,
+                        "welcome_threshold_xanax": REFERRAL_WELCOME_THRESHOLD_HUNDREDTHS // 100,
+                        "welcome_xanax": REFERRAL_WELCOME_XANAX, "min_payout_xanax": REFERRAL_MIN_PAYOUT_XANAX}}
+
+
+def referral_report(conn, now):
+    """Owner-only referral reporting. Test purchases are excluded everywhere."""
+    st = referral_settings(conn, now)
+    names = _player_names(conn)
+    rows = []
+    for ref in conn.execute("SELECT * FROM referrals ORDER BY id DESC").fetchall():
+        rid = ref["referred_id"]
+        comm = conn.execute("""SELECT COALESCE(SUM(premium), 0) AS q, COALESCE(SUM(amount_hundredths), 0) AS a, COUNT(*) AS n
+                               FROM referral_commissions WHERE referral_id = ? AND status = 'credited'""", (ref["id"],)).fetchone()
+        sold = conn.execute(f"SELECT COALESCE(SUM(p.premium), 0) AS s, COUNT(*) AS n FROM policies p WHERE p.player_id = ? AND {SOLD_POLICY_SQL}",
+                            (rid,)).fetchone()
+        cl = conn.execute("""SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN c.status = 'paid' THEN c.payout ELSE 0 END), 0) AS paid
+                             FROM claims c JOIN policies p ON p.id = c.policy_id
+                             WHERE c.player_id = ? AND p.test_mode = 0 AND c.status != 'rejected'""", (rid,)).fetchone()
+        w = conn.execute("SELECT * FROM referral_rewards WHERE player_id = ? AND kind = 'welcome'", (rid,)).fetchone()
+        welcome_cost = (w["amount_xanax"] * 100) if (w and w["status"] != "void") else 0
+        net = int(sold["s"]) * 100 - int(cl["paid"]) * 100 - int(comm["a"]) - welcome_cost
+        status = ref["status"]
+        if ref["expires_at"] and now > ref["expires_at"]:
+            status = "expired"
+        rows.append({"id": ref["id"], "referring_id": ref["referring_id"], "referring_name": names.get(ref["referring_id"]),
+                     "referred_id": rid, "referred_name": names.get(rid), "code": ref["code"], "status": status,
+                     "registered_at": ref["registered_at"], "first_paid_at": ref["first_paid_at"], "expires_at": ref["expires_at"],
+                     "qualifying_premium": int(comm["q"]), "commission_hundredths": int(comm["a"]),
+                     "commission": fmt_hundredths(comm["a"]), "credited_policies": int(comm["n"]),
+                     "premium_total": int(sold["s"]), "policies_sold": int(sold["n"]),
+                     "claims": int(cl["n"]), "claims_paid_xanax": int(cl["paid"]),
+                     "welcome_status": (w["status"] if w else ("in_progress" if ref["first_paid_at"] else "not_started")),
+                     "welcome_txn": w["txn_id"] if w else None,
+                     "net_profit_hundredths": net, "net_profit": fmt_hundredths(net)})
+    referrers = []
+    for r in conn.execute("SELECT DISTINCT referring_id FROM referrals").fetchall():
+        credited, paid, queued, carry = referrer_balance(conn, r["referring_id"])
+        referrers.append({"player_id": r["referring_id"], "player_name": names.get(r["referring_id"]),
+                          "referrals": conn.execute("SELECT COUNT(*) AS n FROM referrals WHERE referring_id = ?", (r["referring_id"],)).fetchone()["n"],
+                          "accrued_hundredths": credited, "accrued": fmt_hundredths(credited), "paid_xanax": paid,
+                          "queued_xanax": queued, "carry_hundredths": carry, "carry": fmt_hundredths(carry)})
+    # customers = players with at least one sold (genuine) policy; the owner's own test rows are excluded by SOLD_POLICY_SQL
+    firsts = {r["player_id"]: r["t"] for r in conn.execute(
+        f"SELECT p.player_id, MIN(p.paid_at) AS t FROM policies p WHERE {SOLD_POLICY_SQL} AND p.player_id != ? GROUP BY p.player_id", (OWNER_ID,))}
+    referred_ids = {r["referred_id"] for r in conn.execute("SELECT referred_id FROM referrals WHERE first_paid_at IS NOT NULL")}
+    referred_customers = len([p for p in firsts if p in referred_ids])
+    organic_customers = len(firsts) - referred_customers
+    new_since = [p for p, t in firsts.items() if t and t >= st["pilot_start"]]
+    new_referred = len([p for p in new_since if p in referred_ids])
+    # rewards cost (hundredths): credited commissions + non-void welcome rewards
+    comm_total = int(conn.execute("SELECT COALESCE(SUM(amount_hundredths), 0) AS s FROM referral_commissions WHERE status = 'credited'").fetchone()["s"])
+    welcome_total = 100 * int(conn.execute("SELECT COALESCE(SUM(amount_xanax), 0) AS s FROM referral_rewards WHERE kind = 'welcome' AND status != 'void'").fetchone()["s"])
+    rewards_total = comm_total + welcome_total
+    # post-referral underwriting: referred customers' sold premiums vs paid claims on those policies (whole Xanax)
+    prem = sum(r["premium_total"] for r in rows if r["first_paid_at"])
+    losses = sum(r["claims_paid_xanax"] for r in rows if r["first_paid_at"])
+    # 90-day retention: referred customers who bought (and paid for) another policy within 90 days of their first one;
+    # denominator = those whose 90-day window has ended, plus any already retained earlier.
+    retained, eligible = 0, 0
+    for ref in conn.execute("SELECT referred_id, first_paid_at FROM referrals WHERE first_paid_at IS NOT NULL").fetchall():
+        again = conn.execute(f"""SELECT 1 FROM policies p WHERE p.player_id = ? AND {REFERRAL_GENUINE_PAID_SQL}
+                                 AND p.paid_at > ? AND p.paid_at <= ? LIMIT 1""",
+                             (ref["referred_id"], ref["first_paid_at"], ref["first_paid_at"] + REFERRAL_RETENTION_DAYS * 86400)).fetchone()
+        if again:
+            retained += 1; eligible += 1
+        elif now >= ref["first_paid_at"] + REFERRAL_RETENTION_DAYS * 86400:
+            eligible += 1
+    dup_policy = conn.execute("SELECT COUNT(*) AS n FROM (SELECT policy_id FROM referral_commissions GROUP BY policy_id HAVING COUNT(*) > 1)").fetchone()["n"]
+    dup_welcome = conn.execute("SELECT COUNT(*) AS n FROM (SELECT player_id FROM referral_rewards WHERE kind = 'welcome' GROUP BY player_id HAVING COUNT(*) > 1)").fetchone()["n"]
+    dup_txn = conn.execute("SELECT COUNT(*) AS n FROM (SELECT txn_id FROM referral_rewards GROUP BY txn_id HAVING COUNT(*) > 1)").fetchone()["n"]
+    queue = [_reward_dict(r, names) for r in conn.execute(
+        "SELECT * FROM referral_rewards ORDER BY CASE status WHEN 'queued' THEN 0 ELSE 1 END, id DESC LIMIT 300")]
+    pct = lambda n, d: (round(100.0 * n / d, 1) if d else None)
+    return {"settings": st, "referrals": rows, "referrers": referrers, "payouts": queue,
+            "metrics": {
+                "referred_customers": referred_customers, "organic_customers": organic_customers,
+                "registered_referrals": len(rows),
+                "rewards_total_hundredths": rewards_total, "rewards_total": fmt_hundredths(rewards_total),
+                "commission_total": fmt_hundredths(comm_total), "welcome_total": fmt_hundredths(welcome_total),
+                "acquisition_cost_hundredths": (rewards_total // referred_customers) if referred_customers else None,
+                "acquisition_cost": fmt_hundredths(rewards_total // referred_customers) if referred_customers else None,
+                "referred_premium_xanax": prem, "referred_claims_paid_xanax": losses,
+                "underwriting_margin_pct": pct(prem - losses, prem),
+                "margin_after_rewards_pct": pct(prem * 100 - losses * 100 - rewards_total, prem * 100),
+                "retention_90d_retained": retained, "retention_90d_eligible": eligible,
+                "retention_90d_pct": pct(retained, eligible),
+                "new_customers_since_pilot": len(new_since), "new_referred_customers": new_referred,
+                "referred_share_pct": pct(new_referred, len(new_since)),
+                "duplicate_rewards": int(dup_policy) + int(dup_welcome) + int(dup_txn),
+                "queued_payouts": sum(1 for q in queue if q["status"] == "queued"),
+                "queued_xanax": sum(q["amount_xanax"] for q in queue if q["status"] == "queued")}}
+
+
+def cli_referral(args):
+    """python app.py referral-payouts | referral-report"""
+    now = int(time.time())
+    conn = db()
+    try:
+        with conn:
+            if args[0] == "referral-payouts":
+                made = run_referral_payouts(conn, now)
+                for m in made:
+                    print(f"{m['txn_id']}  [{m['player_id']}]  {m['amount_xanax']} Xanax  queued")
+                q = conn.execute("SELECT * FROM referral_rewards WHERE status = 'queued' ORDER BY id").fetchall()
+                print(f"New payouts: {len(made)}. Queued payouts to send by hand in Torn: {len(q)}")
+                for r in q:
+                    print(f"  {r['txn_id']}  {r['kind']:<10} [{r['player_id']}]  {r['amount_xanax']} Xanax")
+            else:
+                rep = referral_report(conn, now)
+                print(json.dumps(rep["metrics"], indent=2))
+    finally:
+        conn.close()
+    return 0
+
+
 # ----------------------------------------------------------------------------- HTTP helpers
 def err(message, status=400):
     return jsonify({"error": message}), status
@@ -3857,6 +4309,76 @@ def admin_stats():
         conn.close()
 
 
+@app.route("/api/admin/referrals", methods=["GET", "POST"])
+def admin_referrals():
+    """Owner-only referral reporting, payout queue and settings."""
+    problem = require_owner()
+    if problem:
+        return problem
+    now = int(time.time())
+    conn = db()
+    try:
+        with conn:
+            referral_sweep(conn, now)
+            return jsonify(referral_report(conn, now))
+    finally:
+        conn.close()
+
+
+@app.post("/api/admin/referrals/run-payouts")
+def admin_referral_run():
+    problem = require_owner()
+    if problem:
+        return problem
+    now = int(time.time())
+    conn = db()
+    try:
+        with conn:
+            made = run_referral_payouts(conn, now)
+    finally:
+        conn.close()
+    return jsonify({"success": True, "created": made,
+                    "message": f"{len(made)} new payout(s) queued." if made else "No referrer has a whole Xanax to pay out yet."})
+
+
+@app.post("/api/admin/referrals/rewards/<int:reward_id>/<action>")
+def admin_referral_reward(reward_id, action):
+    if action not in ("paid", "void"):
+        return err("Not found", 404)
+    return _admin_action(lambda conn, rid, now: action_referral_reward(conn, rid, action, now), reward_id)
+
+
+@app.post("/api/admin/referrals/settings")
+def admin_referral_settings():
+    """Body: {enrollment_open?: bool, pilot_end?: 'YYYY-MM-DD'}. Pausing stops NEW enrollment only; earned commissions stay."""
+    data = json_body()
+    if data is None:
+        return err("Request body must be JSON.")
+    problem = require_owner()
+    if problem:
+        return problem
+    eo = data.get("enrollment_open")
+    if eo is not None and not isinstance(eo, bool):
+        return err("enrollment_open must be true or false.")
+    end = None
+    if data.get("pilot_end"):
+        try:
+            end = parse_day_bound(str(data["pilot_end"]), end=True)
+        except Exception:
+            end = None
+        if end is None:
+            return err("pilot_end must be a date (YYYY-MM-DD).")
+        end += 1  # end of that day (TCT)
+    conn = db()
+    try:
+        with conn:
+            set_referral_settings(conn, eo, end)
+            st = referral_settings(conn, int(time.time()))
+    finally:
+        conn.close()
+    return jsonify({"success": True, "settings": st})
+
+
 @app.route("/api/admin/<what>", methods=["GET", "POST"])
 def admin_list(what):
     lists = {"claims": lambda c, n: list_claims(c, request.args.get("which", "open")),
@@ -4033,7 +4555,39 @@ def validate_key():
         player_id, name, odx, _faction = torn_user(data.get("api_key"))  # checks the key's access level first
     except TornError as e:
         return err(str(e), torn_error_status(e))
-    return jsonify({"success": True, "player_id": player_id, "name": name, "has_overdose_x": bool(odx)})
+    out = {"success": True, "player_id": player_id, "name": name, "has_overdose_x": bool(odx)}
+    ref = data.get("ref")
+    if ref:  # t172u: referral link, recorded against the VERIFIED player id above (never a client-sent id)
+        conn = db()
+        try:
+            with conn:
+                status, message = attribute_referral(conn, player_id, ref, int(time.time()))
+        finally:
+            conn.close()
+        out["referral"] = {"status": status, "message": message}
+    return jsonify(out)
+
+
+@app.post("/api/referral/me")
+def referral_me():
+    """Body: {api_key}. The verified player's own referral dashboard data (link code, counts, commissions, payouts).
+    The key is checked with Torn and never stored; no other player's data is returned."""
+    data = json_body()
+    if data is None or not data.get("api_key"):
+        return err("api_key is required.")
+    try:
+        player_id, _name, *_ = torn_user(data.get("api_key"))
+    except TornError as e:
+        return err(str(e), torn_error_status(e))
+    now = int(time.time())
+    conn = db()
+    try:
+        with conn:
+            referral_sweep(conn, now)
+            info = customer_referral_info(conn, player_id, now)
+    finally:
+        conn.close()
+    return jsonify(info)
 
 
 @app.post("/api/register")
@@ -4416,6 +4970,9 @@ CLI_USAGE = """Usage: python app.py <command>
   refunds                          rejected paid policies awaiting a refund
   refunded <policy_id>             mark a rejected policy refunded
   overdoses                        recent detected overdoses
+  referral-payouts                 referral sweep + weekly payout job (queue whole-Xanax payouts; run weekly by cron
+                                   if the web process is not running; the background poller also runs it weekly)
+  referral-report                  referral program metrics
   reports                          list owner reports and CSV exports
   report <name> [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--csv file]
                                    print (or save) a report; also --q --type --status
@@ -4446,6 +5003,8 @@ if __name__ == "__main__":
         res = poll_overdoses()
         print("Overdoses detected:", ", ".join(f"player {r[0]} #{r[1]} -> {r[2]}" for r in res) or "none")
         sys.exit(0)
+    if len(sys.argv) >= 2 and sys.argv[1] in ("referral-payouts", "referral-report"):
+        sys.exit(cli_referral(sys.argv[1:]))
     if len(sys.argv) >= 2 and sys.argv[1] in OWNER_COMMANDS:
         sys.exit(cli_owner(sys.argv[1:]))
     if len(sys.argv) >= 2:

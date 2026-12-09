@@ -212,6 +212,7 @@
         <a class="quicknav-pill" href="#key-rules">Key Rules</a>
         <a class="quicknav-pill" href="#customer-bonuses">Customer Bonuses</a>
         <a class="quicknav-pill" href="#claim-bot">Claim Bot</a>
+        <a class="quicknav-pill" href="#referrals">Referrals</a>
         <a class="quicknav-pill" href="#contact">Contact</a>
       </div>
     </div>
@@ -361,6 +362,21 @@
     <p id="claim-message" class="mt-3 text-sm text-sky-200"></p>
   </section>
 
+  <section id="referrals" class="quicknav-target card rounded-xl p-6 mb-8">
+    <h2 class="text-2xl font-bold text-sky-400 mb-4">TCP&amp;C Referral Partners</h2>
+    <ul class="text-sm text-slate-200 space-y-1 mb-4">
+      <li>• Share your link. You earn <strong>2%</strong> of the premiums your referred customers pay (<strong>1 Xanax for every 50 Xanax</strong>) for 365 days from their first paid policy.</li>
+      <li>• Your referred customer gets a one-time <strong>1 Xanax welcome reward</strong> after completing 50 Xanax in policies.</li>
+      <li>• Only completed policies count. Refunded, rejected, cancelled and test purchases do not.</li>
+      <li>• Commissions are paid weekly in whole Xanax; fractions carry forward. Referral rewards do not count toward your loyalty tier.</li>
+      <li>• New customers only, one referrer each, no self-referrals.</li>
+    </ul>
+    <p id="referral-notice" class="hidden text-sm text-amber-300 mb-3"></p>
+    <div id="referral-body">
+      <p class="text-slate-400">Validate your Limited API key to see your referral link.</p>
+    </div>
+  </section>
+
   <section id="owner-dashboard" class="hidden card rounded-xl p-6 mb-8">
     <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><symbol id="od-i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></symbol><symbol id="od-i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.5-5.8"/><path d="M20 4v5h-5"/></symbol><symbol id="od-i-bolt" viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></symbol><symbol id="od-i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol><symbol id="od-i-chart" viewBox="0 0 24 24"><path d="M5 20v-7M12 20V5M19 20v-10"/><path d="M3 20h18"/></symbol><symbol id="od-i-claim" viewBox="0 0 24 24"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4h6v3H9zM9 12h6M9 16h4"/></symbol><symbol id="od-i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol><symbol id="od-i-inbox" viewBox="0 0 24 24"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 3h6l1-3h5"/></symbol><symbol id="od-i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></symbol><symbol id="od-i-hourglass" viewBox="0 0 24 24"><path d="M6 3h12M6 21h12M7 3c0 5 5 6 5 9s-5 4-5 9M17 3c0 5-5 6-5 9s5 4 5 9"/></symbol><symbol id="od-i-pulse" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol><symbol id="od-i-filter" viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></symbol><symbol id="od-i-dollar" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M14.5 9c-.5-1-1.5-1.5-2.5-1.5-1.5 0-2.5.8-2.5 2s1 1.8 2.5 2 2.5.8 2.5 2-1 2-2.5 2c-1.2 0-2.2-.6-2.7-1.5M12 6v1.5M12 16.5V18"/></symbol><symbol id="od-i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14c2 .7 3.5 2.5 3.5 6"/></symbol><symbol id="od-i-pill" viewBox="0 0 24 24"><rect x="2.5" y="8.5" width="19" height="7" rx="3.5" transform="rotate(-40 12 12)"/><path d="M9.5 8.8l5 6.4" transform="rotate(0)"/></symbol><symbol id="od-i-file" viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h4"/></symbol><symbol id="od-i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></symbol><symbol id="od-i-alert" viewBox="0 0 24 24"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/></symbol><symbol id="od-i-trend" viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></symbol></svg>
     <div class="od-head">
@@ -505,6 +521,28 @@
         </div>
         <div class="od-card-body od-flush">
           <div id="dash-overdoses" class="od-table-wrap"></div>
+        </div>
+      </div>
+      <div class="od-card" id="dash-referrals-card" style="--accent:#34d399">
+        <div class="od-card-head">
+          <svg class="od-ico" aria-hidden="true"><use href="#od-i-users"/></svg><h3>Referrals</h3><span id="dash-referrals-count" class="od-count" title="referred customers"></span><span class="od-card-note">TCP&amp;C Referral Partners (2%)</span>
+          <div class="od-card-tools">
+            <button type="button" id="ref-enroll-toggle" onclick="refToggleEnrollment()" class="od-btn od-btn-muted od-btn-xs">Enrollment: …</button>
+            <button type="button" id="ref-run-payouts" onclick="refRunPayouts()" class="od-btn od-btn-ok od-btn-xs">Run weekly payout now</button>
+          </div>
+        </div>
+        <div class="od-card-body">
+          <p id="ref-admin-status" class="od-card-note mb-3"></p>
+          <div id="ref-admin-tiles" class="od-tiles mb-4"></div>
+          <form id="ref-pilot-form" class="od-price-form mb-4" onsubmit="refSetPilotEnd(event)">
+            <span class="od-label" style="align-self:center;text-transform:none;letter-spacing:0;font-size:.78rem;font-weight:600">Pilot end date (new enrollment closes after it):</span>
+            <label class="od-label">Pilot end <input id="ref-pilot-end" type="date" class="od-input" style="width:11rem"></label>
+            <button type="submit" class="od-btn od-btn-primary">Save date</button>
+          </form>
+          <p class="od-group-label">Payout queue (send in Torn by hand, then mark paid)</p>
+          <div id="dash-ref-payouts" class="od-table-wrap mb-4"></div>
+          <p class="od-group-label">Referred customers</p>
+          <div id="dash-referrals" class="od-table-wrap"></div>
         </div>
       </div>
     </div>
@@ -1028,7 +1066,7 @@
         const res = await fetch(`${API_BASE}/api/validate-key`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ api_key: key })
+          body: JSON.stringify((() => { const refCode = typeof pendingReferralCode === "function" ? pendingReferralCode() : null; return refCode ? { api_key: key, ref: refCode } : { api_key: key }; })())
         });
         const data = await res.json();
         if (!data.success) {
@@ -1048,6 +1086,8 @@
         loadSalesStatus();
         loadHistory();
         loadLoyalty();
+        if (data.referral && typeof handleReferralResult === "function") handleReferralResult(data.referral);
+        if (typeof loadReferrals === "function") loadReferrals();
       } catch (e) {
         alert("API validation failed. Check your key and connection.");
         hideAccountStatus();
@@ -1754,6 +1794,7 @@
         </tr>`), "No policies match.");
       renderPager("dash-claims-page", d.claimsPage || { items: d.claims || [], total: (d.claims || []).length, limit: DASH_PAGE, offset: 0 }, "claims");
       renderPager("dash-policies-page", d.policiesPage || { items: [], total: 0, limit: DASH_PAGE, offset: 0 }, "policies");
+      if (typeof loadReferralAdmin === "function") loadReferralAdmin();
     }
 
     async function claimAction(id, action, extra) {
@@ -1836,6 +1877,194 @@
     `;
     header.appendChild(ownerDiv);
     loadSalesStatus();
+
+    // ---------------------------------------------------------------- t172u: TCP&C Referral Partners
+    // Amounts arrive as integer hundredths of a Xanax; shown as e.g. 1.24 Xanax (integer math only).
+    function fmtHundredths(h) {
+      h = Math.trunc(Number(h) || 0);
+      const sign = h < 0 ? "-" : "";
+      h = Math.abs(h);
+      return sign + Math.floor(h / 100) + "." + String(h % 100).padStart(2, "0");
+    }
+    function pendingReferralCode() {
+      try { return localStorage.getItem("referralCode") || null; } catch (e) { return null; }
+    }
+    (function captureReferral() {   // ?ref=CODE is kept until the next key validation sends it to the server
+      try {
+        const code = new URLSearchParams(window.location.search).get("ref");
+        if (code && /^[A-Za-z0-9]{4,16}$/.test(code)) localStorage.setItem("referralCode", code.toUpperCase());
+      } catch (e) {}
+    })();
+    function handleReferralResult(r) {
+      const el = document.getElementById("referral-notice");
+      if (r.status !== "enrollment_paused") { try { localStorage.removeItem("referralCode"); } catch (e) {} }
+      if (!el) return;
+      el.textContent = r.status === "recorded" ? "Referral link applied. Welcome to TCP&C!" : (r.message || "");
+      el.className = (r.status === "recorded" ? "text-green-400" : "text-amber-300") + " text-sm mb-3";
+    }
+    const REF_STATUS_LABELS = { queued: "Queued", paid: "Paid", void: "Void", in_progress: "In progress" };
+    async function loadReferrals() {
+      const box = document.getElementById("referral-body");
+      if (!box || !currentApiKey) return;
+      try {
+        const res = await fetch(`${API_BASE}/api/referral/me`, {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ api_key: currentApiKey })
+        });
+        const d = await res.json();
+        if (!d.success) { box.textContent = d.error || "Could not load your referral details."; return; }
+        renderReferralInfo(d);
+      } catch (e) {
+        box.textContent = "Could not load your referral details.";
+      }
+    }
+    function renderReferralInfo(d) {
+      const box = document.getElementById("referral-body");
+      box.textContent = "";
+      const p = (text, cls) => { const e = document.createElement("p"); e.className = cls; e.textContent = text; return e; };
+      if (d.eligible && d.code) {
+        const link = window.location.origin + window.location.pathname + "?ref=" + encodeURIComponent(d.code);
+        const row = document.createElement("div");
+        row.className = "flex flex-col sm:flex-row gap-2 items-stretch sm:items-center mb-4";
+        const label = p("Your referral link:", "text-sm font-semibold text-sky-300 shrink-0");
+        const input = document.createElement("input");
+        input.id = "referral-link"; input.type = "text"; input.readOnly = true; input.value = link;
+        input.className = "flex-1 min-w-0 px-3 py-2 rounded bg-slate-800 border border-slate-600 text-sm text-slate-100 font-mono";
+        input.setAttribute("aria-label", "Your referral link");
+        const btn = document.createElement("button");
+        btn.type = "button"; btn.id = "referral-copy"; btn.textContent = "Copy";
+        btn.className = "bg-sky-600 hover:bg-sky-500 text-white font-bold py-2 px-4 rounded btn text-sm";
+        btn.addEventListener("click", ev => copyText(link, ev, btn));
+        row.append(label, input, btn);
+        box.appendChild(row);
+      } else {
+        box.appendChild(p("Your referral link appears after your first paid policy.", "text-sm text-slate-400 mb-4"));
+      }
+      if (!d.enrollment_open) box.appendChild(p("New referral enrollment is paused right now. Commissions you already earned are still paid.", "text-sm text-amber-300 mb-3"));
+      const grid = document.createElement("div");
+      grid.className = "grid grid-cols-2 md:grid-cols-4 gap-3 mb-4";
+      [["Referrals", String(d.referral_count ?? 0)],
+       ["Accrued commission", fmtHundredths(d.accrued_hundredths) + " Xanax"],
+       ["Unpaid", fmtHundredths(d.unpaid_hundredths) + " Xanax"],
+       ["Paid out", String(d.paid_xanax ?? 0) + " Xanax"]].forEach(([k, v]) => {
+        const t = document.createElement("div");
+        t.className = "bg-slate-800/50 border border-slate-700 rounded p-3";
+        t.append(p(k, "text-xs text-slate-400"), p(v, "text-xl font-bold text-sky-300"));
+        grid.appendChild(t);
+      });
+      box.appendChild(grid);
+      if (d.referred && d.welcome) {
+        const w = d.welcome;
+        const txt = w.status === "in_progress"
+          ? `Welcome reward (${w.reward_xanax} Xanax): in progress, ${w.qualifying_premium} / ${w.threshold_xanax} Xanax of completed policies.`
+          : `Welcome reward (${w.reward_xanax} Xanax): ${REF_STATUS_LABELS[w.status] || w.status}${w.txn_id ? " · " + w.txn_id : ""}.`;
+        box.appendChild(p(txt, "text-sm text-orange-400 mb-4"));
+      }
+      const pays = d.payouts || [];
+      box.appendChild(p("Payout history", "text-sm font-semibold text-sky-300 mb-2"));
+      if (!pays.length) { box.appendChild(p("No payouts yet.", "text-sm text-slate-400")); return; }
+      const table = document.createElement("table");
+      table.className = "w-full text-sm text-slate-200";
+      const head = document.createElement("tr"); head.className = "text-left border-b border-slate-600";
+      ["Transaction", "Type", "Xanax", "Status", "Date"].forEach(hd => { const th = document.createElement("th"); th.className = "pb-2"; th.textContent = hd; head.appendChild(th); });
+      const thead = document.createElement("thead"); thead.appendChild(head);
+      const tbody = document.createElement("tbody");
+      pays.forEach(r => {
+        const tr = document.createElement("tr"); tr.className = "border-b border-slate-700";
+        [[r.txn_id, "py-2 font-mono text-xs"], [r.kind === "welcome" ? "Welcome reward" : "Commission", ""], [String(r.amount_xanax), ""],
+         [REF_STATUS_LABELS[r.status] || r.status, r.status === "paid" ? "text-green-400" : (r.status === "void" ? "text-slate-400" : "text-amber-300")],
+         [fmtTime(r.paid_at || r.created_at), "text-xs"]].forEach(([v, c]) => { const td = document.createElement("td"); td.className = c; td.textContent = v; tr.appendChild(td); });
+        tbody.appendChild(tr);
+      });
+      table.append(thead, tbody);
+      const wrap = document.createElement("div"); wrap.className = "overflow-x-auto"; wrap.appendChild(table);
+      box.appendChild(wrap);
+    }
+
+    // Owner side (inside the hidden owner dashboard; owner-only endpoints).
+    let refAdminSettings = null;
+    const OD_REWARD_TONE = { queued: "warn", paid: "ok", void: "mute" };
+    const OD_WELCOME_TONE = { queued: "warn", paid: "ok", void: "mute", in_progress: "info", not_started: "mute" };
+    async function loadReferralAdmin() {
+      if (!adminToken || !document.getElementById("dash-referrals")) return;
+      try {
+        const d = await adminFetch("/api/admin/referrals");
+        if (d.error) { document.getElementById("ref-admin-status").textContent = d.error; return; }
+        renderReferralAdmin(d);
+      } catch (e) {
+        document.getElementById("ref-admin-status").textContent = "Could not load referral data.";
+      }
+    }
+    function renderReferralAdmin(d) {
+      const m = d.metrics || {}, st = d.settings || {};
+      refAdminSettings = st;
+      const tg = document.getElementById("ref-enroll-toggle");
+      tg.textContent = "Enrollment: " + (st.enrollment_switch ? "OPEN" : "PAUSED");
+      tg.className = "od-btn od-btn-xs " + (st.enrollment_switch ? "od-btn-muted" : "od-btn-danger");
+      const pe = document.getElementById("ref-pilot-end");
+      if (pe && st.pilot_end && document.activeElement !== pe) pe.value = new Date((st.pilot_end - 1) * 1000).toISOString().slice(0, 10);
+      document.getElementById("ref-admin-status").textContent =
+        `Pilot ${fmtTime(st.pilot_start)} → ${fmtTime(st.pilot_end)}${st.pilot_over ? " (ended: new enrollment closed)" : ""}. ` +
+        `Enrollment ${st.enrollment_open ? "open" : "closed"}. Last weekly payout run: ${fmtTime(st.last_payout_run)}. Earned commissions are always honored.`;
+      const pct = v => v == null ? "—" : v + "%";
+      const tile = (label, value, sub, icon, tone) => `<div class="od-tile od-tone-${tone}"><p class="od-tile-label"><svg class="od-ico" aria-hidden="true"><use href="#od-i-${icon}"/></svg>${label}</p><p class="od-tile-num">${esc(value)}</p><p class="od-tile-sub">${esc(sub || "")}&nbsp;</p></div>`;
+      document.getElementById("ref-admin-tiles").innerHTML = [
+        tile("Referred / organic", `${m.referred_customers ?? 0} / ${m.organic_customers ?? 0}`, `${m.registered_referrals ?? 0} referral links used`, "users", "green"),
+        tile("Acquisition cost", m.acquisition_cost == null ? "—" : m.acquisition_cost, `Xanax per referred customer (rewards ${m.rewards_total ?? "0.00"})`, "dollar", "amber"),
+        tile("Underwriting margin", pct(m.underwriting_margin_pct), `after rewards ${pct(m.margin_after_rewards_pct)} · premium ${m.referred_premium_xanax ?? 0}`, "trend", "sky"),
+        tile("90-day retention", pct(m.retention_90d_pct), `${m.retention_90d_retained ?? 0} of ${m.retention_90d_eligible ?? 0} bought again`, "refresh", "violet"),
+        tile("Referred share", pct(m.referred_share_pct), `${m.new_referred_customers ?? 0} of ${m.new_customers_since_pilot ?? 0} new customers since pilot start`, "chart", "pink"),
+        tile("Duplicate rewards", String(m.duplicate_rewards ?? 0), "should always be 0", "alert", (m.duplicate_rewards ? "red" : "slate")),
+        tile("Payouts queued", String(m.queued_payouts ?? 0), `${m.queued_xanax ?? 0} Xanax to send`, "hourglass", "orange"),
+        tile("Commission credited", m.commission_total ?? "0.00", `welcome rewards ${m.welcome_total ?? "0.00"} Xanax`, "claim", "green"),
+      ].join("");
+      const rows = d.referrals || [];
+      const cnt = document.getElementById("dash-referrals-count"); if (cnt) cnt.textContent = String(rows.length);
+      const pays = d.payouts || [];
+      document.getElementById("dash-ref-payouts").innerHTML = dashTable(
+        ["Txn", "Player", "Type", { label: "Xanax", right: true }, "Status", "Created", "Paid", ""],
+        pays.map(r => `<tr>
+          <td class="od-mono od-nowrap">${esc(r.txn_id)}</td>
+          <td>${playerLink(r.player_id, r.player_name)}</td>
+          <td>${r.kind === "welcome" ? "Welcome reward" : "Commission"}</td>
+          <td class="od-r od-num od-strong">${esc(r.amount_xanax)}</td>
+          <td>${odBadge(REF_STATUS_LABELS[r.status] || r.status, OD_REWARD_TONE[r.status] || "mute")}</td>
+          <td class="od-nowrap">${fmtTime(r.created_at)}</td>
+          <td class="od-nowrap">${fmtTime(r.paid_at)}</td>
+          <td><div class="od-actions">${r.status === "queued" ? actBtn("Mark paid", `refRewardAction(${Number(r.id)}, 'paid', '${esc(r.txn_id)}', ${Number(r.amount_xanax)})`, "bg-green-700 hover:bg-green-600") + actBtn("Void", `refRewardAction(${Number(r.id)}, 'void', '${esc(r.txn_id)}', ${Number(r.amount_xanax)})`, "bg-red-800 hover:bg-red-700") : ""}</div></td>
+        </tr>`), "No referral payouts yet.");
+      document.getElementById("dash-referrals").innerHTML = dashTable(
+        ["Referring", "Referred", "Registered", "First paid", "Expires", { label: "Qualifying", right: true }, "Welcome", { label: "Commission", right: true }, { label: "Claims", right: true }, { label: "Net profit", right: true }],
+        rows.map(r => `<tr>
+          <td>${playerLink(r.referring_id, r.referring_name)}</td>
+          <td>${playerLink(r.referred_id, r.referred_name)}<div class="od-sub">${odBadge(r.status, r.status === "active" ? "ok" : (r.status === "expired" ? "mute" : "info"))}</div></td>
+          <td class="od-nowrap">${fmtTime(r.registered_at)}</td>
+          <td class="od-nowrap">${fmtTime(r.first_paid_at)}</td>
+          <td class="od-nowrap">${fmtTime(r.expires_at)}</td>
+          <td class="od-r od-num">${esc(r.qualifying_premium)}<div class="od-sub">of ${esc(r.premium_total)} sold</div></td>
+          <td>${odBadge(REF_STATUS_LABELS[r.welcome_status] || String(r.welcome_status).replace(/_/g, " "), OD_WELCOME_TONE[r.welcome_status] || "mute")}</td>
+          <td class="od-r od-num od-strong">${esc(r.commission)}</td>
+          <td class="od-r od-num">${esc(r.claims)}<div class="od-sub">${esc(r.claims_paid_xanax)} paid</div></td>
+          <td class="od-r od-num od-strong">${esc(r.net_profit)}</td>
+        </tr>`), "No referred customers yet.");
+    }
+    async function refRewardAction(id, action, txn, amount) {
+      const q = action === "paid" ? `Did you send ${amount} Xanax for ${txn} in Torn?` : `Void ${txn}? A voided commission payout goes back into the referrer's balance; a voided welcome reward is not re-issued.`;
+      if (!confirm(q)) return;
+      await dashAct(`/api/admin/referrals/rewards/${id}/${action}`, {});
+    }
+    async function refRunPayouts() {
+      await dashAct("/api/admin/referrals/run-payouts", {});
+    }
+    async function refToggleEnrollment() {
+      const open = !(refAdminSettings && refAdminSettings.enrollment_switch);
+      await dashAct("/api/admin/referrals/settings", { enrollment_open: open });
+    }
+    async function refSetPilotEnd(ev) {
+      if (ev && ev.preventDefault) ev.preventDefault();
+      const v = (document.getElementById("ref-pilot-end") || {}).value;
+      if (!v) { document.getElementById("dash-message").textContent = "Pick a pilot end date."; return; }
+      await dashAct("/api/admin/referrals/settings", { pilot_end: v });
+    }
 
     // t163u / t165u: quick navigation. The pills are real anchors (they work without JS); this adds smooth scrolling and,
     // for a Policies pill, a brief highlight on the whole policy-type section panel. It never selects or expands a card.
