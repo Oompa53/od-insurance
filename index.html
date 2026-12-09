@@ -28,6 +28,18 @@
     @media (min-width: 1024px) { .card[data-policy] { width: calc(33.333% - 1rem); } }
     .btn { transition: all 0.15s; }
     .btn:hover { transform: translateY(-1px); }
+    /* t163u: quick navigation bar under the header */
+    .quicknav-row { display: flex; align-items: center; gap: 0.5rem; }
+    .quicknav-label { flex: 0 0 4.5rem; text-align: right; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #38bdf8; }
+    .quicknav-list { display: flex; gap: 0.4rem; flex: 1; min-width: 0; overflow-x: auto; padding: 3px 3px 7px; scrollbar-width: thin; -webkit-overflow-scrolling: touch; }
+    .quicknav-pill { flex: 0 0 auto; white-space: nowrap; font-size: 0.78rem; line-height: 1.2; padding: 0.35rem 0.65rem; border-radius: 9999px; border: 1px solid #475569; background: rgba(30, 41, 59, 0.7); color: #e2e8f0; text-decoration: none; transition: border-color 0.15s, color 0.15s, background-color 0.15s; }
+    .quicknav-pill:hover { border-color: #fb923c; color: #fdba74; background: rgba(124, 45, 18, 0.35); }
+    .quicknav-pill:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; }
+    @media (min-width: 768px) { .quicknav-list { flex-wrap: wrap; overflow-x: visible; justify-content: flex-start; padding-bottom: 3px; } }
+    .quicknav-target, .card[data-policy] { scroll-margin-top: 1rem; }
+    @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+    @keyframes quicknavFlash { 0%, 100% { box-shadow: 0 0 0 0 rgba(251, 146, 60, 0); } 20%, 70% { box-shadow: 0 0 0 3px #fb923c, 0 0 22px rgba(251, 146, 60, 0.45); } }
+    .quicknav-flash { animation: quicknavFlash 1.8s ease-out 1; }
   </style>
 </head>
 <body class="p-4 md:p-8 max-w-6xl mx-auto">
@@ -37,6 +49,32 @@
     <p class="text-lg mt-2 text-slate-300">Underwritten by: Torn City Property & Casualty (TCP&C)</p>
     <p class="text-xl font-semibold text-sky-300 mt-1">You take the drugs. We take the risk.</p>
   </header>
+
+  <nav id="quick-nav" class="-mt-4 mb-8 space-y-1" aria-label="Quick navigation">
+    <div class="quicknav-row">
+      <span class="quicknav-label" id="quicknav-policies-label">Policies</span>
+      <div class="quicknav-list" role="group" aria-labelledby="quicknav-policies-label">
+        <a class="quicknav-pill" href="#policy-card-xanax1" data-quicknav-policy="xanax1">Single Xanax</a>
+        <a class="quicknav-pill" href="#policy-card-ecstasy" data-quicknav-policy="ecstasy">Single Ecstasy</a>
+        <a class="quicknav-pill" href="#policy-card-stackcat" data-quicknav-policy="stackcat">Energy Stack Protection</a>
+        <a class="quicknav-pill" href="#policy-card-fulljump" data-quicknav-policy="fulljump">Happy Jump Protection</a>
+        <a class="quicknav-pill" href="#policy-card-weekess" data-quicknav-policy="weekess">Weekly Essential</a>
+        <a class="quicknav-pill" href="#policy-card-weekprot" data-quicknav-policy="weekprot">Weekly Premium</a>
+        <a class="quicknav-pill" href="#policy-card-monthly" data-quicknav-policy="monthly">Monthly Protection</a>
+      </div>
+    </div>
+    <div class="quicknav-row">
+      <span class="quicknav-label" id="quicknav-info-label">Info</span>
+      <div class="quicknav-list" role="group" aria-labelledby="quicknav-info-label">
+        <a class="quicknav-pill" href="#policy-history-section">Policy History</a>
+        <a class="quicknav-pill" href="#how-it-works">How it works</a>
+        <a class="quicknav-pill" href="#key-rules">Key Rules</a>
+        <a class="quicknav-pill" href="#customer-bonuses">Customer Bonuses</a>
+        <a class="quicknav-pill" href="#claim-bot">Claim Bot</a>
+        <a class="quicknav-pill" href="#contact">Contact</a>
+      </div>
+    </div>
+  </nav>
 
   <section id="customer-status" class="card rounded-xl p-6 mb-8">
     <!-- t156u: account status indicator, shown only after a successful API key validation (replaces the validation success alert) -->
@@ -64,14 +102,14 @@
 
   <div class="mb-10" id="policy-cards"></div>
 
-  <section class="card rounded-xl p-6 mb-8">
+  <section id="policy-history-section" class="quicknav-target card rounded-xl p-6 mb-8">
     <h2 class="text-2xl font-bold text-orange-400 mb-4">Your Policy History</h2>
     <div id="policy-history">
       <p class="text-slate-400">Validate your Limited API key to load history.</p>
     </div>
   </section>
 
-  <section class="card rounded-xl p-6 mb-8">
+  <section id="how-it-works" class="quicknav-target card rounded-xl p-6 mb-8">
     <h2 class="text-2xl font-bold text-sky-400 mb-6">How it works</h2>
     <div class="space-y-6">
       <div class="flex gap-4">
@@ -113,7 +151,7 @@
     </div>
   </section>
 
-  <section class="card rounded-xl p-6 mb-8">
+  <section id="key-rules" class="quicknav-target card rounded-xl p-6 mb-8">
     <h2 class="text-2xl font-bold text-sky-400 mb-4">Key Rules</h2>
     <ul class="space-y-2 text-sm text-slate-200">
       <li>• You must purchase the policy <strong>before</strong> taking the drug. Coverage starts when the Xanax is received.</li>
@@ -135,7 +173,7 @@
     </ul>
   </section>
 
-  <section class="card rounded-xl p-6 mb-8">
+  <section id="customer-bonuses" class="quicknav-target card rounded-xl p-6 mb-8">
     <h2 class="text-2xl font-bold text-sky-400 mb-4">Customer Bonuses</h2>
     <div class="space-y-4">
       <div>
@@ -151,10 +189,6 @@
           <li>• <strong>Gold:</strong> 50+ Xanax → +2 Xanax per claim (not Single Xanax or Single Ecstasy)</li>
         </ul>
         <p class="text-xs text-slate-400 mt-1">Only completed policies with no claims count (coverage period ended or doses used up). Active, replaced, cancelled or refunded, and unpaid policies do not count.</p>
-        <div id="bonus-api-box" class="mt-4 flex flex-col sm:flex-row gap-2 justify-center items-center">
-          <input id="api-key-bonus" type="password" placeholder="Enter your Limited Torn API key" aria-label="Enter your Limited Torn API key" class="px-4 py-2 rounded bg-slate-800 border border-slate-600 text-sm w-64 text-slate-100">
-          <button onclick="validateApi('api-key-bonus')" class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-2 px-4 rounded btn">Validate API</button>
-        </div>
       </div>
     </div>
   </section>
@@ -164,7 +198,7 @@
     <button onclick="validateApi('api-key-claimbot')" class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-2 px-4 rounded btn">Validate API</button>
   </div>
 
-  <section class="card rounded-xl p-6 mb-8">
+  <section id="claim-bot" class="quicknav-target card rounded-xl p-6 mb-8">
     <h2 class="text-2xl font-bold text-sky-400 mb-4">Claim Bot</h2>
     <p class="mb-4 text-sm text-slate-200">File a claim manually if auto-claim did not trigger. Paste your overdose event log below.<br>
     <strong>Please wait at least 15 minutes from the time of your OD to submit a claim manually.</strong></p>
@@ -287,7 +321,7 @@
     </div>
   </section>
 
-  <section class="card rounded-xl p-6 mb-8 text-center">
+  <section id="contact" class="quicknav-target card rounded-xl p-6 mb-8 text-center">
     <h2 class="text-xl font-bold text-sky-400 mb-2">Contact / Support</h2>
     <p class="text-slate-200">Message <strong>OompaX [4504627]</strong> on Torn for support or questions.</p>
   </section>
@@ -578,7 +612,7 @@
           </div>`;
 
         return `
-          <div class="card rounded-xl p-5 flex flex-col" data-policy="${p.id}" data-selected="${selected}" onclick="cardClick(event, '${p.id}')">
+          <div class="card rounded-xl p-5 flex flex-col" data-policy="${p.id}" data-selected="${selected}" onclick="cardClick(event, '${p.id}')" id="policy-card-${p.id}">
             <h3 class="text-xl font-bold text-sky-300">${p.name}</h3>
             ${p.tagline ? `<p class="mt-2"><span class="inline-block text-xs font-semibold px-2 py-0.5 rounded-full bg-sky-900/50 border border-sky-600 text-sky-200">${p.tagline}</span></p>` : ""}
             ${p.idealFor ? `<p class="text-xs text-slate-300 italic mt-1 mb-1">${p.idealFor}</p>` : ""}
@@ -671,8 +705,8 @@
       loadSalesStatus();
     }
 
-    // All three API key boxes (header, under Customer Bonuses, above Claim Bot) share one page session.
-    const API_KEY_INPUT_IDS = ["api-key", "api-key-bonus", "api-key-claimbot"];
+    // Both API key boxes (header, above Claim Bot) share one page session.
+    const API_KEY_INPUT_IDS = ["api-key", "api-key-claimbot"];
     function syncApiKeyInputs(source) {
       API_KEY_INPUT_IDS.forEach(id => {
         const el = document.getElementById(id);
@@ -866,8 +900,13 @@
       const cost = costOf(p, mult);
       let registered = null;   // t153u: the /api/register response (policy, premium, required message, recipient)
 
-      // Temporary test purchase for your account only (instantly active)
-      const testMode = currentPlayerId === 4504627 && confirm(`TEST MODE: Create ${p.name} policy for yourself?`);
+      // Temporary test purchase for your account only (instantly active). t164u: Cancel aborts the whole purchase (no
+      // registration, no policy row, no payment panel); it used to fall through and register a real pending policy.
+      let testMode = false;
+      if (currentPlayerId === 4504627) {
+        if (!confirm(`TEST MODE: Create ${p.name} policy for yourself?`)) return;
+        testMode = true;
+      }
 
       // Everyone: register the policy as pending; it activates when the Xanax is received.
       try {
@@ -1431,6 +1470,31 @@
     `;
     header.appendChild(ownerDiv);
     loadSalesStatus();
+
+    // t163u: quick navigation. The pills are real anchors (they work without JS); this adds smooth scrolling and, for a
+    // policy pill, a brief highlight on the card. It never selects or expands a card.
+    (function quickNav() {
+      const nav = document.getElementById("quick-nav");
+      if (!nav) return;
+      nav.addEventListener("click", ev => {
+        const a = ev.target && ev.target.closest ? ev.target.closest("a.quicknav-pill") : null;
+        if (!a) return;
+        const id = (a.getAttribute("href") || "").slice(1);
+        const isPolicy = a.hasAttribute("data-quicknav-policy");
+        const target = document.getElementById(id) || (isPolicy ? document.getElementById("policy-cards") : null);
+        if (!target) return;
+        ev.preventDefault();
+        const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        target.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+        if (history.replaceState) history.replaceState(null, "", "#" + id);
+        if (isPolicy && target.id === id) {
+          target.classList.remove("quicknav-flash");
+          void target.offsetWidth;  // restart the animation if the same pill is clicked twice
+          target.classList.add("quicknav-flash");
+          setTimeout(() => target.classList.remove("quicknav-flash"), 2000);
+        }
+      });
+    })();
   </script>
 </body>
 </html>
