@@ -381,9 +381,10 @@
     </div>
   </section>
 
-  <!-- t175u/t179u: customer referral dashboard. The wrapper keeps the #referrals quick-nav anchor; it is hidden until the
-       customer's key validates. Styled like the other cards (t179u); one heading, which is also the collapsible header. -->
-  <div id="referrals" class="quicknav-target hidden mb-8">
+  <!-- t175u/t179u/t180u: customer referral dashboard. The wrapper keeps the #referrals quick-nav anchor. It is visible to everyone:
+       public placeholder state (no key) and live personal data after a successful key validation. Styled like the other cards
+       (t179u); one heading, which is also the collapsible header. -->
+  <div id="referrals" class="quicknav-target mb-8">
     <div id="referral-collapse" class="collapsible-card card rounded-xl p-6">
     <div class="collapse-head">
       <h2 id="tcpc-referral-heading" class="text-2xl font-bold text-sky-400">TCP&amp;C Referral Partners</h2>
@@ -1359,8 +1360,8 @@
     function hideAccountStatus() {
       const box = document.getElementById("account-status");
       if (box && box.classList) box.classList.add("hidden");
-      const refBox = document.getElementById("referrals");   // t175u: the referral dashboard follows the account status
-      if (refBox && refBox.classList) refBox.classList.add("hidden");
+      // t180u: the referral section stays visible for everyone; a failed validation / cleared key only returns it to the public state
+      if (typeof showReferralPublicState === "function") showReferralPublicState();
     }
     function setAccountStatusTier(tier) {
       const el = document.getElementById("account-status-tier");
@@ -2209,10 +2210,21 @@
     function pendingReferralCode() {
       try { return localStorage.getItem("referralCode") || null; } catch (e) { return null; }
     }
+    const REF_VISITOR_NOTICE = "You arrived through a referral link. Validate your Limited API key above to apply it.";
     (function captureReferral() {   // ?ref=CODE is kept until the next key validation sends it to the server
       try {
         const code = new URLSearchParams(window.location.search).get("ref");
         if (code && /^[A-Za-z0-9]{1,16}$/.test(code)) localStorage.setItem("referralCode", code.toUpperCase());
+      } catch (e) {}
+    })();
+    (function referralLinkVisitorNotice() {   // t180u: visitors arriving through a referral link see the notice before they validate
+      try {
+        const code = pendingReferralCode();
+        const el = document.getElementById("referral-notice");
+        if (code && el) {
+          el.textContent = REF_VISITOR_NOTICE;
+          el.className = "text-amber-300 text-sm mb-3 mx-auto";
+        }
       } catch (e) {}
     })();
     function handleReferralResult(r) {
@@ -2262,7 +2274,8 @@
     // player is an eligible referrer (genuine paid policy), so a link is only shown when it would actually work.
     async function loadReferrals() {
       const wrap = document.getElementById("referrals");
-      if (!wrap || !currentApiKey) return;
+      if (!wrap) return;
+      if (!currentApiKey) { showReferralPublicState(); return; }
       const post = path => fetch(`${API_BASE}${path}`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ api_key: currentApiKey })
       });
@@ -2270,7 +2283,7 @@
         const [dres, mres] = await Promise.all([post("/api/referral/dashboard"), post("/api/referral/me")]);
         const data = await dres.json();
         const me = await mres.json();
-        if (!dres.ok || !data || !data.playerId || typeof window.renderReferralDashboard !== "function") { wrap.classList.add("hidden"); return; }
+        if (!dres.ok || !data || !data.playerId || typeof window.renderReferralDashboard !== "function") { showReferralPublicState(); return; }
         window.renderReferralDashboard(data);
         const input = document.getElementById("ref-personal-link");
         const copyBtn = document.getElementById("ref-copy-button");
@@ -2280,11 +2293,47 @@
           input.placeholder = "Your referral link appears after your first paid policy.";
         }
         if (copyBtn) copyBtn.hidden = !canShare;
-        wrap.classList.remove("hidden");
+        setReferralPublicNote(false);
       } catch (e) {
-        wrap.classList.add("hidden");
+        showReferralPublicState();
       }
     }
+
+    // t180u: public / placeholder state of the referral section (no validated key). Uses only the component's own ids and
+    // DOM text setting; no request is made and no previous player's data stays on screen.
+    const REF_PUBLIC_IDS_DASH = ["ref-total-customers", "ref-active-customers", "ref-commission-rate", "ref-qualifying-premiums",
+                                 "ref-lifetime-earnings", "ref-paid-commissions", "ref-next-distribution", "ref-fractional-balance"];
+    const REF_PUBLIC_NOTE = "Validate your API key above to see your referral link and earnings.";
+    function setReferralPublicNote(on) {   // the note is the empty link field's placeholder
+      const link = document.getElementById("ref-personal-link");
+      if (link) link.placeholder = on ? REF_PUBLIC_NOTE : "";
+    }
+    function showReferralPublicState() {
+      for (const id of REF_PUBLIC_IDS_DASH) { const el = document.getElementById(id); if (el) el.textContent = "\u2014"; }
+      const link = document.getElementById("ref-personal-link");
+      if (link) link.value = "";
+      const copy = document.getElementById("ref-copy-button");
+      if (copy) copy.hidden = true;
+      const cs = document.getElementById("ref-copy-status");
+      if (cs) cs.textContent = "";
+      const referred = document.getElementById("referred-customer-section");
+      if (referred) referred.hidden = true;
+      // a result notice from an earlier key (e.g. "Referral link applied") must not stay on screen; a stored ?ref= link keeps its visitor notice
+      const notice = document.getElementById("referral-notice");
+      if (notice) {
+        let stored = null;
+        try { stored = pendingReferralCode(); } catch (e) {}
+        if (stored) {
+          notice.textContent = REF_VISITOR_NOTICE;
+          notice.className = "text-amber-300 text-sm mb-3 mx-auto";
+        } else {
+          notice.textContent = "";
+          notice.className = "hidden text-sm text-amber-300 mb-3";
+        }
+      }   // the personal welcome progress is only meaningful for a validated referred customer
+      setReferralPublicNote(true);
+    }
+    showReferralPublicState();
 
     // Owner side (inside the hidden owner dashboard; owner-only endpoints).
     let refAdminSettings = null;
