@@ -22,6 +22,22 @@
       background: linear-gradient(to right, var(--sec-accent, #38bdf8), rgba(56, 189, 248, 0)); opacity: 0.55; }
     @media (min-width: 768px) { .store-section { padding: 1.75rem 2rem 2rem; } .store-section-title { font-size: 1.875rem; line-height: 2.25rem; } }
     .store-section:last-child { margin-bottom: 0; }
+    /* t170u: each policy-type group is collapsible. The header row holds a full-width toggle button (name + chevron);
+       collapsed groups are a compact header-only box, the cards stay in the DOM inside a hidden body. */
+    .store-section-head { position: relative; padding-right: 2.25rem; }
+    .store-section-toggle { position: absolute; inset: 0; width: 100%; display: flex; align-items: center; justify-content: flex-end; padding: 0 0.25rem 0 0;
+      background: transparent; border: 0; border-radius: 0.6rem; color: #94a3b8; cursor: pointer; }
+    .store-section-toggle:hover { background: rgba(56, 189, 248, 0.07); color: #e0f2fe; }
+    .store-section-toggle:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; }
+    .store-section-chevron { width: 1.5rem; height: 1.5rem; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round;
+      transform: rotate(-90deg); transition: transform 0.2s ease; }
+    .store-section-toggle[aria-expanded="true"] .store-section-chevron { transform: rotate(0deg); }
+    .store-section-body[hidden] { display: none; }
+    .store-section:has(> .store-section-head > .store-section-toggle[aria-expanded="false"]) { padding: 0.6rem 1rem; margin-bottom: 1rem; border-radius: 0.75rem; }
+    .store-section:has(> .store-section-head > .store-section-toggle[aria-expanded="false"]) .store-section-head { margin-bottom: 0; padding-top: 0; padding-bottom: 0; border-bottom: 0; }
+    .store-section:has(> .store-section-head > .store-section-toggle[aria-expanded="false"]) .store-section-title { font-size: 1.15rem; line-height: 1.75rem; }
+    .store-section:has(> .store-section-head > .store-section-toggle[aria-expanded="false"]) .store-section-head::before { height: 1.25rem; }
+    @media (prefers-reduced-motion: reduce) { .store-section-chevron { transition: none; } }
     /* t146u: centre the policy cards inside each section panel; card widths match the old 3-column (lg) / 2-column (md) grid. */
     .card[data-policy] { width: 100%; }
     @media (min-width: 768px) { .card[data-policy] { width: calc(50% - 0.75rem); } }
@@ -664,6 +680,11 @@
       { id: "monthly", title: "Monthly", ids: ["monthly"] }
     ];
     let selectedPolicyId = null;   // only one card is selected at a time; not saved between visits
+    // t170u: policy-type groups start collapsed. openSections holds the open ones; userCollapsed holds the ones the visitor
+    // closed on purpose (so a selected card inside does not force the group open again on the next re-render).
+    const openSections = new Set();
+    const userCollapsed = new Set();
+    const sectionOfPolicy = pid => { const sec = STOREFRONT_SECTIONS.find(x => x.ids.includes(pid)); return sec ? sec.id : null; };
     const lowestTier = p => Math.min(...p.multipliers);
 
     // Exact premium + payout for the chosen tier. Same data as registration: costOf() is what sendPremium() sends,
@@ -798,16 +819,27 @@
         `;
       };
 
-      container.innerHTML = STOREFRONT_SECTIONS.map(s => `
+      // a selected card's group is shown open (unless the visitor collapsed it on purpose)
+      const selSec = selectedPolicyId ? sectionOfPolicy(selectedPolicyId) : null;
+      if (selSec && !userCollapsed.has(selSec)) openSections.add(selSec);
+
+      container.innerHTML = STOREFRONT_SECTIONS.map(s => {
+        const open = openSections.has(s.id);
+        return `
         <section id="section-${s.id}" class="store-section" aria-labelledby="sec-${s.id}">
           <div class="store-section-head">
             <h2 id="sec-${s.id}" class="store-section-title">${s.title}</h2>
+            <button type="button" id="toggle-${s.id}" class="store-section-toggle" onclick="toggleSection('${s.id}')" aria-expanded="${open}" aria-controls="body-${s.id}" aria-labelledby="sec-${s.id}">
+              <svg class="store-section-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+            </button>
           </div>
-          <div class="flex flex-wrap justify-center items-start gap-6">
-            ${s.ids.map(id => renderCard(policies.find(p => p.id === id))).join("")}
+          <div id="body-${s.id}" class="store-section-body"${open ? "" : " hidden"}>
+            <div class="flex flex-wrap justify-center items-start gap-6">
+              ${s.ids.map(id => renderCard(policies.find(p => p.id === id))).join("")}
+            </div>
           </div>
         </section>
-      `).join("");
+      `; }).join("");
 
       if (focusId) {  // a re-render replaces the buttons; put keyboard focus back where it was
         const el = document.getElementById(focusId);
@@ -825,12 +857,28 @@
       renderPolicies(`tier-${id}-${mult}`);
     }
 
+    // t170u: open or close one policy-type group. Only the group's visibility changes: selection, tiers, prices and the
+    // purchase flow are untouched. Updates the DOM in place (so the chevron animates) and remembers the state for re-renders.
+    function setSectionOpen(secId, open, byUser) {
+      if (!STOREFRONT_SECTIONS.some(x => x.id === secId)) return false;
+      if (open) { openSections.add(secId); userCollapsed.delete(secId); }
+      else { openSections.delete(secId); if (byUser !== false) userCollapsed.add(secId); }
+      const btn = document.getElementById("toggle-" + secId);
+      const body = document.getElementById("body-" + secId);
+      if (btn && btn.setAttribute) btn.setAttribute("aria-expanded", String(open));
+      if (body) body.hidden = !open;
+      return true;
+    }
+    function toggleSection(secId) { setSectionOpen(secId, !openSections.has(secId), true); }
+
     // Select / Close button (keyboard and screen readers): opens this card and closes any other; pressing it on the open card closes it.
     function togglePolicy(id) {
       if (selectedPolicyId === id) {
         selectedPolicyId = null;
       } else {
         selectedPolicyId = id;
+        const secId = sectionOfPolicy(id);
+        if (secId) { openSections.add(secId); userCollapsed.delete(secId); }   // a selected card's group is always open
         const p = policies.find(x => x.id === id);
         chooseTier(id, lowestTier(p));   // a newly selected card always starts at its lowest tier (1x)
       }
@@ -1759,6 +1807,8 @@
         const target = document.getElementById(id) || (isPolicy ? document.getElementById("policy-cards") : null);
         if (!target) return;
         ev.preventDefault();
+        // t170u: a Policy Types pill opens its (collapsed-by-default) group first, then scrolls to it and flashes it.
+        if (isPolicy && typeof setSectionOpen === "function" && id.indexOf("section-") === 0) setSectionOpen(id.slice(8), true);
         const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
         target.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
         if (history.replaceState) history.replaceState(null, "", "#" + id);
