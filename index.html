@@ -362,20 +362,387 @@
     <p id="claim-message" class="mt-3 text-sm text-sky-200"></p>
   </section>
 
-  <section id="referrals" class="quicknav-target card rounded-xl p-6 mb-8">
-    <h2 class="text-2xl font-bold text-sky-400 mb-4">TCP&amp;C Referral Partners</h2>
-    <ul class="text-sm text-slate-200 space-y-1 mb-4">
-      <li>• Share your link. You earn <strong>2%</strong> of the premiums your referred customers pay (<strong>1 Xanax for every 50 Xanax</strong>) for 365 days from their first paid policy.</li>
-      <li>• Your referred customer gets a one-time <strong>1 Xanax welcome reward</strong> after completing 50 Xanax in policies.</li>
-      <li>• Only completed policies count. Refunded, rejected, cancelled and test purchases do not.</li>
-      <li>• Commissions are paid weekly in whole Xanax; fractions carry forward. Referral rewards do not count toward your loyalty tier.</li>
-      <li>• New customers only, one referrer each, no self-referrals.</li>
-    </ul>
-    <p id="referral-notice" class="hidden text-sm text-amber-300 mb-3"></p>
-    <div id="referral-body">
-      <p class="text-slate-400">Validate your Limited API key to see your referral link.</p>
+  <!-- t175u: customer referral dashboard component, verbatim from tcpc-referrals-source.html. The wrapper keeps the
+       #referrals quick-nav anchor and the ?ref= notice; it is hidden until the customer's key validates. -->
+  <div id="referrals" class="quicknav-target hidden mb-8">
+    <p id="referral-notice" class="hidden text-sm text-amber-300 mb-3 mx-auto" style="max-width:760px"></p>
+<!-- ==========================================
+     TCP&C REFERRAL PARTNERS DASHBOARD
+     Customer-Side Illustrative Component
+     ========================================== -->
+
+<style>
+  #tcpc-referrals {
+    --ref-bg: #17212e;
+    --ref-card: #223143;
+    --ref-border: #334155;
+    --ref-text: #f1f5f9;
+    --ref-muted: #94a3b8;
+    --ref-blue: #60a5fa;
+    --ref-green: #86efac;
+
+    max-width: 760px;
+    margin: 24px auto;
+    padding: 24px;
+    background: var(--ref-bg);
+    color: var(--ref-text);
+    border: 1px solid var(--ref-border);
+    border-radius: 14px;
+    font-family: Arial, sans-serif;
+    font-size: 14px;
+    line-height: 1.5;
+  }
+
+  #tcpc-referrals * {
+    box-sizing: border-box;
+  }
+
+  #tcpc-referrals h2 {
+    margin: 0 0 5px;
+    color: var(--ref-blue);
+    font-size: 24px;
+    font-weight: 700;
+  }
+
+  #tcpc-referrals h3 {
+    margin: 0 0 14px;
+    color: #dbeafe;
+    font-size: 17px;
+  }
+
+  #tcpc-referrals .ref-subtitle {
+    color: var(--ref-muted);
+    margin: 0 0 22px;
+  }
+
+  #tcpc-referrals .ref-section {
+    margin-top: 24px;
+    padding-top: 20px;
+    border-top: 1px solid var(--ref-border);
+  }
+
+  #tcpc-referrals .ref-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  #tcpc-referrals .ref-stat {
+    background: var(--ref-card);
+    border: 1px solid var(--ref-border);
+    border-radius: 10px;
+    padding: 16px;
+  }
+
+  #tcpc-referrals .ref-label {
+    color: var(--ref-muted);
+    font-size: 12px;
+    line-height: 1.4;
+  }
+
+  #tcpc-referrals .ref-value {
+    font-size: 27px;
+    font-weight: 700;
+    margin-top: 5px;
+    overflow-wrap: anywhere;
+  }
+
+  #tcpc-referrals .ref-green {
+    color: var(--ref-green);
+  }
+
+  #tcpc-referrals .ref-earnings {
+    margin-top: 18px;
+    padding: 18px;
+    background: #142c26;
+    border: 1px solid #275b45;
+    border-radius: 10px;
+  }
+
+  #tcpc-referrals .ref-earnings-value {
+    font-size: 32px;
+    font-weight: 700;
+    color: var(--ref-green);
+    margin-top: 5px;
+  }
+
+  #tcpc-referrals .ref-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 15px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--ref-border);
+  }
+
+  #tcpc-referrals .ref-row:last-child {
+    border-bottom: none;
+  }
+
+  #tcpc-referrals .ref-row strong {
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  #tcpc-referrals .ref-link {
+    display: block;
+    width: 100%;
+    padding: 13px;
+    margin-top: 10px;
+    background: #0f172a;
+    color: #bfdbfe;
+    border: 1px solid #475569;
+    border-radius: 7px;
+    font-size: 13px;
+  }
+
+  #tcpc-referrals .ref-button {
+    width: 100%;
+    padding: 13px;
+    margin-top: 10px;
+    background: #2563eb;
+    color: #ffffff;
+    border: none;
+    border-radius: 7px;
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background 0.2s ease;
+  }
+
+  #tcpc-referrals .ref-button:hover {
+    background: #1d4ed8;
+  }
+
+  #tcpc-referrals .ref-button:focus-visible,
+  #tcpc-referrals .ref-link:focus-visible {
+    outline: 2px solid #93c5fd;
+    outline-offset: 3px;
+  }
+
+  #tcpc-referrals .ref-description {
+    margin: 12px 0;
+    color: var(--ref-muted);
+    font-size: 13px;
+    line-height: 1.6;
+  }
+
+  #tcpc-referrals .ref-progress {
+    width: 100%;
+    height: 14px;
+    background: #334155;
+    border-radius: 20px;
+    overflow: hidden;
+    margin: 12px 0;
+  }
+
+  #tcpc-referrals .ref-progress-fill {
+    width: 0;
+    height: 100%;
+    background: #22c55e;
+    border-radius: 20px;
+    transition: width 0.3s ease;
+  }
+
+  #tcpc-referrals .ref-status {
+    margin-top: 8px;
+    font-size: 12px;
+    color: var(--ref-green);
+  }
+
+  #tcpc-referrals .ref-details {
+    background: var(--ref-card);
+    border: 1px solid var(--ref-border);
+    border-radius: 8px;
+    margin-top: 20px;
+    padding: 14px;
+  }
+
+  #tcpc-referrals .ref-details summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: #dbeafe;
+  }
+
+  #tcpc-referrals .ref-details li {
+    margin: 7px 0;
+  }
+
+  #tcpc-referrals .ref-footer {
+    margin-top: 20px;
+    text-align: center;
+    font-size: 11px;
+    color: var(--ref-muted);
+  }
+
+  #tcpc-referrals [hidden] {
+    display: none !important;
+  }
+
+  @media (max-width: 480px) {
+    #tcpc-referrals {
+      padding: 16px;
+    }
+
+    #tcpc-referrals .ref-grid {
+      gap: 8px;
+    }
+
+    #tcpc-referrals .ref-stat {
+      padding: 12px;
+    }
+
+    #tcpc-referrals .ref-value {
+      font-size: 23px;
+    }
+
+    #tcpc-referrals .ref-earnings-value {
+      font-size: 27px;
+    }
+  }
+</style>
+
+<section id="tcpc-referrals"
+         aria-labelledby="tcpc-referral-heading">
+
+  <h2 id="tcpc-referral-heading">
+    TCP&amp;C Referral Partners
+  </h2>
+
+  <p class="ref-subtitle">
+    Protect your friends. Earn Xanax.
+  </p>
+
+  <div id="referring-customer-section">
+
+    <h3>Referring Customer Rewards</h3>
+
+    <div class="ref-grid">
+
+      <div class="ref-stat">
+        <div class="ref-label">
+          Total Referred Customers
+        </div>
+        <div class="ref-value" id="ref-total-customers">0</div>
+      </div>
+
+      <div class="ref-stat">
+        <div class="ref-label">
+          Active Referred Customers
+        </div>
+        <div class="ref-value" id="ref-active-customers">0</div>
+      </div>
+
+      <div class="ref-stat">
+        <div class="ref-label">
+          Your Commission Rate
+        </div>
+        <div class="ref-value ref-green" id="ref-commission-rate">2%</div>
+      </div>
+
+      <div class="ref-stat">
+        <div class="ref-label">
+          Referred Customer Qualifying Premiums
+        </div>
+        <div class="ref-value" id="ref-qualifying-premiums">0</div>
+        <div class="ref-label">Xanax</div>
+      </div>
+
     </div>
-  </section>
+
+    <div class="ref-earnings">
+      <div class="ref-label">Your Lifetime Referral Earnings</div>
+      <div class="ref-earnings-value" id="ref-lifetime-earnings">0.00 Xanax</div>
+    </div>
+
+    <div class="ref-row">
+      <span>Previously Distributed to You</span>
+      <strong id="ref-paid-commissions">0 Xanax</strong>
+    </div>
+
+    <div class="ref-row">
+      <span>Your Next Weekly Distribution</span>
+      <strong class="ref-green" id="ref-next-distribution">0 Xanax</strong>
+    </div>
+
+    <div class="ref-row">
+      <span>Your Fractional Carryover</span>
+      <strong id="ref-fractional-balance">0.00 Xanax</strong>
+    </div>
+
+    <div class="ref-row">
+      <span>Distribution Schedule</span>
+      <strong>Sunday, 00:00 TCT</strong>
+    </div>
+
+    <div class="ref-section">
+      <h3>Your Personal Referral Link</h3>
+      <label for="ref-personal-link" class="ref-label">Share this link with your friends and faction members.</label>
+      <input type="text" class="ref-link" id="ref-personal-link" readonly value="">
+      <button type="button" class="ref-button" id="ref-copy-button">Copy Referral Link</button>
+      <div class="ref-status" id="ref-copy-status" role="status" aria-live="polite"></div>
+      <p class="ref-description">As a referring customer, you earn 2% of qualifying premiums generated by each referred customer for 365 days. Whole Xanax commissions are distributed weekly. Fractional commissions carry forward.</p>
+    </div>
+
+  </div>
+
+  <div class="ref-section" id="referred-customer-section">
+    <h3>Referred Customer Welcome Reward</h3>
+    <div class="ref-stat">
+      <div class="ref-label">Your One-Time Welcome Reward</div>
+      <div class="ref-value ref-green" id="ref-welcome-reward">1 Xanax</div>
+      <div class="ref-row">
+        <span>Your Qualifying Premiums</span>
+        <strong id="ref-welcome-premiums">0 / 50 Xanax</strong>
+      </div>
+      <div class="ref-progress" id="ref-welcome-progress" role="progressbar" aria-label="Welcome reward progress" aria-valuemin="0" aria-valuemax="50" aria-valuenow="0">
+        <div class="ref-progress-fill" id="ref-welcome-progress-fill"></div>
+      </div>
+      <div class="ref-row">
+        <span>Qualification Progress</span>
+        <strong id="ref-welcome-percentage">0%</strong>
+      </div>
+      <p class="ref-description" id="ref-welcome-message">Complete another 50 Xanax in qualifying premiums to earn your welcome reward.</p>
+      <div class="ref-status" id="ref-welcome-status">In Progress</div>
+    </div>
+    <p class="ref-description">As a referred customer, you receive a one-time reward of one Xanax after completing 50 Xanax in qualifying insurance premiums. Legitimate insurance claims do not disqualify your welcome reward.</p>
+  </div>
+
+  <details class="ref-details">
+    <summary>How the Referral Program Works</summary>
+    <h4>Referring Customer Benefits</h4>
+    <ul>
+      <li>Earn 2% of qualifying premiums generated by your referred customers.</li>
+      <li>Earn commissions for 365 days from each referred customer's first paid policy activation.</li>
+      <li>Refer an unlimited number of new customers.</li>
+      <li>Receive automatic weekly commission distributions.</li>
+      <li>Fractional commissions carry forward until a whole Xanax is available for distribution.</li>
+    </ul>
+    <h4>Referred Customer Benefits</h4>
+    <ul>
+      <li>Receive one Xanax after completing 50 Xanax in qualifying premiums.</li>
+      <li>Retain all regular TCP&amp;C loyalty benefits.</li>
+      <li>Legitimate insurance claims do not disqualify your welcome reward.</li>
+      <li>Become a referring customer yourself and earn commissions from customers you directly refer.</li>
+    </ul>
+    <h4>General Program Rules</h4>
+    <ul>
+      <li>Only verified, retained premiums from eligible completed policies qualify.</li>
+      <li>Self-referrals and coordinated referral abuse are prohibited.</li>
+      <li>Each referred customer may have only one referring customer.</li>
+      <li>Commissions are earned only from directly referred customers.</li>
+      <li>No second-level or multi-level commissions are permitted.</li>
+      <li>Referral rewards do not directly generate loyalty credits.</li>
+    </ul>
+  </details>
+
+  <div class="ref-footer" id="ref-dashboard-footer">
+    TCP&amp;C Referral Partners
+  </div>
+
+</section>
+
+  </div>
 
   <section id="owner-dashboard" class="hidden card rounded-xl p-6 mb-8">
     <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><symbol id="od-i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></symbol><symbol id="od-i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.5-5.8"/><path d="M20 4v5h-5"/></symbol><symbol id="od-i-bolt" viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></symbol><symbol id="od-i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol><symbol id="od-i-chart" viewBox="0 0 24 24"><path d="M5 20v-7M12 20V5M19 20v-10"/><path d="M3 20h18"/></symbol><symbol id="od-i-claim" viewBox="0 0 24 24"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4h6v3H9zM9 12h6M9 16h4"/></symbol><symbol id="od-i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol><symbol id="od-i-inbox" viewBox="0 0 24 24"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 3h6l1-3h5"/></symbol><symbol id="od-i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></symbol><symbol id="od-i-hourglass" viewBox="0 0 24 24"><path d="M6 3h12M6 21h12M7 3c0 5 5 6 5 9s-5 4-5 9M17 3c0 5-5 6-5 9s5 4 5 9"/></symbol><symbol id="od-i-pulse" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol><symbol id="od-i-filter" viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></symbol><symbol id="od-i-dollar" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M14.5 9c-.5-1-1.5-1.5-2.5-1.5-1.5 0-2.5.8-2.5 2s1 1.8 2.5 2 2.5.8 2.5 2-1 2-2.5 2c-1.2 0-2.2-.6-2.7-1.5M12 6v1.5M12 16.5V18"/></symbol><symbol id="od-i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14c2 .7 3.5 2.5 3.5 6"/></symbol><symbol id="od-i-pill" viewBox="0 0 24 24"><rect x="2.5" y="8.5" width="19" height="7" rx="3.5" transform="rotate(-40 12 12)"/><path d="M9.5 8.8l5 6.4" transform="rotate(0)"/></symbol><symbol id="od-i-file" viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h4"/></symbol><symbol id="od-i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></symbol><symbol id="od-i-alert" viewBox="0 0 24 24"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/></symbol><symbol id="od-i-trend" viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></symbol></svg>
@@ -583,6 +950,112 @@
     An independent, player-operated insurance provider. Established 2026.
   </footer>
 
+  <!-- t175u: the referral dashboard component script (verbatim), kept with the other scripts so it runs after the markup exists -->
+<script>
+(function () {
+  "use strict";
+
+  const dashboard = document.getElementById("tcpc-referrals");
+  if (!dashboard) return;
+
+  // Live data will be injected here by the backend or fetched via API
+  // Example shape expected:
+  // const liveData = { playerId: "...", referringCustomer: {...}, referredCustomer: {...} };
+
+  const formatNumber = (number) => Number(number).toLocaleString("en-US");
+  const formatXanax = (number, decimals = 0) =>
+    Number(number).toLocaleString("en-US", {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals
+    }) + " Xanax";
+
+  function setText(id, value) {
+    const element = document.getElementById(id);
+    if (element) element.textContent = value;
+  }
+
+  function renderReferringCustomer(data) {
+    const customer = data.referringCustomer || {};
+    const unpaidHundredths = Math.max(0, (customer.lifetimeCommissionHundredths || 0) - (customer.paidCommissionHundredths || 0));
+    const nextDistribution = Math.floor(unpaidHundredths / 100);
+    const fractionalCarryover = (unpaidHundredths % 100) / 100;
+
+    setText("ref-total-customers", formatNumber(customer.totalReferredCustomers || 0));
+    setText("ref-active-customers", formatNumber(customer.activeReferredCustomers || 0));
+    setText("ref-commission-rate", (customer.commissionRatePercent || 2) + "%");
+    setText("ref-qualifying-premiums", formatNumber(customer.qualifyingPremiums || 0));
+    setText("ref-lifetime-earnings", formatXanax((customer.lifetimeCommissionHundredths || 0) / 100, 2));
+    setText("ref-paid-commissions", formatXanax((customer.paidCommissionHundredths || 0) / 100));
+    setText("ref-next-distribution", formatXanax(nextDistribution));
+    setText("ref-fractional-balance", formatXanax(fractionalCarryover, 2));
+
+    const referralUrl = new URL(window.location.origin + "/");
+    referralUrl.searchParams.set("ref", String(data.playerId || ""));
+    const linkInput = document.getElementById("ref-personal-link");
+    if (linkInput) linkInput.value = referralUrl.toString();
+  }
+
+  function renderReferredCustomer(data) {
+    const customer = data.referredCustomer || {};
+    const section = document.getElementById("referred-customer-section");
+    if (!customer || !customer.eligible) {
+      if (section) section.hidden = true;
+      return;
+    }
+    if (section) section.hidden = false;
+
+    const threshold = Math.max(1, customer.welcomeThreshold || 50);
+    const premiums = Math.max(0, customer.qualifyingPremiums || 0);
+    const remaining = Math.max(0, threshold - premiums);
+    const progress = Math.min(100, (premiums / threshold) * 100);
+
+    setText("ref-welcome-reward", formatXanax(customer.welcomeReward || 1));
+    setText("ref-welcome-premiums", formatNumber(premiums) + " / " + formatNumber(threshold) + " Xanax");
+    setText("ref-welcome-percentage", Math.round(progress) + "%");
+
+    const fill = document.getElementById("ref-welcome-progress-fill");
+    if (fill) fill.style.width = progress + "%";
+
+    const progressBar = document.getElementById("ref-welcome-progress");
+    if (progressBar) {
+      progressBar.setAttribute("aria-valuemax", String(threshold));
+      progressBar.setAttribute("aria-valuenow", String(Math.min(premiums, threshold)));
+    }
+
+    if (customer.rewardPaid) {
+      setText("ref-welcome-status", "Welcome Reward Paid");
+      setText("ref-welcome-message", "Your welcome reward has been distributed.");
+    } else if (remaining === 0) {
+      setText("ref-welcome-status", "Qualified — Awaiting Distribution");
+      setText("ref-welcome-message", "Congratulations! You have qualified for your one-time welcome reward.");
+    } else {
+      setText("ref-welcome-status", "In Progress");
+      setText("ref-welcome-message", "Complete another " + formatNumber(remaining) + " Xanax in qualifying premiums to earn your welcome reward.");
+    }
+  }
+
+  document.getElementById("ref-copy-button")?.addEventListener("click", async function () {
+    const input = document.getElementById("ref-personal-link");
+    try {
+      await navigator.clipboard.writeText(input.value);
+      setText("ref-copy-status", "Referral link copied successfully!");
+    } catch (error) {
+      if (input) {
+        input.focus();
+        input.select();
+      }
+      setText("ref-copy-status", "Please copy the selected referral link manually.");
+    }
+  });
+
+  // This function will be called with live data from the backend
+  window.renderReferralDashboard = function (data) {
+    renderReferringCustomer(data);
+    renderReferredCustomer(data);
+  };
+
+})();
+</script>
   <script src="config.js"></script>
   <!-- t153u/t155u: on-page payment panel shown after a successful (non-test) registration, replacing the old payment-instruction alert -->
   <div id="payment-panel" class="hidden fixed inset-0 z-50 flex items-start sm:items-center justify-center p-4 overflow-y-auto bg-black/70" role="dialog" aria-modal="true" aria-labelledby="payment-panel-title">
@@ -1041,6 +1514,8 @@
     function hideAccountStatus() {
       const box = document.getElementById("account-status");
       if (box && box.classList) box.classList.add("hidden");
+      const refBox = document.getElementById("referrals");   // t175u: the referral dashboard follows the account status
+      if (refBox && refBox.classList) refBox.classList.add("hidden");
     }
     function setAccountStatusTier(tier) {
       const el = document.getElementById("account-status-tier");
@@ -1892,7 +2367,7 @@
     (function captureReferral() {   // ?ref=CODE is kept until the next key validation sends it to the server
       try {
         const code = new URLSearchParams(window.location.search).get("ref");
-        if (code && /^[A-Za-z0-9]{4,16}$/.test(code)) localStorage.setItem("referralCode", code.toUpperCase());
+        if (code && /^[A-Za-z0-9]{1,16}$/.test(code)) localStorage.setItem("referralCode", code.toUpperCase());
       } catch (e) {}
     })();
     function handleReferralResult(r) {
@@ -1900,84 +2375,36 @@
       if (r.status !== "enrollment_paused") { try { localStorage.removeItem("referralCode"); } catch (e) {} }
       if (!el) return;
       el.textContent = r.status === "recorded" ? "Referral link applied. Welcome to TCP&C!" : (r.message || "");
-      el.className = (r.status === "recorded" ? "text-green-400" : "text-amber-300") + " text-sm mb-3";
+      el.className = (r.status === "recorded" ? "text-green-400" : "text-amber-300") + " text-sm mb-3 mx-auto";
     }
     const REF_STATUS_LABELS = { queued: "Queued", paid: "Paid", void: "Void", in_progress: "In progress" };
+    // t175u: live data for the #tcpc-referrals component. /api/referral/dashboard returns exactly
+    // { playerId, referringCustomer, referredCustomer } for the verified player only; /api/referral/me says whether that
+    // player is an eligible referrer (genuine paid policy), so a link is only shown when it would actually work.
     async function loadReferrals() {
-      const box = document.getElementById("referral-body");
-      if (!box || !currentApiKey) return;
+      const wrap = document.getElementById("referrals");
+      if (!wrap || !currentApiKey) return;
+      const post = path => fetch(`${API_BASE}${path}`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ api_key: currentApiKey })
+      });
       try {
-        const res = await fetch(`${API_BASE}/api/referral/me`, {
-          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ api_key: currentApiKey })
-        });
-        const d = await res.json();
-        if (!d.success) { box.textContent = d.error || "Could not load your referral details."; return; }
-        renderReferralInfo(d);
+        const [dres, mres] = await Promise.all([post("/api/referral/dashboard"), post("/api/referral/me")]);
+        const data = await dres.json();
+        const me = await mres.json();
+        if (!dres.ok || !data || !data.playerId || typeof window.renderReferralDashboard !== "function") { wrap.classList.add("hidden"); return; }
+        window.renderReferralDashboard(data);
+        const input = document.getElementById("ref-personal-link");
+        const copyBtn = document.getElementById("ref-copy-button");
+        const canShare = !!(me && me.success && me.eligible);
+        if (input && !canShare) {
+          input.value = "";
+          input.placeholder = "Your referral link appears after your first paid policy.";
+        }
+        if (copyBtn) copyBtn.hidden = !canShare;
+        wrap.classList.remove("hidden");
       } catch (e) {
-        box.textContent = "Could not load your referral details.";
+        wrap.classList.add("hidden");
       }
-    }
-    function renderReferralInfo(d) {
-      const box = document.getElementById("referral-body");
-      box.textContent = "";
-      const p = (text, cls) => { const e = document.createElement("p"); e.className = cls; e.textContent = text; return e; };
-      if (d.eligible && d.code) {
-        const link = window.location.origin + window.location.pathname + "?ref=" + encodeURIComponent(d.code);
-        const row = document.createElement("div");
-        row.className = "flex flex-col sm:flex-row gap-2 items-stretch sm:items-center mb-4";
-        const label = p("Your referral link:", "text-sm font-semibold text-sky-300 shrink-0");
-        const input = document.createElement("input");
-        input.id = "referral-link"; input.type = "text"; input.readOnly = true; input.value = link;
-        input.className = "flex-1 min-w-0 px-3 py-2 rounded bg-slate-800 border border-slate-600 text-sm text-slate-100 font-mono";
-        input.setAttribute("aria-label", "Your referral link");
-        const btn = document.createElement("button");
-        btn.type = "button"; btn.id = "referral-copy"; btn.textContent = "Copy";
-        btn.className = "bg-sky-600 hover:bg-sky-500 text-white font-bold py-2 px-4 rounded btn text-sm";
-        btn.addEventListener("click", ev => copyText(link, ev, btn));
-        row.append(label, input, btn);
-        box.appendChild(row);
-      } else {
-        box.appendChild(p("Your referral link appears after your first paid policy.", "text-sm text-slate-400 mb-4"));
-      }
-      if (!d.enrollment_open) box.appendChild(p("New referral enrollment is paused right now. Commissions you already earned are still paid.", "text-sm text-amber-300 mb-3"));
-      const grid = document.createElement("div");
-      grid.className = "grid grid-cols-2 md:grid-cols-4 gap-3 mb-4";
-      [["Referrals", String(d.referral_count ?? 0)],
-       ["Accrued commission", fmtHundredths(d.accrued_hundredths) + " Xanax"],
-       ["Unpaid", fmtHundredths(d.unpaid_hundredths) + " Xanax"],
-       ["Paid out", String(d.paid_xanax ?? 0) + " Xanax"]].forEach(([k, v]) => {
-        const t = document.createElement("div");
-        t.className = "bg-slate-800/50 border border-slate-700 rounded p-3";
-        t.append(p(k, "text-xs text-slate-400"), p(v, "text-xl font-bold text-sky-300"));
-        grid.appendChild(t);
-      });
-      box.appendChild(grid);
-      if (d.referred && d.welcome) {
-        const w = d.welcome;
-        const txt = w.status === "in_progress"
-          ? `Welcome reward (${w.reward_xanax} Xanax): in progress, ${w.qualifying_premium} / ${w.threshold_xanax} Xanax of completed policies.`
-          : `Welcome reward (${w.reward_xanax} Xanax): ${REF_STATUS_LABELS[w.status] || w.status}${w.txn_id ? " · " + w.txn_id : ""}.`;
-        box.appendChild(p(txt, "text-sm text-orange-400 mb-4"));
-      }
-      const pays = d.payouts || [];
-      box.appendChild(p("Payout history", "text-sm font-semibold text-sky-300 mb-2"));
-      if (!pays.length) { box.appendChild(p("No payouts yet.", "text-sm text-slate-400")); return; }
-      const table = document.createElement("table");
-      table.className = "w-full text-sm text-slate-200";
-      const head = document.createElement("tr"); head.className = "text-left border-b border-slate-600";
-      ["Transaction", "Type", "Xanax", "Status", "Date"].forEach(hd => { const th = document.createElement("th"); th.className = "pb-2"; th.textContent = hd; head.appendChild(th); });
-      const thead = document.createElement("thead"); thead.appendChild(head);
-      const tbody = document.createElement("tbody");
-      pays.forEach(r => {
-        const tr = document.createElement("tr"); tr.className = "border-b border-slate-700";
-        [[r.txn_id, "py-2 font-mono text-xs"], [r.kind === "welcome" ? "Welcome reward" : "Commission", ""], [String(r.amount_xanax), ""],
-         [REF_STATUS_LABELS[r.status] || r.status, r.status === "paid" ? "text-green-400" : (r.status === "void" ? "text-slate-400" : "text-amber-300")],
-         [fmtTime(r.paid_at || r.created_at), "text-xs"]].forEach(([v, c]) => { const td = document.createElement("td"); td.className = c; td.textContent = v; tr.appendChild(td); });
-        tbody.appendChild(tr);
-      });
-      table.append(thead, tbody);
-      const wrap = document.createElement("div"); wrap.className = "overflow-x-auto"; wrap.appendChild(table);
-      box.appendChild(wrap);
     }
 
     // Owner side (inside the hidden owner dashboard; owner-only endpoints).

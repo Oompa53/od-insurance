@@ -3676,6 +3676,7 @@ def action_refund_policy(conn, policy_id, now):
 #    purchased (created) and activated (paid) on or before the referral's expires_at.
 #  - Weekly job (background poller and `python app.py referral-payouts`): sweep, then turn each referrer's balance into
 #    whole-Xanax queued payouts with unique txn ids. The owner sends the Xanax by hand in Torn and marks them paid.
+#    The automatic run happens at/after Sunday 00:00 UTC (TCT), once per Sunday boundary (t175u).
 import secrets as _secrets
 
 REFERRAL_RATE_HUNDREDTHS_PER_XANAX = 2      # 2% of 1 Xanax = 2 hundredths
@@ -3684,7 +3685,7 @@ REFERRAL_WELCOME_THRESHOLD_HUNDREDTHS = 5000  # 50 Xanax of completed qualifying
 REFERRAL_WELCOME_XANAX = 1
 REFERRAL_MIN_PAYOUT_XANAX = 1
 REFERRAL_PILOT_DAYS = 90
-REFERRAL_PAYOUT_INTERVAL = 7 * 86400
+REFERRAL_PAYOUT_INTERVAL = 7 * 86400        # (kept for reference; the schedule is now Sunday 00:00 UTC, see last_sunday_start)
 REFERRAL_RETENTION_DAYS = 90
 REFERRAL_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 REFERRAL_CODE_RE = re.compile(r"^[A-Z0-9]{4,16}$")
@@ -3780,6 +3781,8 @@ def set_referral_settings(conn, enrollment_open=None, pilot_end=None):
 def _new_code(conn):
     for _ in range(50):
         code = "".join(_secrets.choice(REFERRAL_CODE_ALPHABET) for _ in range(8))
+        if code.isdigit():       # t175u: an all-digit value is read as a player id by attribute_referral
+            continue
         if not conn.execute("SELECT 1 FROM referral_codes WHERE code = ?", (code,)).fetchone():
             return code
     raise RuntimeError("could not allocate a referral code")
@@ -3831,11 +3834,20 @@ def attribute_referral(conn, player_id, code, now):
     """Record a referral for a VERIFIED player id (from the key check). Returns (status, message):
     'recorded' or a rejection reason from REFERRAL_REJECT_MESSAGES. Call inside a transaction."""
     code = str(code or "").strip().upper()
-    if not REFERRAL_CODE_RE.match(code):
+    numeric = code.isascii() and code.isdigit() and len(code) <= 10     # t175u: a plain player id (the dashboard link is /?ref=<id>)
+    if not numeric and not REFERRAL_CODE_RE.match(code):
         return "invalid_code", REFERRAL_REJECT_MESSAGES["invalid_code"]
     if player_id == OWNER_ID:
         return "owner", REFERRAL_REJECT_MESSAGES["owner"]
     owner = conn.execute("SELECT player_id FROM referral_codes WHERE code = ?", (code,)).fetchone()
+    if owner is None and numeric:
+        pid = int(code)
+        # resolves only to an eligible referrer: a genuine, retained paid policy, never the owner
+        if pid == player_id:
+            return "self_referral", REFERRAL_REJECT_MESSAGES["self_referral"]
+        if pid != OWNER_ID and conn.execute(f"SELECT 1 FROM policies p WHERE p.player_id = ? AND {REFERRAL_GENUINE_PAID_SQL} LIMIT 1",
+                                            (pid,)).fetchone():
+            owner = {"player_id": pid}
     if owner is None:
         return "unknown_code", REFERRAL_REJECT_MESSAGES["unknown_code"]
     referring = owner["player_id"]
@@ -3935,11 +3947,19 @@ def run_referral_payouts(conn, now):
     return made
 
 
+def last_sunday_start(now):
+    """Unix time of the most recent Sunday 00:00 UTC (TCT) at or before `now`. 1970-01-01 was a Thursday, so day % 7 == 3 is Sunday."""
+    day = int(now) // 86400
+    return (day - (day - 3) % 7) * 86400
+
+
 def referral_tick(conn, now):
-    """Background loop hook: sweep every cycle, run the payout job once a week."""
+    """Background loop hook: sweep every cycle; run the payout job once at/after each Sunday 00:00 UTC (t175u).
+    Idempotent: once a run (automatic or the owner's button / CLI) has happened since that Sunday boundary, nothing more runs
+    until the next one; a missed Sunday is caught up at the next tick."""
     referral_sweep(conn, now)
     last = int(get_setting(conn, "referral_last_payout_run", 0) or 0)
-    if now - last >= REFERRAL_PAYOUT_INTERVAL:
+    if last < last_sunday_start(now):
         return run_referral_payouts(conn, now)
     return []
 
@@ -3998,6 +4018,28 @@ def customer_referral_info(conn, player_id, now):
             "program": {"rate_percent": 2, "xanax_per_commission": 50, "days": REFERRAL_DAYS,
                         "welcome_threshold_xanax": REFERRAL_WELCOME_THRESHOLD_HUNDREDTHS // 100,
                         "welcome_xanax": REFERRAL_WELCOME_XANAX, "min_payout_xanax": REFERRAL_MIN_PAYOUT_XANAX}}
+
+
+def referral_dashboard_data(conn, player_id, now):
+    """t175u: the exact JSON the customer dashboard component renders, for ONE verified player and nothing else (no other
+    player's id or name, no owner data). Amounts are integers: premiums in whole Xanax, commissions in hundredths."""
+    refs = conn.execute("SELECT first_paid_at, expires_at FROM referrals WHERE referring_id = ?", (player_id,)).fetchall()
+    active = sum(1 for r in refs if r["first_paid_at"] is None or (r["expires_at"] is not None and now <= r["expires_at"]))
+    c = conn.execute("""SELECT COALESCE(SUM(premium), 0) AS q, COALESCE(SUM(amount_hundredths), 0) AS a FROM referral_commissions
+                        WHERE referring_id = ? AND status = 'credited'""", (player_id,)).fetchone()
+    paid = int(conn.execute("""SELECT COALESCE(SUM(amount_xanax), 0) AS s FROM referral_rewards
+                               WHERE player_id = ? AND kind = 'commission' AND status = 'paid'""", (player_id,)).fetchone()["s"])
+    mine = conn.execute("SELECT id FROM referrals WHERE referred_id = ?", (player_id,)).fetchone()
+    q_own = int(conn.execute("SELECT COALESCE(SUM(premium), 0) AS s FROM referral_commissions WHERE referred_id = ? AND status = 'credited'",
+                             (player_id,)).fetchone()["s"]) if mine else 0
+    w = conn.execute("SELECT status FROM referral_rewards WHERE player_id = ? AND kind = 'welcome'", (player_id,)).fetchone() if mine else None
+    return {"playerId": str(player_id),
+            "referringCustomer": {"totalReferredCustomers": len(refs), "activeReferredCustomers": active,
+                                  "commissionRatePercent": 2, "qualifyingPremiums": int(c["q"]),
+                                  "lifetimeCommissionHundredths": int(c["a"]), "paidCommissionHundredths": paid * 100},
+            "referredCustomer": {"eligible": bool(mine), "qualifyingPremiums": q_own,
+                                 "welcomeThreshold": REFERRAL_WELCOME_THRESHOLD_HUNDREDTHS // 100,
+                                 "welcomeReward": REFERRAL_WELCOME_XANAX, "rewardPaid": bool(w and w["status"] == "paid")}}
 
 
 def referral_report(conn, now):
@@ -4590,6 +4632,28 @@ def referral_me():
     return jsonify(info)
 
 
+@app.post("/api/referral/dashboard")
+def referral_dashboard():
+    """t175u. Body: {api_key}. The verified player's own dashboard JSON (playerId, referringCustomer, referredCustomer).
+    Customer-scoped: nothing about any other player is returned. The key is checked with Torn and never stored."""
+    data = json_body()
+    if data is None or not data.get("api_key"):
+        return err("api_key is required.")
+    try:
+        player_id, _name, *_ = torn_user(data.get("api_key"))
+    except TornError as e:
+        return err(str(e), torn_error_status(e))
+    now = int(time.time())
+    conn = db()
+    try:
+        with conn:
+            referral_sweep(conn, now)
+            out = referral_dashboard_data(conn, player_id, now)
+    finally:
+        conn.close()
+    return jsonify(out)
+
+
 @app.post("/api/register")
 def register():
     """Create a policy. Normal players: status 'pending' until the Xanax payment is seen.
@@ -4970,7 +5034,7 @@ CLI_USAGE = """Usage: python app.py <command>
   refunds                          rejected paid policies awaiting a refund
   refunded <policy_id>             mark a rejected policy refunded
   overdoses                        recent detected overdoses
-  referral-payouts                 referral sweep + weekly payout job (queue whole-Xanax payouts; run weekly by cron
+  referral-payouts                 referral sweep + weekly payout job (queue whole-Xanax payouts; the poller runs it at Sunday 00:00 UTC; or by cron
                                    if the web process is not running; the background poller also runs it weekly)
   referral-report                  referral program metrics
   reports                          list owner reports and CSV exports
