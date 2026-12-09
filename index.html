@@ -39,6 +39,15 @@
   </header>
 
   <section id="customer-status" class="card rounded-xl p-6 mb-8">
+    <!-- t156u: account status indicator, shown only after a successful API key validation (replaces the validation success alert) -->
+    <div id="account-status" class="hidden mb-4 pb-4 border-b border-slate-700 text-center" aria-live="polite">
+      <p class="text-xs uppercase tracking-wide text-sky-300">Account status</p>
+      <p id="account-status-name" class="text-xl font-bold text-white mt-1"></p>
+      <div class="mt-2 flex flex-wrap justify-center gap-2">
+        <span class="inline-block text-xs font-semibold px-2 py-0.5 rounded-full border">ODX: <span id="account-status-odx"></span></span>
+        <span class="inline-block text-xs font-semibold px-2 py-0.5 rounded-full border border-sky-600 bg-sky-900/50 text-sky-200">Loyalty tier: <span id="account-status-tier"></span></span>
+      </div>
+    </div>
     <p id="loyalty-text" class="mt-2 text-orange-400 font-medium"><span id="loyalty-head">Your Loyalty Bonus:</span><br><span id="loyalty-body">Validate your Limited API key to check your status.</span></p>
   </section>
 
@@ -280,6 +289,33 @@
   </footer>
 
   <script src="config.js"></script>
+  <!-- t153u/t155u: on-page payment panel shown after a successful (non-test) registration, replacing the old payment-instruction alert -->
+  <div id="payment-panel" class="hidden fixed inset-0 z-50 flex items-start sm:items-center justify-center p-4 overflow-y-auto bg-black/70" role="dialog" aria-modal="true" aria-labelledby="payment-panel-title">
+    <div class="card rounded-xl p-6 w-full max-w-lg border-2 border-sky-400 shadow-xl">
+      <div class="flex items-start justify-between gap-3">
+        <h2 id="payment-panel-title" class="text-2xl font-bold text-sky-400">Complete your purchase</h2>
+        <button type="button" id="payment-panel-close" class="px-3 py-1 rounded border border-sky-400 text-sky-200 hover:bg-slate-700 text-sm font-bold">Close</button>
+      </div>
+      <p class="mt-3"><span id="payment-status" class="inline-block text-xs font-semibold px-2 py-0.5 rounded-full bg-orange-900/50 border border-orange-500 text-orange-300">Awaiting payment</span></p>
+      <p id="payment-policy" class="text-lg font-semibold text-white mt-3"></p>
+      <dl class="mt-3 space-y-3">
+        <div class="bg-slate-800/50 rounded p-3">
+          <dt class="text-xs text-slate-400">Recipient:</dt>
+          <dd class="flex flex-wrap items-center justify-between gap-2 mt-1"><span id="payment-recipient" class="text-base font-semibold text-white"></span><button type="button" id="payment-copy-recipient" class="px-3 py-1 rounded bg-sky-700 hover:bg-sky-600 text-white text-sm font-bold">Copy</button></dd>
+        </div>
+        <div class="bg-slate-800/50 rounded p-3">
+          <dt class="text-xs text-slate-400">Amount to send:</dt>
+          <dd class="flex flex-wrap items-center justify-between gap-2 mt-1"><span class="text-base font-semibold text-white"><span id="payment-amount"></span> Xanax</span><button type="button" id="payment-copy-amount" class="px-3 py-1 rounded bg-sky-700 hover:bg-sky-600 text-white text-sm font-bold">Copy</button></dd>
+        </div>
+        <div class="bg-slate-800/50 rounded p-3">
+          <dt class="text-xs text-slate-400">Required message:</dt>
+          <dd class="flex flex-wrap items-center justify-between gap-2 mt-1"><span id="payment-message" class="text-base font-bold text-orange-300"></span><button type="button" id="payment-copy-message" class="px-3 py-1 rounded bg-sky-700 hover:bg-sky-600 text-white text-sm font-bold">Copy</button></dd>
+        </div>
+      </dl>
+      <a id="payment-inventory" href="https://www.torn.com/item.php" target="_blank" rel="noopener" class="block w-full mt-4 text-center bg-sky-600 hover:bg-sky-500 text-white font-bold py-2 rounded btn">Open Torn inventory</a>
+    </div>
+  </div>
+
   <script>
     // Same origin as the page (Flask serves it) unless PUBLIC_API_BASE is set on the server (config.js).
     // Opened as a local file, it falls back to the Chromebook server.
@@ -642,12 +678,39 @@
         }
       });
     }
+    // t156u: account status indicator in #customer-status (above the loyalty line). Hidden until a successful validation.
+    function showAccountStatus(name, playerId, odx) {
+      const box = document.getElementById("account-status");
+      if (!box) return;
+      const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+      set("account-status-name", `${name ?? ""} [${playerId}]`);
+      set("account-status-odx", odx ? "Eligible" : "Not eligible");
+      const badge = document.getElementById("account-status-odx");
+      const wrap = badge && badge.parentElement;
+      if (wrap && wrap.classList) {
+        const on = ["border-orange-500", "bg-orange-900/50", "text-orange-300"], off = ["border-slate-600", "bg-slate-800/60", "text-slate-300"];
+        wrap.classList.remove(...on, ...off);
+        wrap.classList.add(...(odx ? on : off));
+      }
+      set("account-status-tier", "Checking\u2026");
+      if (box.classList) box.classList.remove("hidden");
+    }
+    function hideAccountStatus() {
+      const box = document.getElementById("account-status");
+      if (box && box.classList) box.classList.add("hidden");
+    }
+    function setAccountStatusTier(tier) {
+      const el = document.getElementById("account-status-tier");
+      if (el) el.textContent = tier || "Unavailable";
+    }
+
     async function validateApi(inputId) {
       const source = (typeof inputId === "string" && document.getElementById(inputId)) || document.getElementById("api-key");
       if (source) syncApiKeyInputs(source);
       const key = source?.value?.trim();
       if (!key || key.length < 10) {
         alert("Please enter a valid Limited Torn API key.");
+        hideAccountStatus();
         return;
       }
       try {
@@ -661,12 +724,14 @@
         if (!data.success) {
           const msg = data.error || "Unknown error";
           alert(res.ok || msg.includes("Limited Torn API key") || msg.includes("access level") ? msg : "Invalid API key: " + msg);
+          hideAccountStatus();
           return;
         }
         currentPlayerId = data.player_id;
         currentApiKey = key;
         hasOdx = !!data.has_overdose_x;
-        alert(`API validated for ${data.name} [${currentPlayerId}]${hasOdx ? " (Overdose X detected)" : ""}`);
+        // t156u: on-page account status indicator instead of the validation success alert
+        showAccountStatus(data.name, currentPlayerId, hasOdx);
         document.getElementById("owner-controls").classList.toggle("hidden", currentPlayerId !== 4504627);
         if (currentPlayerId === 4504627) ownerLogin(); else hideDashboard();
         renderPolicies();
@@ -675,6 +740,7 @@
         loadLoyalty();
       } catch (e) {
         alert("API validation failed. Check your key and connection.");
+        hideAccountStatus();
       }
     }
 
@@ -756,6 +822,7 @@
         const data = await res.json();
         const earned = data.qualifying_premium_90d || 0;
         const tier = data.tier || "Base";
+        if (typeof setAccountStatusTier === "function") setAccountStatusTier(tier);   // t156u: same tier source as the loyalty line
         // Bonus per claim of each tier, from the API's tier list (fallback: Silver +1, Gold +2).
         const tierBonus = { Silver: 1, Gold: 2 };
         (Array.isArray(data.tiers) ? data.tiers : []).forEach(t => { if (t && t.name) tierBonus[t.name] = t.bonus_xanax || 0; });
@@ -771,6 +838,7 @@
         setLoyaltyLines(head, line);
       } catch (e) {
         setLoyaltyLines("Your Loyalty Bonus:", "Could not load your loyalty status. Validate your Limited API key to check your status.");
+        if (typeof setAccountStatusTier === "function") setAccountStatusTier(null);
       }
     }
 
@@ -786,6 +854,7 @@
       const p = policies.find(x => x.id === policyId);
       const mult = multOf(p);
       const cost = costOf(p, mult);
+      let registered = null;   // t153u: the /api/register response (policy, premium, required message, recipient)
 
       // Temporary test purchase for your account only (instantly active)
       const testMode = currentPlayerId === 4504627 && confirm(`TEST MODE: Create ${p.name} policy for yourself?`);
@@ -809,6 +878,7 @@
           })
         });
         const result = await res.json();
+        registered = result;
         if (!result.success) {
           const rmsg = result.error || "Unknown error";
           alert(rmsg.includes("Limited Torn API key") || rmsg.includes("access level") ? rmsg : "Failed: " + rmsg);
@@ -825,9 +895,52 @@
         return;
       }
 
-      alert(`Send ${cost} Xanax to OompaX [4504627] with message: ${p.message}\n\nYour policy shows as "Pending payment" until the Xanax is received (send within 24 hours).`);
-      window.open("https://www.torn.com/item.php", "_blank");
+      // t153u: on-page payment panel instead of the payment-instruction alert (and instead of auto-opening Torn's inventory;
+      // the panel's "Open Torn inventory" link is only a link). Values come from the registration response, with the
+      // values sent at registration as a fallback.
+      const r = registered || {};
+      showPaymentPanel({
+        name: typeof policyDisplayName === "function" ? policyDisplayName(r.policy_type || p.id) : p.name,   // p.name is the same display name
+        mult,
+        recipient: r.send_to || "OompaX [4504627]",
+        amount: r.premium_xanax ?? cost,
+        message: r.required_message || p.message
+      });
     }
+
+    // t153u: coverage label from the purchased tier multiplier (no existing tier names on the page; the tier buttons show the cost).
+    const COVERAGE_LABELS = { 1: "Single Coverage", 2: "Double Coverage", 3: "Triple Coverage", 4: "Quadruple Coverage" };
+    function coverageLabel(mult) { return COVERAGE_LABELS[mult] || `${mult}x Coverage`; }
+    let paymentPanelData = null;
+    function showPaymentPanel(info) {
+      const panel = document.getElementById("payment-panel");
+      if (!panel) return;
+      paymentPanelData = info;
+      const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+      set("payment-policy", `${info.name} \u2014 ${coverageLabel(info.mult)}`);
+      set("payment-recipient", info.recipient);
+      set("payment-amount", String(info.amount));
+      set("payment-message", info.message);
+      set("payment-status", "Awaiting payment");
+      ["recipient", "amount", "message"].forEach(k => { const b = document.getElementById("payment-copy-" + k); if (b) b.textContent = "Copy"; });
+      if (panel.classList) panel.classList.remove("hidden");
+      if (typeof panel.scrollIntoView === "function") panel.scrollIntoView({ block: "start" });
+    }
+    function closePaymentPanel() {
+      const panel = document.getElementById("payment-panel");
+      if (panel && panel.classList) panel.classList.add("hidden");
+    }
+
+    (() => {  // t153u: payment panel controls
+      const on = (id, fn) => { const el = document.getElementById(id); if (el && typeof el.addEventListener === "function") el.addEventListener("click", fn); };
+      on("payment-panel-close", closePaymentPanel);
+      on("payment-copy-recipient", ev => copyText(paymentPanelData ? paymentPanelData.recipient : "", ev, ev.currentTarget));
+      on("payment-copy-amount", ev => copyText(paymentPanelData ? String(paymentPanelData.amount) : "", ev, ev.currentTarget));
+      on("payment-copy-message", ev => copyText(paymentPanelData ? paymentPanelData.message : "", ev, ev.currentTarget));
+      const panel = document.getElementById("payment-panel");
+      if (panel && typeof panel.addEventListener === "function") panel.addEventListener("click", ev => { if (ev.target === panel) closePaymentPanel(); });
+      if (typeof document.addEventListener === "function") document.addEventListener("keydown", ev => { if (ev.key === "Escape") closePaymentPanel(); });
+    })();
 
     document.getElementById("submit-claim").addEventListener("click", async () => {
       if (!currentPlayerId) {
@@ -915,10 +1028,14 @@
     function actBtn(label, onclick, color) {
       return `<button onclick="${onclick}" class="${color || "bg-sky-600 hover:bg-sky-500"} text-white font-bold py-1 px-2 rounded btn text-xs mr-1 mb-1">${label}</button>`;
     }
-    function copyText(text, ev) {
+    function copyText(text, ev, btn) {
       if (ev) ev.preventDefault();
       const value = String(text ?? "");
-      const done = () => { const el = document.getElementById("dash-message"); if (el) el.textContent = "Copied " + value; };
+      // btn (t153u): a payment-panel Copy button shows "Copied" on itself; the owner dashboard keeps its dash-message feedback.
+      const done = () => {
+        if (btn) { btn.textContent = "Copied"; clearTimeout(btn._copiedTimer); btn._copiedTimer = setTimeout(() => { btn.textContent = "Copy"; }, 2000); return; }
+        const el = document.getElementById("dash-message"); if (el) el.textContent = "Copied " + value;
+      };
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(value).then(done).catch(() => { window.prompt("Copy:", value); });
       } else {
