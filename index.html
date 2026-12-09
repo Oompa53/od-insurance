@@ -223,6 +223,16 @@
     <p id="dash-message" class="text-sm text-sky-200 mb-3"></p>
     <p id="dash-status" class="text-xs text-slate-400 mb-3"></p>
     <div id="dash-summary" class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6"></div>
+    <div id="owner-stats" class="mb-6">
+      <h3 class="text-sm font-semibold text-sky-300 mb-2">Owner stats <span class="text-xs font-normal text-slate-400">(excludes test purchases)</span></h3>
+      <div id="owner-stats-tiles" class="grid grid-cols-2 md:grid-cols-4 gap-3"></div>
+      <form id="owner-stats-price" class="flex flex-wrap items-end gap-2 mt-3 text-xs text-slate-300" onsubmit="setClaimPrice(event)">
+        <span class="text-slate-400">Set the Xanax price on a paid claim:</span>
+        <label>Claim # <input id="stat-price-claim" type="number" min="1" step="1" class="w-20 bg-slate-800 border border-slate-600 rounded px-2 py-1 text-white"></label>
+        <label>$ per Xanax <input id="stat-price-usd" type="number" min="1" step="1" class="w-28 bg-slate-800 border border-slate-600 rounded px-2 py-1 text-white"></label>
+        <button type="submit" class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-1 px-3 rounded btn text-xs">Set price</button>
+      </form>
+    </div>
     <form id="dash-filters" class="grid md:grid-cols-3 lg:grid-cols-6 gap-2 mb-4 text-sm items-end" onsubmit="applyDashFilters(event)">
       <label class="block">Search
         <input id="flt-q" type="text" placeholder="Player name or id" class="mt-1 w-full px-2 py-1 rounded bg-slate-800 border border-slate-600 text-slate-100">
@@ -1298,8 +1308,44 @@
       }
     }
 
+    // Owner stats panel (t157u): built with textContent only; the numbers come from /api/admin/dashboard (owner auth).
+    function renderOwnerStats(st) {
+      const box = document.getElementById("owner-stats-tiles");
+      if (!box) return;
+      st = st || {};
+      const n = v => Number(v || 0).toLocaleString("en-US");
+      const tiles = [
+        ["Policies sold", n(st.policies_sold), n(st.policies_registered) + " registered"],
+        ["Claims", n(st.claims_total), n(st.claims_paid) + " paid · " + n(st.claims_pending) + " pending · " + n(st.claims_denied) + " denied" +
+          (st.claims_needs_review ? " · " + n(st.claims_needs_review) + " in review" : "")],
+        ["Xanax paid out", n(st.xanax_paid_total), "on " + n(st.claims_paid) + " paid claims"],
+        ["$ equivalent", "$" + n(st.usd_paid_priced), st.paid_claims_unpriced
+          ? n(st.paid_claims_unpriced) + " claim" + (st.paid_claims_unpriced === 1 ? "" : "s") + " unpriced (" + n(st.xanax_paid_unpriced) + " Xanax)"
+          : "all paid claims priced"]
+      ];
+      box.textContent = "";
+      for (const [label, value, sub] of tiles) {
+        const t = document.createElement("div");
+        t.className = "bg-slate-800/50 border border-slate-700 rounded p-3";
+        const a = document.createElement("p"); a.className = "text-xs text-slate-400"; a.textContent = label;
+        const b = document.createElement("p"); b.className = "text-xl font-bold text-sky-300"; b.textContent = value;
+        const c = document.createElement("p"); c.className = "text-xs text-slate-400"; c.textContent = sub;
+        t.append(a, b, c);
+        box.appendChild(t);
+      }
+    }
+
+    async function setClaimPrice(ev) {
+      if (ev && ev.preventDefault) ev.preventDefault();
+      const id = parseInt(document.getElementById("stat-price-claim").value, 10);
+      const price = parseInt(document.getElementById("stat-price-usd").value, 10);
+      if (!(id > 0) || !(price > 0)) { document.getElementById("dash-message").textContent = "Enter a claim number and a whole-dollar price."; return; }
+      await dashAct(`/api/admin/claims/${id}/price`, { price });
+    }
+
     function renderDashboard(d) {
       const s = d.summary || {};
+      if (typeof renderOwnerStats === "function") renderOwnerStats(d.stats);
       const tile = (label, value, sub) => `<div class="bg-slate-800/50 border border-slate-700 rounded p-3"><p class="text-xs text-slate-400">${label}</p><p class="text-xl font-bold text-sky-300">${esc(value)}</p>${sub ? `<p class="text-xs text-slate-400">${esc(sub)}</p>` : ""}</div>`;
       document.getElementById("dash-summary").innerHTML = [
         tile("Pending payments", s.pending_payments, `${s.pending_payments_xanax} Xanax expected`),

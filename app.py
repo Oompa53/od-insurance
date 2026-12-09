@@ -429,7 +429,12 @@ def init_db():
             ("manual_ack", "INTEGER NOT NULL DEFAULT 0"), ("manual_text", "TEXT"),
             ("verify_verdict", "TEXT"), ("verify_json", "TEXT"),
             # Metric snapshots: 1st/2nd/... claim on the policy, and the payout split into base + loyalty bonus.
-            ("claim_ordinal", "INTEGER"), ("base_payout", "INTEGER"), ("loyalty_bonus", "INTEGER")])
+            ("claim_ordinal", "INTEGER"), ("base_payout", "INTEGER"), ("loyalty_bonus", "INTEGER"),
+            # Owner stats: the Xanax market price (whole $ per Xanax) at the moment the claim was marked paid, and the
+            # $ equivalent of the payout at that price (payout * price). NULL = price unknown (claims paid before this
+            # existed, or a lookup that failed). price_source is 'torn_api' (looked up) or 'manual' (owner override).
+            ("xanax_price_usd", "INTEGER"), ("usd_value", "INTEGER"), ("price_source", "TEXT"),
+            ("price_recorded_at", "INTEGER")])
         conn.execute("CREATE INDEX IF NOT EXISTS idx_claims_policy ON claims(policy_id)")
         ensure_indexes(conn)
         ensure_claim_unique_index(conn)
@@ -1242,6 +1247,50 @@ def load_owner_key():
         with open(OWNER_KEY_FILE, encoding="utf-8") as f:
             key = f.read().strip()
     return key or None
+
+
+# Xanax market price, for the owner stats only. Source: Torn API v2 `market/206/itemmarket` (item market listings),
+# using the LOWEST current listing price (the price at which a Xanax can be bought right now); if there are no
+# listings, the item's `average_price` from the same response. Called server-side with the owner key only (shares
+# the 30/min owner budget), never sent to the browser. The result is cached for XANAX_PRICE_TTL seconds. Any failure
+# returns None: the caller records "price unknown" and the payout is never blocked.
+XANAX_ITEM_ID = 206
+XANAX_PRICE_TTL = 300
+_xanax_price_cache = {"price": None, "at": 0.0}
+_xanax_price_lock = threading.Lock()
+
+
+def _parse_xanax_price(data):
+    im = data.get("itemmarket") if isinstance(data, dict) else None
+    if not isinstance(im, dict):
+        return None
+    prices = [l.get("price") for l in (im.get("listings") or []) if isinstance(l, dict)]
+    prices = [int(x) for x in prices if isinstance(x, (int, float)) and not isinstance(x, bool) and x > 0]
+    if prices:
+        return min(prices)
+    avg = (im.get("item") or {}).get("average_price") if isinstance(im.get("item"), dict) else None
+    return int(avg) if isinstance(avg, (int, float)) and not isinstance(avg, bool) and avg > 0 else None
+
+
+def fetch_xanax_price(now=None):
+    """Current Xanax price in whole $ (cached ~5 min), or None if it can't be determined."""
+    t = time.time() if now is None else now
+    with _xanax_price_lock:
+        if _xanax_price_cache["price"] is not None and 0 <= t - _xanax_price_cache["at"] < XANAX_PRICE_TTL:
+            return _xanax_price_cache["price"]
+    key = load_owner_key()
+    if not key:
+        return None
+    try:
+        data = torn_request(f"{TORN_V2}/market/{XANAX_ITEM_ID}/itemmarket", {"limit": 20}, key, owner_budget=True,
+                            budget_timeout=0)
+        price = _parse_xanax_price(data)
+    except Exception:  # TornError, network, parsing: never let a price lookup affect a payout
+        return None
+    if price is not None:
+        with _xanax_price_lock:
+            _xanax_price_cache.update(price=price, at=t)
+    return price
 
 
 def fetch_owner_events(key):
@@ -2300,6 +2349,8 @@ def claim_dict(r):
         "premium": r["premium"], "has_overdose_x": bool(r["has_overdose_x"]), "drug": r["drug"],
         "od_count": r["od_count"], "od_window_start": r["window_start"], "od_time": r["od_time"] or r["created_at"],
         "payout": r["payout"], "payout_breakdown": bd,
+        "xanax_price_usd": r["xanax_price_usd"], "usd_value": r["usd_value"], "price_source": r["price_source"],
+        "price_recorded_at": r["price_recorded_at"],
         "odx_summary": format_odx_summary(bd) if bd else "",
         "note": r["note"], "reason": r["reason"], "created_at": r["created_at"], "paid_at": r["paid_at"],
         "event_text": (r["event_text"] or "")[:500], "manual_text": (r["manual_text"] or "")[:500] or None,
@@ -2382,8 +2433,35 @@ def summary(conn, now):
     }
 
 
+def owner_stats(conn, now):
+    """Owner-dashboard stats, derived from the policies and claims tables (no separate counters). Test purchases are
+    excluded everywhere. "Sold" = a policy whose premium was received and activated (paid_at set, status active or
+    replaced, not refunded); "registered" = every non-test policy row, paid or not. Claims are every non-test claim by
+    status. Xanax paid = SUM(claims.payout) over paid claims; the $ figures only count claims with a recorded price."""
+    one = lambda sql, *a: conn.execute(sql, a).fetchone()
+    sold = one(f"SELECT COUNT(*) FROM policies p WHERE {SOLD_POLICY_SQL}")[0]
+    registered = one("SELECT COUNT(*) FROM policies WHERE test_mode = 0")[0]
+    by = {r["status"]: r["n"] for r in conn.execute(
+        """SELECT c.status, COUNT(*) AS n FROM claims c JOIN policies p ON p.id = c.policy_id
+           WHERE p.test_mode = 0 GROUP BY c.status""")}
+    paid = one("""SELECT COUNT(*), COALESCE(SUM(c.payout), 0),
+                         COALESCE(SUM(CASE WHEN c.xanax_price_usd IS NOT NULL THEN 1 ELSE 0 END), 0),
+                         COALESCE(SUM(CASE WHEN c.xanax_price_usd IS NOT NULL THEN c.usd_value END), 0),
+                         COALESCE(SUM(CASE WHEN c.xanax_price_usd IS NULL THEN 1 ELSE 0 END), 0),
+                         COALESCE(SUM(CASE WHEN c.xanax_price_usd IS NULL THEN c.payout END), 0)
+                  FROM claims c JOIN policies p ON p.id = c.policy_id
+                  WHERE p.test_mode = 0 AND c.status = 'paid'""")
+    return {
+        "policies_sold": sold, "policies_registered": registered,
+        "claims_total": sum(by.values()), "claims_paid": by.get("paid", 0), "claims_pending": by.get("pending", 0),
+        "claims_needs_review": by.get("needs_review", 0), "claims_denied": by.get("rejected", 0),
+        "xanax_paid_total": paid[1], "usd_paid_priced": paid[3], "paid_claims_priced": paid[2],
+        "paid_claims_unpriced": paid[4], "xanax_paid_unpriced": paid[5], "generated_at": now,
+    }
+
+
 def dashboard(conn, now):
-    return {"summary": summary(conn, now), "claims": list_claims(conn, "open"),
+    return {"summary": summary(conn, now), "stats": owner_stats(conn, now), "claims": list_claims(conn, "open"),
             "recent_claims": [c for c in list_claims(conn, "all", 30) if c["status"] in ("paid", "rejected")],
             "unmatched": list_unmatched(conn, "open"), "refunds": list_refunds(conn),
             "pending_payments": list_pending_payments(conn, now), "overdoses": list_overdoses(conn, 30),
@@ -3449,18 +3527,53 @@ def action_pay_claim(conn, claim_id, now):
         return False, "Claim not found."
     if r["status"] != "pending":
         return False, f"Claim #{claim_id} is '{r['status']}'; only claims to pay can be marked paid."
+    # Snapshot the Xanax market price for the owner stats. Looked up before the UPDATE so no DB write lock is held
+    # during the network call; a failed lookup leaves the price NULL and the claim is still paid.
+    price = fetch_xanax_price()
+    usd = r["payout"] * price if price is not None and r["payout"] is not None else None
     # Conditional update: if two requests race, only one moves the claim from 'pending' to 'paid'.
-    if conn.execute("UPDATE claims SET status = 'paid', paid_at = ? WHERE id = ? AND status = 'pending'",
-                    (now, claim_id)).rowcount != 1:
+    if conn.execute("""UPDATE claims SET status = 'paid', paid_at = ?, xanax_price_usd = ?, usd_value = ?,
+                       price_source = ?, price_recorded_at = ? WHERE id = ? AND status = 'pending'""",
+                    (now, price, usd, "torn_api" if usd is not None else None, now if usd is not None else None,
+                     claim_id)).rowcount != 1:
         return False, f"Claim #{claim_id} was already marked paid."
     dup = conn.execute("""SELECT id FROM claims WHERE player_id = ? AND od_count IS NOT NULL AND od_count = ? AND id != ?
                           AND status = 'paid'""", (r["player_id"], r["od_count"], claim_id)).fetchone() if r["od_count"] is not None else None
     if dup:  # same overdose already paid on another claim: undo (one payout per overdose)
-        conn.execute("UPDATE claims SET status = 'pending', paid_at = NULL WHERE id = ?", (claim_id,))
+        conn.execute("""UPDATE claims SET status = 'pending', paid_at = NULL, xanax_price_usd = NULL, usd_value = NULL,
+                        price_source = NULL, price_recorded_at = NULL WHERE id = ?""", (claim_id,))
         return False, f"Claim #{claim_id} is for an overdose already paid by claim #{dup['id']}; not marked paid."
     name = conn.execute("SELECT player_name FROM policies WHERE id = ?", (r["policy_id"],)).fetchone()
     info = send_xanax_info(r["player_id"], name["player_name"] if name else None, r["payout"])
     return True, f"Claim #{claim_id} marked paid ({r['payout']} Xanax). {info['send_line']}\n{info['send_url']}"
+
+
+MAX_XANAX_PRICE = 100_000_000
+
+
+def action_set_claim_price(conn, claim_id, price, now):
+    """Owner override: set the Xanax price ($ each) on a PAID claim (fills in unknown prices or corrects one)."""
+    bad = "Price must be a whole number of dollars per Xanax."
+    if isinstance(price, bool):
+        return False, bad
+    if isinstance(price, float) and price.is_integer():
+        price = int(price)
+    if not isinstance(price, int):
+        raw = str(price if price is not None else "").strip().lstrip("$").replace(",", "")
+        if not raw.isdigit():
+            return False, bad
+        price = int(raw)
+    if price < 1 or price > MAX_XANAX_PRICE:
+        return False, f"Price must be between 1 and {MAX_XANAX_PRICE:,}."
+    r = conn.execute("SELECT * FROM claims WHERE id = ?", (claim_id,)).fetchone()
+    if r is None:
+        return False, "Claim not found."
+    if r["status"] != "paid":
+        return False, f"Claim #{claim_id} is '{r['status']}'; a price can only be set on a paid claim."
+    usd = (r["payout"] or 0) * price
+    conn.execute("""UPDATE claims SET xanax_price_usd = ?, usd_value = ?, price_source = 'manual',
+                    price_recorded_at = ? WHERE id = ?""", (price, usd, now, claim_id))
+    return True, f"Claim #{claim_id}: Xanax price set to ${price:,} each ({r['payout'] or 0} Xanax = ${usd:,})."
 
 
 def action_reject_claim(conn, claim_id, reason, now):
@@ -3731,6 +3844,19 @@ def admin_dashboard():
         conn.close()
 
 
+@app.route("/api/admin/stats", methods=["GET", "POST"])
+def admin_stats():
+    """Owner-only stats: policies sold/registered, claims by status, Xanax paid and its $ equivalent."""
+    problem = require_owner()
+    if problem:
+        return problem
+    conn = db()
+    try:
+        return jsonify(owner_stats(conn, int(time.time())))
+    finally:
+        conn.close()
+
+
 @app.route("/api/admin/<what>", methods=["GET", "POST"])
 def admin_list(what):
     lists = {"claims": lambda c, n: list_claims(c, request.args.get("which", "open")),
@@ -3815,6 +3941,8 @@ def admin_claim_action(claim_id, action):
     data = json_body() or {}
     if action == "paid":
         return _admin_action(action_pay_claim, claim_id)
+    if action == "price":
+        return _admin_action(action_set_claim_price, claim_id, data.get("price"))
     if action in ("reject", "deny"):
         return _admin_action(action_reject_claim, claim_id, data.get("reason"))
     if action == "approve":
@@ -4152,6 +4280,10 @@ def cli_owner(args):
             for k, v in summary(conn, now).items():
                 print(f"{k:24} {_ts(v) if k.startswith('last_') else v}")
             return 0
+        if cmd == "stats":
+            for k, v in owner_stats(conn, now).items():
+                print(f"{k:24} {v}")
+            return 0
         if cmd == "claims":
             rows = list_claims(conn, "all" if rest[:1] == ["all"] else "open")
             print(f"{len(rows)} claim(s)" + ("" if rest[:1] == ["all"] else " to pay or review"))
@@ -4240,6 +4372,7 @@ def cli_owner(args):
             return action_approve_claim(conn, to_int(rest[0]), now, drug, payout, odx, tier)
         actions = {
             "pay": (1, lambda: action_pay_claim(conn, to_int(rest[0]), now)),
+            "price": (2, lambda: action_set_claim_price(conn, to_int(rest[0]), rest[1], now)),
             "reject": (2, lambda: action_reject_claim(conn, to_int(rest[0]), " ".join(rest[1:]), now)),
             "deny": (2, lambda: action_reject_claim(conn, to_int(rest[0]), " ".join(rest[1:]), now)),
             "approve": (1, _approve),
@@ -4270,7 +4403,9 @@ CLI_USAGE = """Usage: python app.py <command>
   odcheck                          check overdoses now
   summary                          totals: pending, active, Xanax owed/received
   claims [all]                     claims to pay / to review (all = include paid and denied)
-  pay <claim_id>                   mark a claim paid
+  pay <claim_id>                   mark a claim paid (records the current Xanax price for the stats)
+  price <claim_id> <usd>           set/override the Xanax price ($ each) on a paid claim
+  stats                            policies sold, claims by status, Xanax paid and its $ equivalent
   reject <claim_id> <reason>       deny a claim (alias: deny)
   deny <claim_id> <reason>         deny a claim
   approve <claim_id> [drug] [payout] [odx=on|off] [tier=N]
@@ -4286,7 +4421,7 @@ CLI_USAGE = """Usage: python app.py <command>
                                    print (or save) a report; also --q --type --status
                                    --claim-status --date-field --period"""
 
-OWNER_COMMANDS = {"summary", "claims", "unmatched", "refunds", "overdoses", "pay", "reject", "deny", "approve",
+OWNER_COMMANDS = {"summary", "stats", "price", "claims", "unmatched", "refunds", "overdoses", "pay", "reject", "deny", "approve",
                   "refund-unmatched", "ignore-unmatched", "refunded", "reports", "report"}
 
 init_db()
