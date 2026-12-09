@@ -54,6 +54,24 @@
     #buy-a-policy-body { margin-top: 1rem; padding-top: 1.1rem; border-top: 1px solid #2b3444; }
     #buy-a-policy-body[hidden] { display: none; }
     #buy-a-policy-body #policy-cards { margin-bottom: 0; }
+    /* t176u: the customer referral dashboard is collapsible. Same header-button pattern as "Buy A Policy" (full-width button
+       over the header row, rotating chevron), in the referral component's own colours; full content width (t178u). */
+    #referral-collapse { background: #17212e; border: 1px solid #334155; border-top: 3px solid #60a5fa;
+      border-radius: 14px; padding: 0; color: #f1f5f9; font-family: Arial, sans-serif; }
+    .referral-collapse-head { padding: 0.6rem 1rem; position: relative; display: flex; align-items: center; min-height: 2.5rem; padding-right: 2.5rem; }
+    .referral-collapse-title { margin: 0; font-size: 1.15rem; line-height: 1.75rem; font-weight: 700; color: #60a5fa; padding-left: 0.9rem; position: relative; }
+    .referral-collapse-title::before { content: ""; position: absolute; left: 0; top: 50%; transform: translateY(-50%); width: 5px; height: 1.25rem; border-radius: 3px; background: #60a5fa; }
+    .referral-collapse-toggle { position: absolute; inset: 0; width: 100%; display: flex; align-items: center; justify-content: flex-end; padding: 0 0.25rem 0 0;
+      background: transparent; border: 0; border-radius: 0.6rem; color: #93c5fd; cursor: pointer; }
+    .referral-collapse-toggle:hover { background: rgba(96, 165, 250, 0.08); color: #dbeafe; }
+    .referral-collapse-toggle:focus-visible { outline: 2px solid #93c5fd; outline-offset: 2px; }
+    .referral-collapse-toggle .store-section-chevron { width: 1.6rem; height: 1.6rem; }
+    .referral-collapse-toggle[aria-expanded="true"] .store-section-chevron { transform: rotate(0deg); }
+    #referral-collapse-body { border-top: 1px solid #334155; }
+    #referral-collapse-body[hidden] { display: none; }
+    /* t178u: same width as the other main content cards (the component's own 760px max-width / auto margins stay verbatim). */
+    #referrals #tcpc-referrals { max-width: none; width: 100%; margin: 0; }
+    #tcpc-referral-heading { cursor: pointer; }
     @media (min-width: 768px) { #buy-a-policy { padding: 1.1rem 1.5rem 1.25rem; } .buy-policy-title { font-size: 1.875rem; line-height: 2.25rem; } }
     /* t146u: centre the policy cards inside each section panel; card widths match the old 3-column (lg) / 2-column (md) grid. */
     .card[data-policy] { width: 100%; }
@@ -211,8 +229,8 @@
         <a class="quicknav-pill" href="#how-it-works">How it works</a>
         <a class="quicknav-pill" href="#key-rules">Key Rules</a>
         <a class="quicknav-pill" href="#customer-bonuses">Customer Bonuses</a>
-        <a class="quicknav-pill" href="#claim-bot">Claim Bot</a>
         <a class="quicknav-pill" href="#referrals">Referrals</a>
+        <a class="quicknav-pill" href="#claim-bot">Claim Bot</a>
         <a class="quicknav-pill" href="#contact">Contact</a>
       </div>
     </div>
@@ -345,26 +363,18 @@
     </div>
   </section>
 
-  <div id="claimbot-api-box" class="mb-6 flex flex-col sm:flex-row gap-2 justify-center items-center">
-    <input id="api-key-claimbot" type="password" placeholder="Enter your Limited Torn API key" aria-label="Enter your Limited Torn API key" class="px-4 py-2 rounded bg-slate-800 border border-slate-600 text-sm w-64 text-slate-100">
-    <button onclick="validateApi('api-key-claimbot')" class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-2 px-4 rounded btn">Validate API</button>
-  </div>
-
-  <section id="claim-bot" class="quicknav-target card rounded-xl p-6 mb-8">
-    <h2 class="text-2xl font-bold text-sky-400 mb-4">Claim Bot</h2>
-    <p class="mb-4 text-sm text-slate-200">File a claim manually if auto-claim did not trigger. Paste your overdose event log below.<br>
-    <strong>Please wait at least 15 minutes from the time of your OD to submit a claim manually.</strong></p>
-    <select id="claim-policy" class="w-full bg-slate-800 border border-slate-600 rounded p-3 text-sm mb-4 text-slate-100">
-      <option value="">Validate your Limited API key to load your active policies</option>
-    </select>
-    <textarea id="claim-log" rows="5" class="w-full bg-slate-800 border border-slate-600 rounded p-3 text-sm mb-4 text-slate-100" placeholder="Paste overdose log here..."></textarea>
-    <button id="submit-claim" class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-2 px-6 rounded btn">Submit Manual Claim</button>
-    <p id="claim-message" class="mt-3 text-sm text-sky-200"></p>
-  </section>
-
   <!-- t175u: customer referral dashboard component, verbatim from tcpc-referrals-source.html. The wrapper keeps the
        #referrals quick-nav anchor and the ?ref= notice; it is hidden until the customer's key validates. -->
   <div id="referrals" class="quicknav-target hidden mb-8">
+    <!-- t176u: collapsible wrapper around the verbatim component (closed by default). -->
+    <div id="referral-collapse">
+    <div class="referral-collapse-head">
+      <h2 id="referral-collapse-title" class="referral-collapse-title">TCP&amp;C Referral Partners</h2>
+      <button type="button" id="toggle-referrals" class="referral-collapse-toggle" onclick="toggleReferrals()" aria-expanded="false" aria-controls="referral-collapse-body" aria-labelledby="referral-collapse-title">
+        <svg class="store-section-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+    </div>
+    <div id="referral-collapse-body" hidden>
     <p id="referral-notice" class="hidden text-sm text-amber-300 mb-3 mx-auto" style="max-width:760px"></p>
 <!-- ==========================================
      TCP&C REFERRAL PARTNERS DASHBOARD
@@ -742,7 +752,26 @@
 
 </section>
 
+    </div>
+    </div>
   </div>
+
+  <div id="claimbot-api-box" class="mb-6 flex flex-col sm:flex-row gap-2 justify-center items-center">
+    <input id="api-key-claimbot" type="password" placeholder="Enter your Limited Torn API key" aria-label="Enter your Limited Torn API key" class="px-4 py-2 rounded bg-slate-800 border border-slate-600 text-sm w-64 text-slate-100">
+    <button onclick="validateApi('api-key-claimbot')" class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-2 px-4 rounded btn">Validate API</button>
+  </div>
+
+  <section id="claim-bot" class="quicknav-target card rounded-xl p-6 mb-8">
+    <h2 class="text-2xl font-bold text-sky-400 mb-4">Claim Bot</h2>
+    <p class="mb-4 text-sm text-slate-200">File a claim manually if auto-claim did not trigger. Paste your overdose event log below.<br>
+    <strong>Please wait at least 15 minutes from the time of your OD to submit a claim manually.</strong></p>
+    <select id="claim-policy" class="w-full bg-slate-800 border border-slate-600 rounded p-3 text-sm mb-4 text-slate-100">
+      <option value="">Validate your Limited API key to load your active policies</option>
+    </select>
+    <textarea id="claim-log" rows="5" class="w-full bg-slate-800 border border-slate-600 rounded p-3 text-sm mb-4 text-slate-100" placeholder="Paste overdose log here..."></textarea>
+    <button id="submit-claim" class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-2 px-6 rounded btn">Submit Manual Claim</button>
+    <p id="claim-message" class="mt-3 text-sm text-sky-200"></p>
+  </section>
 
   <section id="owner-dashboard" class="hidden card rounded-xl p-6 mb-8">
     <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><symbol id="od-i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></symbol><symbol id="od-i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.5-5.8"/><path d="M20 4v5h-5"/></symbol><symbol id="od-i-bolt" viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></symbol><symbol id="od-i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol><symbol id="od-i-chart" viewBox="0 0 24 24"><path d="M5 20v-7M12 20V5M19 20v-10"/><path d="M3 20h18"/></symbol><symbol id="od-i-claim" viewBox="0 0 24 24"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4h6v3H9zM9 12h6M9 16h4"/></symbol><symbol id="od-i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol><symbol id="od-i-inbox" viewBox="0 0 24 24"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 3h6l1-3h5"/></symbol><symbol id="od-i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></symbol><symbol id="od-i-hourglass" viewBox="0 0 24 24"><path d="M6 3h12M6 21h12M7 3c0 5 5 6 5 9s-5 4-5 9M17 3c0 5-5 6-5 9s5 4 5 9"/></symbol><symbol id="od-i-pulse" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol><symbol id="od-i-filter" viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></symbol><symbol id="od-i-dollar" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M14.5 9c-.5-1-1.5-1.5-2.5-1.5-1.5 0-2.5.8-2.5 2s1 1.8 2.5 2 2.5.8 2.5 2-1 2-2.5 2c-1.2 0-2.2-.6-2.7-1.5M12 6v1.5M12 16.5V18"/></symbol><symbol id="od-i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14c2 .7 3.5 2.5 3.5 6"/></symbol><symbol id="od-i-pill" viewBox="0 0 24 24"><rect x="2.5" y="8.5" width="19" height="7" rx="3.5" transform="rotate(-40 12 12)"/><path d="M9.5 8.8l5 6.4" transform="rotate(0)"/></symbol><symbol id="od-i-file" viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h4"/></symbol><symbol id="od-i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></symbol><symbol id="od-i-alert" viewBox="0 0 24 24"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/></symbol><symbol id="od-i-trend" viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></symbol></svg>
@@ -2378,6 +2407,23 @@
       el.className = (r.status === "recorded" ? "text-green-400" : "text-amber-300") + " text-sm mb-3 mx-auto";
     }
     const REF_STATUS_LABELS = { queued: "Queued", paid: "Paid", void: "Void", in_progress: "In progress" };
+    // t176u: collapsible customer referral dashboard (closed by default). Only visibility changes: the component and its
+    // live data rendering are untouched, so values are up to date whenever it is opened.
+    let referralsOpen = false;
+    function setReferralsOpen(open) {
+      referralsOpen = !!open;
+      const btn = document.getElementById("toggle-referrals");
+      const body = document.getElementById("referral-collapse-body");
+      if (btn && btn.setAttribute) btn.setAttribute("aria-expanded", String(referralsOpen));
+      if (body) body.hidden = !referralsOpen;
+    }
+    function toggleReferrals() { setReferralsOpen(!referralsOpen); }
+    (function referralHeadingToggle() {   // a click on the component's own heading (#tcpc-referral-heading) collapses it
+      const h = document.getElementById("tcpc-referral-heading");
+      if (!h || !h.addEventListener) return;
+      h.addEventListener("click", () => setReferralsOpen(false));
+    })();
+
     // t175u: live data for the #tcpc-referrals component. /api/referral/dashboard returns exactly
     // { playerId, referringCustomer, referredCustomer } for the verified player only; /api/referral/me says whether that
     // player is an eligible referrer (genuine paid policy), so a link is only shown when it would actually work.
@@ -2509,14 +2555,18 @@
         // t170u / t171u: a Policy Types pill opens "Buy A Policy" first, then its (collapsed-by-default) group, then scrolls to it and flashes it.
         if (isPolicy && typeof setBuyPolicyOpen === "function") setBuyPolicyOpen(true, false);
         if (isPolicy && typeof setSectionOpen === "function" && id.indexOf("section-") === 0) setSectionOpen(id.slice(8), true);
+        // t176u: the Referrals pill opens the (collapsed-by-default) referral dashboard, then scrolls to it and flashes it.
+        const isReferrals = id === "referrals";
+        if (isReferrals && typeof setReferralsOpen === "function") setReferralsOpen(true);
         const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
         target.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
         if (history.replaceState) history.replaceState(null, "", "#" + id);
-        if (isPolicy && target.id === id) {
-          target.classList.remove("quicknav-flash");
-          void target.offsetWidth;  // restart the animation if the same pill is clicked twice
-          target.classList.add("quicknav-flash");
-          setTimeout(() => target.classList.remove("quicknav-flash"), 2000);
+        if ((isPolicy && target.id === id) || isReferrals) {
+          const flashEl = isReferrals ? (document.getElementById("referral-collapse") || target) : target;
+          flashEl.classList.remove("quicknav-flash");
+          void flashEl.offsetWidth;  // restart the animation if the same pill is clicked twice
+          flashEl.classList.add("quicknav-flash");
+          setTimeout(() => flashEl.classList.remove("quicknav-flash"), 2000);
         }
       });
     })();
