@@ -28,6 +28,117 @@
     @media (min-width: 1024px) { .card[data-policy] { width: calc(33.333% - 1rem); } }
     .btn { transition: all 0.15s; }
     .btn:hover { transform: translateY(-1px); }
+
+    /* t169u: owner dashboard redesign. Everything is scoped to #owner-dashboard / .od-* (the section is hidden for everyone but the owner). */
+    #owner-dashboard { background: linear-gradient(180deg, #1a2436 0, #1f2937 220px); border-color: #334155; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); }
+    #owner-dashboard svg.od-ico { width: 1.15rem; height: 1.15rem; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    @media (min-width: 1200px) { #owner-dashboard { width: min(96vw, 1440px); margin-left: calc(50% - min(96vw, 1440px) / 2); } }
+    .od-send { min-width: 11.5rem; }
+    .od-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1rem; padding-bottom: 1rem; margin-bottom: 1rem; border-bottom: 1px solid #334155; }
+    .od-title { display: flex; align-items: center; gap: 0.75rem; min-width: 0; }
+    .od-title-icon { width: 2.6rem; height: 2.6rem; border-radius: 0.8rem; display: grid; place-items: center; color: #38bdf8; background: rgba(14, 165, 233, 0.14); border: 1px solid rgba(56, 189, 248, 0.4); }
+    .od-title-icon svg.od-ico { width: 1.4rem; height: 1.4rem; }
+    .od-title h2 { font-size: 1.6rem; line-height: 1.1; font-weight: 800; color: #e0f2fe; letter-spacing: -0.01em; }
+    .od-title p { font-size: 0.75rem; color: #94a3b8; margin-top: 0.15rem; }
+    .od-head-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+    .od-tabs { display: inline-flex; gap: 0.15rem; padding: 0.2rem; background: #0f172a; border: 1px solid #334155; border-radius: 0.65rem; }
+    .od-tab { padding: 0.35rem 0.95rem; border-radius: 0.5rem; font-size: 0.85rem; font-weight: 700; color: #94a3b8; transition: background 0.15s, color 0.15s; }
+    .od-tab:hover { color: #e2e8f0; }
+    .od-tab.od-tab-on { background: #0284c7; color: #fff; box-shadow: 0 1px 6px rgba(2, 132, 199, 0.5); }
+    .od-btn { display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; padding: 0.4rem 0.8rem; border-radius: 0.5rem; font-size: 0.82rem; font-weight: 700; line-height: 1.2; color: #fff; border: 1px solid transparent; cursor: pointer; transition: background 0.15s, border-color 0.15s, transform 0.15s; }
+    .od-btn:hover { transform: translateY(-1px); }
+    .od-btn:focus-visible, .od-input:focus, .od-tab:focus-visible { outline: 2px solid #38bdf8; outline-offset: 1px; }
+    .od-btn-xs { padding: 0.25rem 0.6rem; font-size: 0.74rem; border-radius: 0.4rem; }
+    .od-btn-primary { background: #0284c7; } .od-btn-primary:hover { background: #0ea5e9; }
+    .od-btn-ok { background: #15803d; } .od-btn-ok:hover { background: #16a34a; }
+    .od-btn-warn { background: #b45309; } .od-btn-warn:hover { background: #d97706; }
+    .od-btn-danger { background: rgba(185, 28, 28, 0.18); border-color: rgba(248, 113, 113, 0.55); color: #fca5a5; } .od-btn-danger:hover { background: #b91c1c; color: #fff; }
+    .od-btn-muted { background: #334155; border-color: #475569; color: #e2e8f0; } .od-btn-muted:hover { background: #475569; }
+    .od-btn-ghost { background: transparent; border-color: #475569; color: #cbd5e1; } .od-btn-ghost:hover { background: #334155; }
+    .od-actions { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; }
+    .od-msg { padding: 0.55rem 0.8rem; margin-bottom: 0.75rem; border-radius: 0.5rem; font-size: 0.85rem; color: #e0f2fe; background: rgba(14, 165, 233, 0.12); border: 1px solid rgba(56, 189, 248, 0.35); border-left-width: 4px; }
+    .od-msg:empty, .od-statusline:empty { display: none; }
+    .od-statusline { display: flex; align-items: center; gap: 0.4rem; margin-bottom: 1rem; font-size: 0.75rem; color: #94a3b8; }
+    .od-group-label { display: flex; align-items: center; gap: 0.5rem; margin: 0 0 0.6rem; font-size: 0.7rem; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: #94a3b8; }
+    .od-group-label::after { content: ""; flex: 1; height: 1px; background: #334155; }
+    .od-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
+    @media (min-width: 768px) { .od-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+    @media (max-width: 480px) { .od-tiles.od-stat-tiles { grid-template-columns: minmax(0, 1fr); } .od-tile-num { font-size: 1.6rem; } }
+    .od-tile { --tone: #38bdf8; position: relative; padding: 0.8rem 0.9rem 0.8rem 1rem; background: #111a2b; border: 1px solid #2b3a52; border-left: 4px solid var(--tone); border-radius: 0.7rem; min-width: 0; }
+    .od-tile-label { display: flex; align-items: center; gap: 0.4rem; font-size: 0.68rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #94a3b8; }
+    .od-tile-label svg.od-ico { width: 0.95rem; height: 0.95rem; color: var(--tone); }
+    .od-tile-num { margin-top: 0.3rem; font-size: 1.9rem; line-height: 1.1; font-weight: 800; color: #f1f5f9; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    .od-tile-sub { margin-top: 0.2rem; font-size: 0.72rem; color: #94a3b8; }
+    .od-tile[data-zero="true"] .od-tile-num { color: #64748b; }
+    .od-tone-sky { --tone: #38bdf8; } .od-tone-green { --tone: #4ade80; } .od-tone-amber { --tone: #fbbf24; } .od-tone-red { --tone: #f87171; }
+    .od-tone-orange { --tone: #fb923c; } .od-tone-violet { --tone: #a78bfa; } .od-tone-pink { --tone: #f472b6; } .od-tone-slate { --tone: #64748b; }
+    .od-tile.od-tone-green .od-tile-num { color: #86efac; }
+    .od-card { --accent: #38bdf8; background: #162033; border: 1px solid #2b3a52; border-top: 3px solid var(--accent); border-radius: 0.8rem; margin-bottom: 1.25rem; overflow: hidden; }
+    .od-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.65rem; padding: 0.7rem 1rem; background: rgba(15, 23, 42, 0.55); border-bottom: 1px solid #2b3a52; }
+    .od-card-head h3 { font-size: 0.98rem; font-weight: 800; color: #f1f5f9; }
+    .od-card-head .od-ico { color: var(--accent); }
+    .od-card-note { font-size: 0.74rem; color: #94a3b8; }
+    .od-card-tools { margin-left: auto; display: flex; align-items: center; gap: 0.5rem; }
+    .od-card-body { padding: 0.85rem 1rem 1rem; }
+    .od-card-body.od-flush { padding: 0; }
+    .od-card .od-table-wrap { overflow-x: auto; }
+    .od-count { min-width: 1.5rem; padding: 0.05rem 0.5rem; border-radius: 9999px; text-align: center; font-size: 0.74rem; font-weight: 800; background: #334155; color: #cbd5e1; font-variant-numeric: tabular-nums; }
+    .od-count[data-hot="true"] { background: rgba(251, 191, 36, 0.2); color: #fcd34d; box-shadow: inset 0 0 0 1px rgba(251, 191, 36, 0.5); }
+    .od-count:empty { display: none; }
+    .od-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.5rem 1rem; font-size: 0.75rem; color: #94a3b8; border-top: 1px solid #2b3a52; background: rgba(15, 23, 42, 0.35); }
+    .od-pager:empty { display: none; }
+    .od-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.85rem; color: #e2e8f0; }
+    .od-table thead th { padding: 0.55rem 0.75rem; text-align: left; white-space: nowrap; font-size: 0.68rem; font-weight: 800; letter-spacing: 0.07em; text-transform: uppercase; color: #94a3b8; background: #101a2c; border-bottom: 1px solid #334155; }
+    .od-table thead th[data-col] { cursor: pointer; user-select: none; }
+    .od-table thead th[data-col]:hover { color: #7dd3fc; }
+    .od-table thead th[data-dir] { color: #38bdf8; }
+    .od-table th.od-r, .od-table td.od-r { text-align: right; }
+    .od-table tbody td { padding: 0.65rem 0.75rem; vertical-align: top; border-bottom: 1px solid rgba(51, 65, 85, 0.55); }
+    .od-table tbody tr:nth-child(even) { background: rgba(15, 23, 42, 0.38); }
+    .od-table tbody tr:hover { background: rgba(56, 189, 248, 0.08); }
+    .od-table tbody tr:last-child td { border-bottom: 0; }
+    .od-table td.od-nowrap { white-space: nowrap; }
+    .od-table td.od-num { font-variant-numeric: tabular-nums; }
+    .od-id { font-weight: 800; color: #f1f5f9; font-variant-numeric: tabular-nums; }
+    .od-strong { font-weight: 700; color: #f1f5f9; }
+    .od-sub { margin-top: 0.15rem; font-size: 0.72rem; color: #94a3b8; }
+    .od-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; color: #cbd5e1; }
+    .od-payout { font-size: 1.1rem; font-weight: 800; color: #7dd3fc; font-variant-numeric: tabular-nums; }
+    .od-payout small { font-size: 0.72rem; font-weight: 500; color: #94a3b8; }
+    .od-note { font-size: 0.78rem; color: #cbd5e1; max-width: 16rem; }
+    .od-verify { font-size: 0.78rem; font-weight: 600; max-width: 12rem; }
+    .od-verify-ok { color: #86efac; } .od-verify-warn { color: #fcd34d; }
+    .od-empty { display: flex; align-items: center; gap: 0.5rem; padding: 1rem; font-size: 0.85rem; color: #94a3b8; }
+    .od-empty::before { content: "✓"; display: grid; place-items: center; width: 1.3rem; height: 1.3rem; border-radius: 9999px; font-size: 0.75rem; color: #4ade80; background: rgba(74, 222, 128, 0.12); }
+    .od-badge { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.12rem 0.6rem; border-radius: 9999px; font-size: 0.72rem; font-weight: 800; white-space: nowrap; color: var(--b); background: color-mix(in srgb, var(--b) 15%, transparent); border: 1px solid color-mix(in srgb, var(--b) 45%, transparent); }
+    .od-badge::before { content: ""; width: 0.4rem; height: 0.4rem; border-radius: 9999px; background: var(--b); }
+    .od-b-ok { --b: #4ade80; } .od-b-warn { --b: #fbbf24; } .od-b-info { --b: #38bdf8; } .od-b-bad { --b: #f87171; }
+    .od-b-mute { --b: #94a3b8; } .od-b-vio { --b: #a78bfa; } .od-b-orange { --b: #fb923c; }
+    .od-chip { display: inline-flex; align-items: center; padding: 0.1rem 0.5rem; margin: 0.15rem 0.3rem 0 0; border-radius: 0.35rem; font-size: 0.7rem; font-weight: 700; color: #bae6fd; background: rgba(14, 165, 233, 0.12); border: 1px solid rgba(56, 189, 248, 0.35); cursor: pointer; text-decoration: none; }
+    .od-chip:hover { background: rgba(14, 165, 233, 0.3); }
+    .od-chip-go { color: #fff; background: #0284c7; border-color: #0ea5e9; }
+    .od-send { margin-top: 0.35rem; padding: 0.4rem 0.5rem; font-size: 0.74rem; color: #bae6fd; background: rgba(2, 132, 199, 0.1); border: 1px dashed rgba(56, 189, 248, 0.4); border-radius: 0.4rem; }
+    .od-link { color: #7dd3fc; text-decoration: none; border-bottom: 1px dotted rgba(125, 211, 252, 0.6); } .od-link:hover { color: #bae6fd; border-bottom-style: solid; }
+    .od-label { display: block; font-size: 0.68rem; font-weight: 800; letter-spacing: 0.07em; text-transform: uppercase; color: #94a3b8; }
+    .od-input { display: block; width: 100%; margin-top: 0.3rem; padding: 0.4rem 0.6rem; font-size: 0.85rem; color: #f1f5f9; background: #0f172a; border: 1px solid #475569; border-radius: 0.5rem; color-scheme: dark; min-width: 0; }
+    .od-input:focus { border-color: #38bdf8; }
+    .od-filter-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; padding: 0.85rem 1rem 1rem; align-items: end; }
+    @media (min-width: 768px) { .od-filter-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    @media (min-width: 1024px) { .od-filter-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+    .od-filter-grid .od-span-all { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0.5rem; }
+    .od-filter-grid .od-span-2 { grid-column: span 2; display: flex; gap: 0.5rem; }
+    .od-price-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.6rem 0.9rem; margin-top: 0.85rem; padding: 0.7rem 0.85rem; background: rgba(15, 23, 42, 0.55); border: 1px solid #2b3a52; border-radius: 0.6rem; font-size: 0.78rem; color: #94a3b8; }
+    .od-price-form .od-input { margin-top: 0.25rem; }
+    .od-totals { display: inline-block; padding: 0.35rem 0.75rem; border-radius: 0.5rem; background: rgba(14, 165, 233, 0.1); border: 1px solid rgba(56, 189, 248, 0.3); font-size: 0.85rem; font-weight: 600; color: #e0f2fe; }
+    .od-totals:empty { display: none; }
+    /* header: the owner-only sales switch */
+    .od-owner-pill { display: inline-flex; align-items: center; gap: 0.6rem; padding: 0.25rem 0.35rem 0.25rem 0.8rem; border-radius: 9999px; background: #111a2b; border: 1px solid #334155; font-size: 0.8rem; font-weight: 700; color: #cbd5e1; }
+    .od-owner-pill svg.od-ico { width: 1rem; height: 1rem; fill: none; stroke: #38bdf8; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .od-sales-toggle { display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.3rem 0.8rem; border-radius: 9999px; font-size: 0.8rem; font-weight: 800; color: #fff; background: #b45309; border: 1px solid transparent; }
+    .od-sales-toggle::before { content: ""; width: 0.5rem; height: 0.5rem; border-radius: 9999px; background: #fde68a; }
+    .od-sales-toggle[data-state="on"] { background: #15803d; } .od-sales-toggle[data-state="on"]::before { background: #bbf7d0; box-shadow: 0 0 6px #4ade80; }
+    .od-sales-toggle[data-state="off"] { background: #b91c1c; } .od-sales-toggle[data-state="off"]::before { background: #fecaca; }
+    .od-sales-toggle:hover { filter: brightness(1.12); }
     /* t163u: quick navigation bar under the header */
     .quicknav-row { display: flex; align-items: center; justify-content: center; justify-content: safe center; gap: 0.5rem; }
     .quicknav-label { flex: 0 0 auto; white-space: nowrap; text-align: right; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #38bdf8; }
@@ -208,123 +319,175 @@
   </section>
 
   <section id="owner-dashboard" class="hidden card rounded-xl p-6 mb-8">
-    <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
-      <h2 class="text-2xl font-bold text-sky-400">Owner Dashboard</h2>
-      <div class="flex gap-2">
-        <button type="button" id="dash-tab-ops" onclick="showDashTab('ops')" class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-1 px-3 rounded btn text-sm">Operations</button>
-        <button type="button" id="dash-tab-reports" onclick="showDashTab('reports')" class="bg-slate-700 hover:bg-slate-600 text-white font-bold py-1 px-3 rounded btn text-sm">Reports</button>
-        <button id="dash-refresh" onclick="loadDashboard()" class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-1 px-3 rounded btn text-sm">Refresh</button>
-        <button id="dash-check" onclick="checkNow()" class="bg-amber-700 hover:bg-amber-600 text-white font-bold py-1 px-3 rounded btn text-sm">Check payments &amp; ODs now</button>
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><symbol id="od-i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></symbol><symbol id="od-i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.5-5.8"/><path d="M20 4v5h-5"/></symbol><symbol id="od-i-bolt" viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></symbol><symbol id="od-i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol><symbol id="od-i-chart" viewBox="0 0 24 24"><path d="M5 20v-7M12 20V5M19 20v-10"/><path d="M3 20h18"/></symbol><symbol id="od-i-claim" viewBox="0 0 24 24"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4h6v3H9zM9 12h6M9 16h4"/></symbol><symbol id="od-i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol><symbol id="od-i-inbox" viewBox="0 0 24 24"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 3h6l1-3h5"/></symbol><symbol id="od-i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></symbol><symbol id="od-i-hourglass" viewBox="0 0 24 24"><path d="M6 3h12M6 21h12M7 3c0 5 5 6 5 9s-5 4-5 9M17 3c0 5-5 6-5 9s5 4 5 9"/></symbol><symbol id="od-i-pulse" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol><symbol id="od-i-filter" viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></symbol><symbol id="od-i-dollar" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M14.5 9c-.5-1-1.5-1.5-2.5-1.5-1.5 0-2.5.8-2.5 2s1 1.8 2.5 2 2.5.8 2.5 2-1 2-2.5 2c-1.2 0-2.2-.6-2.7-1.5M12 6v1.5M12 16.5V18"/></symbol><symbol id="od-i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14c2 .7 3.5 2.5 3.5 6"/></symbol><symbol id="od-i-pill" viewBox="0 0 24 24"><rect x="2.5" y="8.5" width="19" height="7" rx="3.5" transform="rotate(-40 12 12)"/><path d="M9.5 8.8l5 6.4" transform="rotate(0)"/></symbol><symbol id="od-i-file" viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h4"/></symbol><symbol id="od-i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></symbol><symbol id="od-i-alert" viewBox="0 0 24 24"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/></symbol><symbol id="od-i-trend" viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></symbol></svg>
+    <div class="od-head">
+      <div class="od-title">
+        <span class="od-title-icon"><svg class="od-ico" aria-hidden="true"><use href="#od-i-shield"/></svg></span>
+        <div>
+          <h2>Owner Dashboard</h2>
+          <p>Payments, claims and policies at a glance</p>
+        </div>
+      </div>
+      <div class="od-head-tools">
+        <div class="od-tabs" role="tablist">
+          <button type="button" id="dash-tab-ops" onclick="showDashTab('ops')" class="od-tab od-tab-on">Operations</button>
+          <button type="button" id="dash-tab-reports" onclick="showDashTab('reports')" class="od-tab">Reports</button>
+        </div>
+        <button id="dash-refresh" onclick="loadDashboard()" class="od-btn od-btn-primary"><svg class="od-ico" aria-hidden="true"><use href="#od-i-refresh"/></svg>Refresh</button>
+        <button id="dash-check" onclick="checkNow()" class="od-btn od-btn-warn"><svg class="od-ico" aria-hidden="true"><use href="#od-i-bolt"/></svg>Check payments &amp; ODs now</button>
       </div>
     </div>
-    <p id="dash-message" class="text-sm text-sky-200 mb-3"></p>
-    <p id="dash-status" class="text-xs text-slate-400 mb-3"></p>
-    <div id="dash-summary" class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6"></div>
-    <div id="owner-stats" class="mb-6">
-      <h3 class="text-sm font-semibold text-sky-300 mb-2">Owner stats <span class="text-xs font-normal text-slate-400">(excludes test purchases)</span></h3>
-      <div id="owner-stats-tiles" class="grid grid-cols-2 md:grid-cols-4 gap-3"></div>
-      <form id="owner-stats-price" class="flex flex-wrap items-end gap-2 mt-3 text-xs text-slate-300" onsubmit="setClaimPrice(event)">
-        <span class="text-slate-400">Set the Xanax price on a paid claim:</span>
-        <label>Claim # <input id="stat-price-claim" type="number" min="1" step="1" class="w-20 bg-slate-800 border border-slate-600 rounded px-2 py-1 text-white"></label>
-        <label>$ per Xanax <input id="stat-price-usd" type="number" min="1" step="1" class="w-28 bg-slate-800 border border-slate-600 rounded px-2 py-1 text-white"></label>
-        <button type="submit" class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-1 px-3 rounded btn text-xs">Set price</button>
-      </form>
-    </div>
-    <form id="dash-filters" class="grid md:grid-cols-3 lg:grid-cols-6 gap-2 mb-4 text-sm items-end" onsubmit="applyDashFilters(event)">
-      <label class="block">Search
-        <input id="flt-q" type="text" placeholder="Player name or id" class="mt-1 w-full px-2 py-1 rounded bg-slate-800 border border-slate-600 text-slate-100">
-      </label>
-      <label class="block">Policy type
-        <select id="flt-type" class="mt-1 w-full px-2 py-1 rounded bg-slate-800 border border-slate-600 text-slate-100">
-          <option value="">All types</option>
-        </select>
-      </label>
-      <label class="block">Policy status
-        <select id="flt-pstatus" class="mt-1 w-full px-2 py-1 rounded bg-slate-800 border border-slate-600 text-slate-100">
-          <option value="">All</option>
-          <option value="pending">Pending payment</option>
-          <option value="active">Active</option>
-          <option value="expired">Expired</option>
-          <option value="claimed">Claimed</option>
-          <option value="unpaid">Unpaid</option>
-          <option value="rejected">Rejected</option>
-        </select>
-      </label>
-      <label class="block">Claim status
-        <select id="flt-cstatus" class="mt-1 w-full px-2 py-1 rounded bg-slate-800 border border-slate-600 text-slate-100">
-          <option value="">All</option>
-          <option value="pending">To pay</option>
-          <option value="needs_review">Needs review</option>
-          <option value="paid">Paid</option>
-          <option value="rejected">Denied</option>
-        </select>
-      </label>
-      <label class="block">Date field
-        <select id="flt-datefield" class="mt-1 w-full px-2 py-1 rounded bg-slate-800 border border-slate-600 text-slate-100">
-          <option value="created">Created</option>
-          <option value="activated">Activated</option>
-          <option value="claim">Claim time</option>
-        </select>
-      </label>
-      <div class="flex gap-2">
-        <label class="block flex-1">From
-          <input id="flt-from" type="date" class="mt-1 w-full px-2 py-1 rounded bg-slate-800 border border-slate-600 text-slate-100">
-        </label>
-        <label class="block flex-1">To
-          <input id="flt-to" type="date" class="mt-1 w-full px-2 py-1 rounded bg-slate-800 border border-slate-600 text-slate-100">
-        </label>
+    <p id="dash-message" class="od-msg"></p>
+    <p id="dash-status" class="od-statusline"></p>
+    <p class="od-group-label">At a glance</p>
+    <div id="dash-summary" class="od-tiles mb-6"></div>
+    <div id="owner-stats" class="od-card" style="--accent:#4ade80">
+      <div class="od-card-head">
+        <svg class="od-ico" aria-hidden="true"><use href="#od-i-trend"/></svg><h3>Owner stats</h3><span class="od-card-note">(excludes test purchases)</span>
       </div>
-      <div class="lg:col-span-6 flex flex-wrap gap-2">
-        <button type="submit" class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-1 px-3 rounded btn text-sm">Apply filters</button>
-        <button type="button" onclick="clearDashFilters()" class="bg-slate-700 hover:bg-slate-600 text-white font-bold py-1 px-3 rounded btn text-sm">Clear</button>
+      <div class="od-card-body">
+        <div id="owner-stats-tiles" class="od-tiles od-stat-tiles"></div>
+        <form id="owner-stats-price" class="od-price-form" onsubmit="setClaimPrice(event)">
+          <span class="od-label" style="align-self:center;text-transform:none;letter-spacing:0;font-size:.78rem;font-weight:600">Set the Xanax price on a paid claim:</span>
+          <label class="od-label">Claim # <input id="stat-price-claim" type="number" min="1" step="1" class="od-input" style="width:5.5rem"></label>
+          <label class="od-label">$ per Xanax <input id="stat-price-usd" type="number" min="1" step="1" class="od-input" style="width:8rem"></label>
+          <button type="submit" class="od-btn od-btn-primary">Set price</button>
+        </form>
+      </div>
+    </div>
+    <form id="dash-filters" class="od-card" style="--accent:#a78bfa" onsubmit="applyDashFilters(event)">
+      <div class="od-card-head"><svg class="od-ico" aria-hidden="true"><use href="#od-i-filter"/></svg><h3>Filters</h3><span class="od-card-note">apply to claims, policies and reports</span></div>
+      <div class="od-filter-grid">
+        <label class="od-label">Search
+          <input id="flt-q" type="text" placeholder="Player name or id" class="od-input">
+        </label>
+        <label class="od-label">Policy type
+          <select id="flt-type" class="od-input">
+            <option value="">All types</option>
+          </select>
+        </label>
+        <label class="od-label">Policy status
+          <select id="flt-pstatus" class="od-input">
+            <option value="">All</option>
+            <option value="pending">Pending payment</option>
+            <option value="active">Active</option>
+            <option value="expired">Expired</option>
+            <option value="claimed">Claimed</option>
+            <option value="unpaid">Unpaid</option>
+            <option value="rejected">Rejected</option>
+          </select>
+        </label>
+        <label class="od-label">Claim status
+          <select id="flt-cstatus" class="od-input">
+            <option value="">All</option>
+            <option value="pending">To pay</option>
+            <option value="needs_review">Needs review</option>
+            <option value="paid">Paid</option>
+            <option value="rejected">Denied</option>
+          </select>
+        </label>
+        <label class="od-label">Date field
+          <select id="flt-datefield" class="od-input">
+            <option value="created">Created</option>
+            <option value="activated">Activated</option>
+            <option value="claim">Claim time</option>
+          </select>
+        </label>
+        <div class="od-span-2">
+          <label class="od-label" style="flex:1;min-width:0">From
+            <input id="flt-from" type="date" class="od-input">
+          </label>
+          <label class="od-label" style="flex:1;min-width:0">To
+            <input id="flt-to" type="date" class="od-input">
+          </label>
+        </div>
+        <div class="od-span-all">
+          <button type="submit" class="od-btn od-btn-primary">Apply filters</button>
+          <button type="button" onclick="clearDashFilters()" class="od-btn od-btn-muted">Clear</button>
+        </div>
       </div>
     </form>
     <div id="dash-ops">
-      <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-        <h3 class="font-semibold text-sky-300">Claims to pay and review</h3>
-        <button type="button" onclick="downloadExport('claims')" class="text-xs text-sky-300 underline">Export CSV</button>
+      <div class="od-card" style="--accent:#f59e0b">
+        <div class="od-card-head">
+          <svg class="od-ico" aria-hidden="true"><use href="#od-i-claim"/></svg><h3>Claims to pay and review</h3><span id="dash-claims-count" class="od-count" title="rows shown"></span>
+          <div class="od-card-tools"><button type="button" onclick="downloadExport('claims')" class="od-btn od-btn-ghost od-btn-xs"><svg class="od-ico" aria-hidden="true"><use href="#od-i-download"/></svg>Export CSV</button></div>
+        </div>
+        <div class="od-card-body od-flush">
+          <div id="dash-claims" class="od-table-wrap"></div>
+          <div id="dash-claims-page" class="od-pager"></div>
+        </div>
       </div>
-      <div id="dash-claims" class="overflow-x-auto mb-2"></div>
-      <div id="dash-claims-page" class="text-xs text-slate-400 mb-6"></div>
-      <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-        <h3 class="font-semibold text-sky-300">Policies</h3>
-        <button type="button" onclick="downloadExport('policies')" class="text-xs text-sky-300 underline">Export CSV</button>
+      <div class="od-card" style="--accent:#38bdf8">
+        <div class="od-card-head">
+          <svg class="od-ico" aria-hidden="true"><use href="#od-i-users"/></svg><h3>Policies</h3><span id="dash-policies-count" class="od-count" title="rows shown"></span>
+          <div class="od-card-tools"><button type="button" onclick="downloadExport('policies')" class="od-btn od-btn-ghost od-btn-xs"><svg class="od-ico" aria-hidden="true"><use href="#od-i-download"/></svg>Export CSV</button></div>
+        </div>
+        <div class="od-card-body od-flush">
+          <div id="dash-policies" class="od-table-wrap"></div>
+          <div id="dash-policies-page" class="od-pager"></div>
+        </div>
       </div>
-      <div id="dash-policies" class="overflow-x-auto mb-2"></div>
-      <div id="dash-policies-page" class="text-xs text-slate-400 mb-6"></div>
-      <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-        <h3 class="font-semibold text-sky-300">Unmatched payments</h3>
-        <button type="button" onclick="downloadExport('unmatched')" class="text-xs text-sky-300 underline">Export CSV</button>
+      <div class="od-card" style="--accent:#fb923c">
+        <div class="od-card-head">
+          <svg class="od-ico" aria-hidden="true"><use href="#od-i-inbox"/></svg><h3>Unmatched payments</h3><span id="dash-unmatched-count" class="od-count" title="rows shown"></span>
+          <div class="od-card-tools"><button type="button" onclick="downloadExport('unmatched')" class="od-btn od-btn-ghost od-btn-xs"><svg class="od-ico" aria-hidden="true"><use href="#od-i-download"/></svg>Export CSV</button></div>
+        </div>
+        <div class="od-card-body od-flush">
+          <div id="dash-unmatched" class="od-table-wrap"></div>
+        </div>
       </div>
-      <div id="dash-unmatched" class="overflow-x-auto mb-6"></div>
-      <h3 class="font-semibold text-sky-300 mb-2">Rejected paid policies (refunds owed)</h3>
-      <div id="dash-refunds" class="overflow-x-auto mb-6"></div>
-      <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-        <h3 class="font-semibold text-sky-300">Pending payments</h3>
-        <button type="button" onclick="downloadExport('payments')" class="text-xs text-sky-300 underline">Export CSV</button>
+      <div class="od-card" style="--accent:#f87171">
+        <div class="od-card-head">
+          <svg class="od-ico" aria-hidden="true"><use href="#od-i-undo"/></svg><h3>Rejected paid policies (refunds owed)</h3><span id="dash-refunds-count" class="od-count" title="rows shown"></span>
+          
+        </div>
+        <div class="od-card-body od-flush">
+          <div id="dash-refunds" class="od-table-wrap"></div>
+        </div>
       </div>
-      <div id="dash-pending" class="overflow-x-auto mb-6"></div>
-      <h3 class="font-semibold text-sky-300 mb-2">Recent overdoses detected</h3>
-      <div id="dash-overdoses" class="overflow-x-auto"></div>
+      <div class="od-card" style="--accent:#a78bfa">
+        <div class="od-card-head">
+          <svg class="od-ico" aria-hidden="true"><use href="#od-i-hourglass"/></svg><h3>Pending payments</h3><span id="dash-pending-count" class="od-count" title="rows shown"></span>
+          <div class="od-card-tools"><button type="button" onclick="downloadExport('payments')" class="od-btn od-btn-ghost od-btn-xs"><svg class="od-ico" aria-hidden="true"><use href="#od-i-download"/></svg>Export CSV</button></div>
+        </div>
+        <div class="od-card-body od-flush">
+          <div id="dash-pending" class="od-table-wrap"></div>
+        </div>
+      </div>
+      <div class="od-card" style="--accent:#f472b6">
+        <div class="od-card-head">
+          <svg class="od-ico" aria-hidden="true"><use href="#od-i-pulse"/></svg><h3>Recent overdoses detected</h3><span id="dash-overdoses-count" class="od-count" title="rows shown"></span>
+          
+        </div>
+        <div class="od-card-body od-flush">
+          <div id="dash-overdoses" class="od-table-wrap"></div>
+        </div>
+      </div>
     </div>
     <div id="dash-reports" class="hidden">
-      <div class="flex flex-wrap items-end gap-2 mb-4 text-sm">
-        <label class="block">Report
-          <select id="report-name" class="mt-1 px-2 py-1 rounded bg-slate-800 border border-slate-600 text-slate-100"></select>
-        </label>
-        <label class="block">Period (revenue)
-          <select id="report-period" class="mt-1 px-2 py-1 rounded bg-slate-800 border border-slate-600 text-slate-100">
-            <option value="day">Day</option>
-            <option value="week">Week</option>
-            <option value="month">Month</option>
-          </select>
-        </label>
-        <button type="button" onclick="loadReport()" class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-1 px-3 rounded btn">Run report</button>
-        <button type="button" onclick="downloadExport(document.getElementById('report-name').value)" class="bg-slate-700 hover:bg-slate-600 text-white font-bold py-1 px-3 rounded btn">Export CSV</button>
+      <div class="od-card" style="--accent:#34d399">
+        <div class="od-card-head"><svg class="od-ico" aria-hidden="true"><use href="#od-i-file"/></svg><h3>Reports</h3><span class="od-card-note">pick a report, then run or export it</span></div>
+        <div class="od-card-body">
+          <div class="flex flex-wrap items-end gap-3 mb-3">
+            <label class="od-label">Report
+              <select id="report-name" class="od-input" style="min-width:13rem"></select>
+            </label>
+            <label class="od-label">Period (revenue)
+              <select id="report-period" class="od-input">
+                <option value="day">Day</option>
+                <option value="week">Week</option>
+                <option value="month">Month</option>
+              </select>
+            </label>
+            <button type="button" onclick="loadReport()" class="od-btn od-btn-primary"><svg class="od-ico" aria-hidden="true"><use href="#od-i-chart"/></svg>Run report</button>
+            <button type="button" onclick="downloadExport(document.getElementById('report-name').value)" class="od-btn od-btn-muted"><svg class="od-ico" aria-hidden="true"><use href="#od-i-download"/></svg>Export CSV</button>
+          </div>
+          <p id="report-desc" class="od-card-note mb-2"></p>
+          <p id="report-totals" class="od-totals mb-3"></p>
+        </div>
+        <div id="report-table" class="od-table-wrap"></div>
       </div>
-      <p id="report-desc" class="text-xs text-slate-400 mb-2"></p>
-      <p id="report-totals" class="text-sm text-sky-200 mb-2"></p>
-      <div id="report-table" class="overflow-x-auto"></div>
     </div>
   </section>
 
@@ -693,7 +856,7 @@
       document.getElementById("sales-banner").classList.toggle("hidden", salesOpen);
       document.getElementById("sales-banner-text").textContent = salesMessage;
       const toggle = document.getElementById("sales-toggle");
-      if (toggle) toggle.textContent = `Sales: ${salesOpen ? "ON" : "OFF"}`;
+      if (toggle) { toggle.textContent = `Sales: ${salesOpen ? "ON" : "OFF"}`; toggle.setAttribute("data-state", salesOpen ? "on" : "off"); }
       renderPolicies();
     }
 
@@ -1089,19 +1252,27 @@
     function fmtTime(ts) { return ts ? new Date(ts * 1000).toISOString().slice(0, 16).replace("T", " ") + " TCT" : "—"; }
     function playerLink(id, name) {
       if (!id) return esc(name || "?");
-      return `<a href="https://www.torn.com/profiles.php?XID=${encodeURIComponent(id)}" target="_blank" class="text-sky-400 underline">${esc(name || "?")} [${esc(id)}]</a>`;
+      return `<a href="https://www.torn.com/profiles.php?XID=${encodeURIComponent(id)}" target="_blank" class="od-link">${esc(name || "?")} [${esc(id)}]</a>`;
     }
     function dashTable(headers, rows, empty) {
-      if (!rows.length) return `<p class="text-slate-400 text-sm">${esc(empty)}</p>`;
+      if (!rows.length) return `<p class="od-empty">${esc(empty)}</p>`;
       const ths = headers.map((h, i) => {
         const label = (h && h.label) ? h.label : h;
         const sortable = !h || h.sort !== false;
+        const right = h && h.right ? " od-r" : "";
         return sortable
-          ? `<th class="pb-2 pr-3 cursor-pointer select-none hover:text-sky-300" data-col="${i}" onclick="sortDashTable(this)">${label} <span class="sort-ind text-slate-500">↕</span></th>`
-          : `<th class="pb-2 pr-3">${label}</th>`;
+          ? `<th class="${right.trim()}" data-col="${i}" onclick="sortDashTable(this)">${label} <span class="sort-ind text-slate-500">↕</span></th>`
+          : `<th class="${right.trim()}">${label}</th>`;
       }).join("");
-      return `<table class="w-full text-sm text-slate-200 dash-sort"><thead><tr class="text-left border-b border-slate-600">${ths}</tr></thead><tbody>${rows.join("")}</tbody></table>`;
+      return `<table class="od-table dash-sort"><thead><tr>${ths}</tr></thead><tbody>${rows.join("")}</tbody></table>`;
     }
+    // t169u: status pills for the owner dashboard (label is escaped; tone is one of a fixed set).
+    function odBadge(label, tone) {
+      return `<span class="od-badge od-b-${esc(tone || "mute")}">${esc(label)}</span>`;
+    }
+    const OD_POLICY_TONE = { active: "ok", pending: "warn", unpaid: "orange", expired: "mute", replaced: "mute", claimed: "vio", rejected: "bad" };
+    const OD_CLAIM_TONE = { pending: "info", needs_review: "warn", paid: "ok", rejected: "bad" };
+    const OD_OUTCOME_TONE = { claim_filed: "ok", needs_review: "warn", unverified: "warn", not_covered: "mute", max_claims: "vio" };
     function sortDashTable(th) {
       const table = th.closest("table");
       const col = parseInt(th.getAttribute("data-col"), 10);
@@ -1127,7 +1298,10 @@
       rows.forEach(r => tbody.appendChild(r));
     }
     function actBtn(label, onclick, color) {
-      return `<button onclick="${onclick}" class="${color || "bg-sky-600 hover:bg-sky-500"} text-white font-bold py-1 px-2 rounded btn text-xs mr-1 mb-1">${label}</button>`;
+      // t169u: the colour argument keeps its old Tailwind strings; it picks one of the shared dashboard button styles.
+      const c = String(color || "");
+      const kind = /red/.test(c) ? "danger" : /green/.test(c) ? "ok" : /slate/.test(c) ? "muted" : /amber/.test(c) ? "warn" : "primary";
+      return `<button onclick="${onclick}" class="od-btn od-btn-xs od-btn-${kind}">${label}</button>`;
     }
     function copyText(text, ev, btn) {
       if (ev) ev.preventDefault();
@@ -1145,10 +1319,10 @@
     }
     function sendBlock(c) {
       if (!c.send_line) return "";
-      return `<div class="text-xs text-sky-200 mt-1">${esc(c.send_line)}`
-        + `<button type="button" class="underline ml-1" onclick='copyText(${JSON.stringify(String(c.send_amount))}, event)'>Copy amount</button>`
-        + `<button type="button" class="underline ml-1" onclick='copyText(${JSON.stringify(String(c.send_player_id))}, event)'>Copy ID</button>`
-        + (c.send_url ? `<a href="${esc(c.send_url)}" target="_blank" rel="noopener" class="ml-1 underline font-bold">Send Xanax</a>` : "")
+      return `<div class="od-send">${esc(c.send_line)}<br>`
+        + `<button type="button" class="od-chip" onclick='copyText(${JSON.stringify(String(c.send_amount))}, event)'>Copy amount</button>`
+        + `<button type="button" class="od-chip" onclick='copyText(${JSON.stringify(String(c.send_player_id))}, event)'>Copy ID</button>`
+        + (c.send_url ? `<a href="${esc(c.send_url)}" target="_blank" rel="noopener" class="od-chip od-chip-go">Send Xanax</a>` : "")
         + `</div>`;
     }
     let dashTab = "ops";
@@ -1158,8 +1332,8 @@
       dashTab = tab;
       document.getElementById("dash-ops").classList.toggle("hidden", tab !== "ops");
       document.getElementById("dash-reports").classList.toggle("hidden", tab !== "reports");
-      document.getElementById("dash-tab-ops").className = (tab === "ops" ? "bg-sky-600 hover:bg-sky-500" : "bg-slate-700 hover:bg-slate-600") + " text-white font-bold py-1 px-3 rounded btn text-sm";
-      document.getElementById("dash-tab-reports").className = (tab === "reports" ? "bg-sky-600 hover:bg-sky-500" : "bg-slate-700 hover:bg-slate-600") + " text-white font-bold py-1 px-3 rounded btn text-sm";
+      document.getElementById("dash-tab-ops").className = "od-tab" + (tab === "ops" ? " od-tab-on" : "");
+      document.getElementById("dash-tab-reports").className = "od-tab" + (tab === "reports" ? " od-tab-on" : "");
       if (tab === "reports") loadReportList();
     }
     function currentFilters() {
@@ -1201,8 +1375,8 @@
       const page = Math.floor(offset / limit) + 1;
       const pages = Math.max(1, Math.ceil(total / limit));
       el.innerHTML = `${total} row(s) — page ${page} of ${pages} `
-        + (offset > 0 ? `<button type="button" class="underline" onclick="dashPages.${key}=${Math.max(0, offset - limit)}; loadDashboard()">Prev</button> ` : "")
-        + (offset + limit < total ? `<button type="button" class="underline" onclick="dashPages.${key}=${offset + limit}; loadDashboard()">Next</button>` : "");
+        + (offset > 0 ? `<button type="button" class="od-btn od-btn-muted od-btn-xs" onclick="dashPages.${key}=${Math.max(0, offset - limit)}; loadDashboard()">Prev</button> ` : "")
+        + (offset + limit < total ? `<button type="button" class="od-btn od-btn-muted od-btn-xs" onclick="dashPages.${key}=${offset + limit}; loadDashboard()">Next</button>` : "");
     }
     function applyDashFilters(ev) {
       if (ev) ev.preventDefault();
@@ -1277,7 +1451,7 @@
         document.getElementById("report-totals").textContent = Object.keys(tot).length
           ? "Totals: " + Object.entries(tot).map(([k,v]) => k + " " + (v === null || v === undefined ? "—" : v)).join(" · ") : "";
         const cols = data.columns || [];
-        const rows = (data.rows || []).map(r => `<tr class="border-b border-slate-700 align-top">${cols.map(c => `<td class="py-2 pr-3">${esc(c === "policy_type" ? policyDisplayName(r[c]) : r[c])}</td>`).join("")}</tr>`);
+        const rows = (data.rows || []).map(r => `<tr>${cols.map(c => `<td>${esc(c === "policy_type" ? policyDisplayName(r[c]) : r[c])}</td>`).join("")}</tr>`);
         document.getElementById("report-table").innerHTML = dashTable(cols, rows, "No rows for this report.");
       } catch (e) {
         document.getElementById("report-totals").textContent = "Could not reach the server.";
@@ -1365,16 +1539,17 @@
           ? n(st.paid_claims_unpriced) + " claim" + (st.paid_claims_unpriced === 1 ? "" : "s") + " unpriced (" + n(st.xanax_paid_unpriced) + " Xanax)"
           : "all paid claims priced"]
       ];
+      const tones = ["od-tone-sky", "od-tone-violet", "od-tone-amber", "od-tone-green"];
       box.textContent = "";
-      for (const [label, value, sub] of tiles) {
+      tiles.forEach(([label, value, sub], i) => {
         const t = document.createElement("div");
-        t.className = "bg-slate-800/50 border border-slate-700 rounded p-3";
-        const a = document.createElement("p"); a.className = "text-xs text-slate-400"; a.textContent = label;
-        const b = document.createElement("p"); b.className = "text-xl font-bold text-sky-300"; b.textContent = value;
-        const c = document.createElement("p"); c.className = "text-xs text-slate-400"; c.textContent = sub;
+        t.className = "od-tile " + tones[i % tones.length];
+        const a = document.createElement("p"); a.className = "od-tile-label"; a.textContent = label;
+        const b = document.createElement("p"); b.className = "od-tile-num"; b.textContent = value;
+        const c = document.createElement("p"); c.className = "od-tile-sub"; c.textContent = sub;
         t.append(a, b, c);
         box.appendChild(t);
-      }
+      });
     }
 
     async function setClaimPrice(ev) {
@@ -1388,94 +1563,103 @@
     function renderDashboard(d) {
       const s = d.summary || {};
       if (typeof renderOwnerStats === "function") renderOwnerStats(d.stats);
-      const tile = (label, value, sub) => `<div class="bg-slate-800/50 border border-slate-700 rounded p-3"><p class="text-xs text-slate-400">${label}</p><p class="text-xl font-bold text-sky-300">${esc(value)}</p>${sub ? `<p class="text-xs text-slate-400">${esc(sub)}</p>` : ""}</div>`;
+      // t169u: big number, small label, an icon and an accent colour per tile; a zero value is dimmed.
+      const tile = (label, value, sub, icon, tone) => `<div class="od-tile od-tone-${tone}" data-zero="${Number(value) === 0}"><p class="od-tile-label"><svg class="od-ico" aria-hidden="true"><use href="#od-i-${icon}"/></svg>${label}</p><p class="od-tile-num">${esc(value)}</p>${sub ? `<p class="od-tile-sub">${esc(sub)}</p>` : `<p class="od-tile-sub">&nbsp;</p>`}</div>`;
       document.getElementById("dash-summary").innerHTML = [
-        tile("Pending payments", s.pending_payments, `${s.pending_payments_xanax} Xanax expected`),
-        tile("Active policies", s.active_policies),
-        tile("Xanax owed", s.xanax_owed, `${s.claims_to_pay_xanax} claims + ${s.refunds_owed_xanax} refunds`),
-        tile("Xanax received", s.xanax_received, `${s.xanax_paid_out} paid out, ${s.xanax_refunded} refunded`),
-        tile("Claims to pay", s.claims_to_pay),
-        tile("Claims needing review", s.claims_needing_review),
-        tile("Refunds owed", s.refunds_owed, `${s.refunds_owed_xanax} Xanax`),
-        tile("Unmatched payments", s.unmatched_open, `${s.unmatched_open_xanax} Xanax`)
+        tile("Pending payments", s.pending_payments, `${s.pending_payments_xanax} Xanax expected`, "hourglass", "violet"),
+        tile("Active policies", s.active_policies, "", "shield", "green"),
+        tile("Xanax owed", s.xanax_owed, `${s.claims_to_pay_xanax} claims + ${s.refunds_owed_xanax} refunds`, "pill", "amber"),
+        tile("Xanax received", s.xanax_received, `${s.xanax_paid_out} paid out, ${s.xanax_refunded} refunded`, "inbox", "sky"),
+        tile("Claims to pay", s.claims_to_pay, "", "claim", "amber"),
+        tile("Claims needing review", s.claims_needing_review, "", "alert", "orange"),
+        tile("Refunds owed", s.refunds_owed, `${s.refunds_owed_xanax} Xanax`, "undo", "red"),
+        tile("Unmatched payments", s.unmatched_open, `${s.unmatched_open_xanax} Xanax`, "inbox", "pink")
       ].join("");
       document.getElementById("dash-status").textContent =
         (s.owner_key_configured ? "" : "No owner key on the server: payments and overdoses are not detected automatically. ") +
         `Last payment check: ${fmtTime(s.last_payment_check)}. Last overdose check: ${fmtTime(s.last_overdose_check)}.`;
+      const setCount = (id, n, hot) => { const el = document.getElementById(id); if (el) { el.textContent = String(n); el.setAttribute("data-hot", hot && n > 0 ? "true" : "false"); } };
+      setCount("dash-claims-count", (d.claims || []).length, true);
+      setCount("dash-unmatched-count", (d.unmatched || []).length, true);
+      setCount("dash-refunds-count", (d.refunds || []).length, true);
+      setCount("dash-pending-count", (d.pending_payments || []).length, false);
+      setCount("dash-overdoses-count", (d.overdoses || []).length, false);
+      setCount("dash-policies-count", ((d.policiesPage && d.policiesPage.total) ?? ((d.policiesPage && d.policiesPage.items) || []).length), false);
 
+      const polCell = (name, id) => `<div class="od-strong">${esc(name)}</div><div class="od-sub">ID ${esc(id)}</div>`;
       document.getElementById("dash-claims").innerHTML = dashTable(
-        ["Claim", "Player", "Policy", "Drug", "OD time", "Payout", "Status", "Verification", "Note", ""],
-        (d.claims || []).map(c => `<tr class="border-b border-slate-700 align-top">
-          <td class="py-2 pr-3">#${esc(c.id)}<div class="text-xs text-slate-400">${esc(c.source)}</div></td>
-          <td class="pr-3">${playerLink(c.player_id, c.player_name)}${sendBlock(c)}</td>
-          <td class="pr-3">${esc(policyDisplayName(c.policy_type))} (ID ${esc(c.policy_id)})<div class="text-xs text-slate-400">${esc(c.premium)} Xanax${c.has_overdose_x ? ", Overdose X" : ""}</div></td>
-          <td class="pr-3">${esc(c.drug || "?")}</td>
-          <td class="pr-3">${fmtTime(c.od_time)}</td>
-          <td class="pr-3 font-bold text-sky-300" title="${esc(c.payout_breakdown ? c.payout_breakdown.formula : "")}">${c.payout ?? "?"}<div class="text-xs font-normal text-slate-400">${esc(c.payout_breakdown ? c.payout_breakdown.formula : "")}</div><div class="text-xs font-normal text-slate-400">${esc(c.odx_summary || "")}</div></td>
-          <td class="pr-3 ${c.status === "needs_review" ? "text-amber-300" : "text-green-400"}">${esc(c.status_label)}</td>
-          <td class="pr-3 text-xs ${c.verify_verdict === "confirmed" ? "text-green-400" : "text-amber-300"}">${esc(c.verification || "—")}</td>
-          <td class="pr-3 text-xs">${esc(c.note || "")}${c.manual_text || c.source === "manual" ? `<div class="text-slate-400 mt-1">${esc((c.manual_text || c.event_text || "").slice(0, 200))}</div>` : ""}</td>
-          <td class="whitespace-nowrap">${c.status === "needs_review" ? actBtn("Approve", `claimAction(${c.id}, 'approve', '${esc(c.policy_type)}')`, "bg-green-700 hover:bg-green-600") : ""}${c.status === "pending" ? `<button data-confirm="${esc(c.confirm_paid || "")}" onclick="claimAction(${c.id}, 'paid', this)" class="bg-green-700 hover:bg-green-600 text-white font-bold py-1 px-2 rounded btn text-xs mr-1 mb-1">Mark paid</button>` : ""}${actBtn("Deny", `claimAction(${c.id}, 'deny')`, "bg-red-800 hover:bg-red-700")}</td>
+        ["Claim", "Player", "Policy", "Drug", "OD time", { label: "Payout", right: true }, "Status", "Verification", "Note", ""],
+        (d.claims || []).map(c => `<tr>
+          <td><span class="od-id">#${esc(c.id)}</span><div class="od-sub">${esc(c.source)}</div></td>
+          <td>${playerLink(c.player_id, c.player_name)}${sendBlock(c)}</td>
+          <td><div class="od-strong">${esc(policyDisplayName(c.policy_type))} <span class="od-sub">(ID ${esc(c.policy_id)})</span></div><div class="od-sub">${esc(c.premium)} Xanax${c.has_overdose_x ? ", Overdose X" : ""}</div></td>
+          <td>${esc(c.drug || "?")}</td>
+          <td class="od-nowrap">${fmtTime(c.od_time)}</td>
+          <td class="od-r od-num" title="${esc(c.payout_breakdown ? c.payout_breakdown.formula : "")}"><span class="od-payout">${c.payout ?? "?"}</span><div class="od-sub">${esc(c.payout_breakdown ? c.payout_breakdown.formula : "")}</div><div class="od-sub">${esc(c.odx_summary || "")}</div></td>
+          <td>${odBadge(c.status_label, OD_CLAIM_TONE[c.status] || "mute")}</td>
+          <td class="od-verify ${c.verify_verdict === "confirmed" ? "od-verify-ok" : "od-verify-warn"}">${esc(c.verification || "—")}</td>
+          <td class="od-note">${esc(c.note || "")}${c.manual_text || c.source === "manual" ? `<div class="od-sub">${esc((c.manual_text || c.event_text || "").slice(0, 200))}</div>` : ""}</td>
+          <td><div class="od-actions">${c.status === "needs_review" ? actBtn("Approve", `claimAction(${c.id}, 'approve', '${esc(c.policy_type)}')`, "bg-green-700 hover:bg-green-600") : ""}${c.status === "pending" ? `<button data-confirm="${esc(c.confirm_paid || "")}" onclick="claimAction(${c.id}, 'paid', this)" class="od-btn od-btn-xs od-btn-ok">Mark paid</button>` : ""}${actBtn("Deny", `claimAction(${c.id}, 'deny')`, "bg-red-800 hover:bg-red-700")}</div></td>
         </tr>`), "No claims to pay or review.");
 
       document.getElementById("dash-unmatched").innerHTML = dashTable(
-        ["Received", "From", "Amount", "Message", "Reason", ""],
-        (d.unmatched || []).map(u => `<tr class="border-b border-slate-700 align-top">
-          <td class="py-2 pr-3">${fmtTime(u.event_time)}</td>
-          <td class="pr-3">${playerLink(u.sender_id, u.sender_name)}</td>
-          <td class="pr-3">${esc(u.qty ?? "?")}x ${esc(u.item)}</td>
-          <td class="pr-3 font-mono" title="${esc(u.raw_text)}">${esc(u.message || "(none)")}</td>
-          <td class="pr-3 text-xs">${esc(u.reason)}</td>
-          <td class="whitespace-nowrap">${actBtn("Refunded", `unmatchedAction(${u.id}, 'refunded')`, "bg-green-700 hover:bg-green-600")}${actBtn("Ignore", `unmatchedAction(${u.id}, 'ignored')`, "bg-slate-600 hover:bg-slate-500")}</td>
+        ["Received", "From", { label: "Amount", right: true }, "Message", "Reason", ""],
+        (d.unmatched || []).map(u => `<tr>
+          <td class="od-nowrap">${fmtTime(u.event_time)}</td>
+          <td>${playerLink(u.sender_id, u.sender_name)}</td>
+          <td class="od-r od-num od-strong od-nowrap">${esc(u.qty ?? "?")}x ${esc(u.item)}</td>
+          <td class="od-mono" title="${esc(u.raw_text)}">${esc(u.message || "(none)")}</td>
+          <td class="od-note">${esc(u.reason)}</td>
+          <td><div class="od-actions">${actBtn("Refunded", `unmatchedAction(${u.id}, 'refunded')`, "bg-green-700 hover:bg-green-600")}${actBtn("Ignore", `unmatchedAction(${u.id}, 'ignored')`, "bg-slate-600 hover:bg-slate-500")}</div></td>
         </tr>`), "No unmatched payments.");
 
       document.getElementById("dash-refunds").innerHTML = dashTable(
-        ["Policy", "Player", "Xanax", "Paid", "Reason", ""],
-        (d.refunds || []).map(r => `<tr class="border-b border-slate-700 align-top">
-          <td class="py-2 pr-3">${esc(policyDisplayName(r.policy_type))} (ID ${esc(r.policy_id)})</td>
-          <td class="pr-3">${playerLink(r.player_id, r.player_name)}</td>
-          <td class="pr-3">${esc(r.premium)}</td>
-          <td class="pr-3">${fmtTime(r.paid_at)}</td>
-          <td class="pr-3 text-xs">${esc(r.reason || "")}</td>
-          <td>${actBtn("Mark refunded", `refundAction(${r.policy_id})`, "bg-green-700 hover:bg-green-600")}</td>
+        ["Policy", "Player", { label: "Xanax", right: true }, "Paid", "Reason", ""],
+        (d.refunds || []).map(r => `<tr>
+          <td>${polCell(policyDisplayName(r.policy_type), r.policy_id)}</td>
+          <td>${playerLink(r.player_id, r.player_name)}</td>
+          <td class="od-r od-num od-strong">${esc(r.premium)}</td>
+          <td class="od-nowrap">${fmtTime(r.paid_at)}</td>
+          <td class="od-note">${esc(r.reason || "")}</td>
+          <td><div class="od-actions">${actBtn("Mark refunded", `refundAction(${r.policy_id})`, "bg-green-700 hover:bg-green-600")}</div></td>
         </tr>`), "No refunds owed.");
 
       document.getElementById("dash-pending").innerHTML = dashTable(
-        ["Policy", "Player", "Xanax", "Message", "Pay by"],
-        (d.pending_payments || []).map(p => `<tr class="border-b border-slate-700">
-          <td class="py-2 pr-3">${esc(policyDisplayName(p.policy_type))} (ID ${esc(p.policy_id)})</td>
-          <td class="pr-3">${playerLink(p.player_id, p.player_name)}</td>
-          <td class="pr-3">${esc(p.premium)}</td>
-          <td class="pr-3 font-mono">${esc(p.message)}</td>
-          <td class="pr-3">${fmtTime(p.expires_at)}</td>
+        ["Policy", "Player", { label: "Xanax", right: true }, "Message", "Pay by"],
+        (d.pending_payments || []).map(p => `<tr>
+          <td>${polCell(policyDisplayName(p.policy_type), p.policy_id)}</td>
+          <td>${playerLink(p.player_id, p.player_name)}</td>
+          <td class="od-r od-num od-strong">${esc(p.premium)}</td>
+          <td class="od-mono">${esc(p.message)}</td>
+          <td class="od-nowrap">${fmtTime(p.expires_at)}</td>
         </tr>`), "No pending payments.");
 
       document.getElementById("dash-overdoses").innerHTML = dashTable(
-        ["Detected", "Player", "OD #", "Drug", "Outcome", "Claim", "Note"],
-        (d.overdoses || []).map(o => `<tr class="border-b border-slate-700 align-top">
-          <td class="py-2 pr-3">${fmtTime(o.detected_at)}</td>
-          <td class="pr-3">${playerLink(o.player_id, o.player_name)}</td>
-          <td class="pr-3">${esc(o.od_count)}</td>
-          <td class="pr-3">${esc(o.drug || "?")}</td>
-          <td class="pr-3">${esc(o.outcome)}</td>
-          <td class="pr-3">${o.claim_id ? "#" + esc(o.claim_id) : "—"}</td>
-          <td class="pr-3 text-xs">${esc(o.note || "")}</td>
+        ["Detected", "Player", { label: "OD #", right: true }, "Drug", "Outcome", "Claim", "Note"],
+        (d.overdoses || []).map(o => `<tr>
+          <td class="od-nowrap">${fmtTime(o.detected_at)}</td>
+          <td>${playerLink(o.player_id, o.player_name)}</td>
+          <td class="od-r od-num">${esc(o.od_count)}</td>
+          <td>${esc(o.drug || "?")}</td>
+          <td>${odBadge(String(o.outcome || "").replace(/_/g, " "), OD_OUTCOME_TONE[o.outcome] || "mute")}</td>
+          <td class="od-num">${o.claim_id ? `<span class="od-id">#${esc(o.claim_id)}</span>` : "—"}</td>
+          <td class="od-note">${esc(o.note || "")}</td>
         </tr>`), "No overdoses detected yet.");
 
       const pols = (d.policiesPage && d.policiesPage.items) || [];
       document.getElementById("dash-policies").innerHTML = dashTable(
-        ["Policy", "Player", "Type", "Premium", "Status", "Created", "Activated", "Claims", "Doses", "ODX"],
-        pols.map(p => `<tr class="border-b border-slate-700 align-top">
-          <td class="py-2 pr-3">#${esc(p.id)}</td>
-          <td class="pr-3">${playerLink(p.player_id, p.player_name)}</td>
-          <td class="pr-3">${esc(policyDisplayName(p.policy_type))}</td>
-          <td class="pr-3">${esc(p.premium)}</td>
-          <td class="pr-3">${esc(p.status_label || p.status)}${p.end_reason_label ? `<div class="text-xs text-slate-400">${esc(p.end_reason_label)}</div>` : ""}</td>
-          <td class="pr-3">${fmtTime(p.created_at)}</td>
-          <td class="pr-3">${fmtTime(p.paid_at)}</td>
-          <td class="pr-3">${esc(p.claims_used)} / ${esc(p.max_claims)}</td>
-          <td class="pr-3">${p.dose_cap ? `${p.doses_used == null ? "—" : esc(p.doses_used)} / ${esc(p.dose_cap)} used (${p.doses_remaining == null ? "—" : esc(p.doses_remaining)} left)` : "—"}</td>
-          <td class="pr-3">${p.has_overdose_x ? "Yes" : "No"}</td>
+        ["Policy", "Player", "Type", { label: "Premium", right: true }, "Status", "Created", "Activated", "Claims", "Doses", "ODX"],
+        pols.map(p => `<tr>
+          <td><span class="od-id">#${esc(p.id)}</span></td>
+          <td>${playerLink(p.player_id, p.player_name)}</td>
+          <td class="od-strong">${esc(policyDisplayName(p.policy_type))}</td>
+          <td class="od-r od-num">${esc(p.premium)}</td>
+          <td>${odBadge(p.status_label || p.status, OD_POLICY_TONE[p.status] || "mute")}${p.end_reason_label ? `<div class="od-sub">${esc(p.end_reason_label)}</div>` : ""}</td>
+          <td class="od-nowrap">${fmtTime(p.created_at)}</td>
+          <td class="od-nowrap">${fmtTime(p.paid_at)}</td>
+          <td class="od-num od-nowrap">${esc(p.claims_used)} / ${esc(p.max_claims)}</td>
+          <td class="od-nowrap">${p.dose_cap ? `${p.doses_used == null ? "—" : esc(p.doses_used)} / ${esc(p.dose_cap)} used (${p.doses_remaining == null ? "—" : esc(p.doses_remaining)} left)` : "—"}</td>
+          <td>${p.has_overdose_x ? odBadge("Yes", "info") : `<span class="od-sub">No</span>`}</td>
         </tr>`), "No policies match.");
       renderPager("dash-claims-page", d.claimsPage || { items: d.claims || [], total: (d.claims || []).length, limit: DASH_PAGE, offset: 0 }, "claims");
       renderPager("dash-policies-page", d.policiesPage || { items: [], total: 0, limit: DASH_PAGE, offset: 0 }, "policies");
@@ -1553,8 +1737,11 @@
     ownerDiv.id = "owner-controls";
     ownerDiv.className = "hidden mt-3 flex justify-center items-center gap-2 text-sm text-slate-300";
     ownerDiv.innerHTML = `
-      <span>Owner:</span>
-      <button id="sales-toggle" onclick="toggleSales()" class="bg-amber-700 hover:bg-amber-600 text-white font-bold py-1 px-3 rounded btn">Sales: ON</button>
+      <span class="od-owner-pill">
+        <svg class="od-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>
+        <span>Owner</span>
+        <button id="sales-toggle" onclick="toggleSales()" data-state="on" class="od-sales-toggle btn" title="Pause or resume sales">Sales: ON</button>
+      </span>
     `;
     header.appendChild(ownerDiv);
     loadSalesStatus();
