@@ -69,7 +69,9 @@ POLICIES = {
     # Xanax 1 Dose: premium 1-3 Xanax (multiplier 1x-3x like Ecstasy; 4x / 5x no longer sold since t127u, rows bought at 4 or 5
     # keep their stored multiplier), payout 33/39 x multiplier, no loyalty bonus,
     # and at most 1 Xanax dose may be taken during coverage at every multiplier (more -> claim goes to needs_review).
-    "xanax1":   {"base": 1,  "mults": [1, 2, 3],       "hours": 1,   "message": "OD XANAX1",   "max_claims": 1,
+    # Duration (t196u): 1 hour -> 2 hours for NEW policies (the one-dose limit is unchanged). Each row stores its own
+    # duration_hours at registration, so rows registered before the change keep 1 hour.
+    "xanax1":   {"base": 1,  "mults": [1, 2, 3],       "hours": 2,   "message": "OD XANAX1",   "max_claims": 1,
                  "max_doses": 1, "loyalty": False},
     # Retired: no longer sold or matched (OD STACK payments go to unmatched for refund). Kept so existing
     # stack48 rows still display, follow the stacking rules and calculate claims under their original terms.
@@ -444,6 +446,9 @@ def init_db():
         for legacy in LEGACY_DEFAULT_PAUSE_MESSAGES:
             conn.execute("UPDATE settings SET value = ? WHERE key = 'pause_message' AND value = ?",
                          (DEFAULT_PAUSE_MESSAGE, legacy))
+        # t196u: Single Xanax rows from before duration_hours was stored (NULL) were sold with 1 hour of coverage, so pin
+        # them to 1 before the generic backfill below copies the current definition (2 hours) into NULL rows.
+        conn.execute("UPDATE policies SET duration_hours = 1 WHERE duration_hours IS NULL AND policy_type = 'xanax1'")
         for pid, cfg in POLICIES.items():
             conn.execute("UPDATE policies SET duration_hours = ? WHERE duration_hours IS NULL AND policy_type = ?",
                          (cfg["hours"], pid))

@@ -1035,7 +1035,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       (/^https?:$/.test(location.protocol) ? location.origin : "http://localhost:5000")).replace(/\/+$/, "");
 
     const policies = [
-      { id: "xanax1", name: "Single Xanax", premiumBase: 1, standardPayout: 33, odxPayout: 39, duration: "1 hour", covers: "1 dose of Xanax only", message: "OD XANAX1", maxClaims: 1, noLoyalty: true, multipliers: [1,2,3], tagline: "One Dose. Small Premium. Big Protection.", idealFor: "Big protection for a small premium. Insure your next Xanax dose for just 1 Xanax and receive up to 39 Xanax if you overdose, helping you recover your losses and get back to training sooner." },
+      { id: "xanax1", name: "Single Xanax", premiumBase: 1, standardPayout: 33, odxPayout: 39, duration: "2 hours", covers: "1 dose of Xanax only", message: "OD XANAX1", maxClaims: 1, noLoyalty: true, multipliers: [1,2,3], tagline: "One Dose. Small Premium. Big Protection.", idealFor: "Big protection for a small premium. Insure your next Xanax dose for just 1 Xanax and receive up to 39 Xanax if you overdose, helping you recover your losses and get back to training sooner." },
       { id: "ecstasy", name: "Single Ecstasy", premiumBase: 1, standardPayout: 20, odxPayout: 26, duration: "2 hours", covers: "Ecstasy only", message: "OD ECSTASY", maxClaims: 1, noLoyalty: true, multipliers: [1,2,3], tagline: "Protect Your Final Jump", idealFor: "Don't let an Ecstasy overdose derail your training investment." },
       { id: "stackcat", name: "Energy Stack Protection", premiumBase: 4, standardPayout: 55, odxPayout: 80, tiers: [[8,10],[15,20],[30,40],[55,80]], duration: "48 hours", message: "OD STACKCAT", maxClaims: 1, multipliers: [1,2], costs: {1: 4, 2: 7}, tagline: "The Bigger Your Stack, the Greater Your Protection.", idealFor: "Protect your growing energy investment with progressive overdose coverage that increases with each Xanax dose." , tierRemarks: {2: "Double the protection. Less than double the price. One payment protects your entire stack, with payouts of up to 162 Xanax."} },
       { id: "weekprot", name: "Weekly Premium", premiumBase: 20, standardPayout: 30, odxPayout: 35, duration: "7 days", covers: "Xanax only", message: "OD WEEK", maxClaims: 2, maxDoses: 21, multipliers: [1,2,3], tagline: "Higher individual payout", idealFor: "Ideal for ranked wars, intensive training periods and players who want larger compensation with two full claims per policy." },
@@ -1116,7 +1116,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
 
     function getDurationHours(p) {
       if (p.id === "ecstasy" || p.id === "vicodin") return 2;
-      if (p.id === "xanax1") return 1;
+      if (p.id === "xanax1") return 2;
       if (p.id === "stackcat") return 48;
       if (p.id === "fulljump") return 72;
       if (p.id === "weekprot" || p.id === "weekess") return 168;
