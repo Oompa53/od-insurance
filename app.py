@@ -115,12 +115,13 @@ POLICIES = {
     "week2":    _week_tier(20, "OD WEEK2"),
     "week3":    _week_tier(30, "OD WEEK3"),
     # 30-Day Monthly Flex (internal id monthly, message OD MONTHLY; formerly "30-day Xanax"): 40 / 80 Xanax = 1x / 2x,
-    # payout 16/20 per claim x multiplier + loyalty, max 4 claims, Xanax only. Hard cap of 60 covered Xanax doses
+    # payout 16/20 per claim x multiplier + loyalty, max 4 claims, Xanax only. Hard cap of 75 covered Xanax doses
     # (does not scale with the multiplier), counted from the activation baseline including the overdosing doses.
-    # Coverage ends at the earliest of 30 days, 60 doses or 4 claims. The cap is stored per row (policies.dose_cap,
+    # Coverage ends at the earliest of 30 days, 75 doses or 4 claims. The cap is stored per row (policies.dose_cap,
     # set at registration), so monthly rows registered before the change (dose_cap 0) keep their old terms: no cap.
+    # t196u: dose cap 60 -> 75 for NEW policies only. Monthly rows sold with the 60-dose cap store dose_cap 60 and keep 60.
     "monthly":  {"base": 40, "mults": [1, 2],          "hours": 720, "message": "OD MONTHLY",  "max_claims": 4,
-                 "dose_cap": 60},
+                 "dose_cap": 75},
 }
 XANAX_TYPES = {"xanax1", "stack48", "stackcat", "fulljump", "weekprot", "weekess", "week1", "week2", "week3", "weekly", "monthly"}  # policies covering Xanax
 SELLABLE_TYPES = [pid for pid, cfg in POLICIES.items() if not cfg.get("retired")]
@@ -411,7 +412,7 @@ def init_db():
             ("refund_status", "TEXT"), ("refunded_at", "INTEGER"),
             ("faction_id", "INTEGER"), ("faction_name", "TEXT"), ("odx_detected_at", "INTEGER"),
             ("loyalty_disabled", "INTEGER NOT NULL DEFAULT 0"),  # 1 = loyalty bonus does not apply to this row
-            # Per-row dose cap (30-Day Monthly Flex 60; Weekly 21 and Catastrophic Stack 4 for rows sold since t127u):
+            # Per-row dose cap (30-Day Monthly Flex 75 for new rows since t196u, 60 for rows sold before; Weekly 21 and Catastrophic Stack 4 for rows sold since t127u):
             # 0 = no cap (all rows registered before the cap existed for their type).
             # doses_used = Xanax taken counter rise since the policy's baseline snapshot, updated on every poll.
             ("dose_cap", "INTEGER NOT NULL DEFAULT 0"), ("doses_used", "INTEGER"), ("doses_checked_at", "INTEGER"),
@@ -2816,7 +2817,7 @@ def report_spec():
         ("avg_covered_doses_by_type", "Average covered doses by policy type",
          "Per policy type: average doses a policy covered or used. Tracked = Monthly Protection dose counter, or the Xanax "
          "taken since activation recorded on the policy's claim; otherwise the policy type's dose limit (Weekly 21, "
-         "Single Xanax 1, Energy Stack Protection 4, Happy Jump Protection 4 Xanax + 1 Ecstasy = 5, Monthly Protection 60, Single Ecstasy 1). "
+         "Single Xanax 1, Energy Stack Protection 4, Happy Jump Protection 4 Xanax + 1 Ecstasy = 5, Monthly Protection 75, Single Ecstasy 1). "
          "Types with no tracked doses and no limit are unknown and left out of the average. The date range is the policy paid date."),
         ("claim_frequency", "First vs second claim frequency",
          "Per policy type: policies sold, policies with at least 1 claim and at least 2 claims (denied claims do not "
