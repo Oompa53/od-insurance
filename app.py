@@ -472,6 +472,7 @@ def init_db():
         backfill_tier_ladders(conn)
         backfill_payout_versions(conn)
         init_referral_schema(conn)
+        ensure_snapshot_guards(conn)
         conn.execute("ANALYZE")
     conn.close()
 
@@ -536,6 +537,27 @@ def backfill_multipliers(conn):
         if m is not None:
             conn.execute("UPDATE policies SET multiplier = ? WHERE id = ?", (m, r["id"]))
     conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('multiplier_backfill_done', ?)", (str(int(time.time())),))
+
+
+# t198u: database-level guard for the purchase baselines (policy_snapshots). An 'activation' snapshot is the official
+# baseline every claim is verified against, so it can never be changed: UPDATE of an activation row aborts, and so does any
+# INSERT (incl. INSERT OR REPLACE) for a policy that already has one. Fallback baselines (registration / poll) may still be
+# replaced by the activation snapshot, as save_policy_snapshot intends. DELETE is NOT blocked: clear_player.py deletes a
+# player's snapshots (before the policy rows) when the owner clears that player's test data.
+SNAPSHOT_GUARD_SQL = [
+    """CREATE TRIGGER IF NOT EXISTS trg_snapshot_activation_no_update
+       BEFORE UPDATE ON policy_snapshots WHEN OLD.source = 'activation'
+       BEGIN SELECT RAISE(ABORT, 'activation snapshot is immutable'); END""",
+    """CREATE TRIGGER IF NOT EXISTS trg_snapshot_activation_no_replace
+       BEFORE INSERT ON policy_snapshots
+       WHEN EXISTS (SELECT 1 FROM policy_snapshots WHERE policy_id = NEW.policy_id AND source = 'activation')
+       BEGIN SELECT RAISE(ABORT, 'activation snapshot is immutable'); END""",
+]
+
+
+def ensure_snapshot_guards(conn):
+    for sql in SNAPSHOT_GUARD_SQL:
+        conn.execute(sql)
 
 
 def backfill_payout_versions(conn):
