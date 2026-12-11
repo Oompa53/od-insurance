@@ -215,13 +215,13 @@ LOYALTY_TIERS = [(50, 2, "Gold"), (25, 1, "Silver")]
 LOYALTY_BASE_NAME = "Base"
 # One definition of a qualifying policy, shared by loyalty_at() and the qualifying-premium report. Params: end_time upper
 # bound (`at`), end_time lower bound (`at` - window).
-QUALIFYING_POLICY_SQL = """p.status = 'active' AND p.replaced = 0 AND p.test_mode = 0
+QUALIFYING_POLICY_SQL = """p.status IN ('active', 'expired') AND p.replaced = 0 AND p.test_mode = 0
              AND p.paid_at IS NOT NULL AND p.refund_status IS NULL AND p.claims_used = 0
              AND p.end_time > 0 AND p.end_time <= ? AND p.end_time >= ?
              AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.policy_id = p.id AND c.status != 'rejected')"""
 # A policy counts as a sale (premium collected) once it was paid and activated and was not rejected, refunded or a
 # test purchase. Replaced policies were sold too. Used by every financial metric report.
-SOLD_POLICY_SQL = ("p.paid_at IS NOT NULL AND p.test_mode = 0 AND p.status IN ('active', 'replaced') "
+SOLD_POLICY_SQL = ("p.paid_at IS NOT NULL AND p.test_mode = 0 AND p.status IN ('active', 'expired', 'replaced') "
                    "AND p.refund_status IS NULL")
 UNKNOWN_TIER = "unknown"
 
@@ -473,6 +473,7 @@ def init_db():
         backfill_payout_versions(conn)
         init_referral_schema(conn)
         ensure_snapshot_guards(conn)
+        expire_due_policies(conn, int(time.time()))   # t202u: persist anything that lapsed while the app was down
         conn.execute("ANALYZE")
     conn.close()
 
@@ -606,7 +607,7 @@ def status_of(r, now):
     s = r["status"]
     if s == "pending":
         return "unpaid" if now >= r["created_at"] + PENDING_TTL else "pending"
-    if s == "active":
+    if s in ("active", "expired"):   # t202u: 'expired' is persisted by expire_due_policies; claimed / ended-by-time stay computed
         if r["claims_used"] >= r["max_claims"]:
             return "claimed"
         return "active" if r["end_time"] > now else "expired"
@@ -615,7 +616,7 @@ def status_of(r, now):
 
 def claimable(r, now):
     """A manual claim may be filed while covered, or up to 24h after coverage ended, if claims are left."""
-    return (r["status"] == "active" and r["claims_used"] < r["max_claims"]
+    return (r["status"] in ("active", "expired") and r["claims_used"] < r["max_claims"]
             and r["end_time"] and now < r["end_time"] + CLAIM_GRACE)
 
 
@@ -637,7 +638,7 @@ def dose_info(r):
 
 def end_reason_of(r, now):
     """Why coverage ended: dose_cap / max_claims / duration, or None while covered (or not yet active)."""
-    if r["status"] != "active":
+    if r["status"] not in ("active", "expired"):
         return None
     if _policy_field(r, "end_reason") == "dose_cap":
         return "dose_cap"
@@ -706,6 +707,38 @@ def activate(conn, row, paid_at, now):
     conn.execute("UPDATE policies SET loyalty_tier_at_purchase = ?, qualifying_premium_at_purchase = ? WHERE id = ?",
                  (loyalty_tier_for(qualifying)[0], qualifying, row["id"]))
     return True, "activated"
+
+
+def expire_due_policies(conn, now=None):
+    """t202u: persist 'expired' on every paid, active policy whose coverage has ended (end_time reached; a dose cap moves
+    end_time to the moment the cap was hit). Idempotent. Uses only each row's stored end_time (paid_at + its own
+    duration_hours, or the dose-cap time), so terms, payout_version and snapshots are never touched. 'expired' stays a
+    "sold and valid" state: late overdose detection, the 24h manual-claim window, loyalty, referrals and financial
+    reports all treat ('active', 'expired') alike, and 'claimed' (all claims used) stays a computed state because a denied
+    claim gives a claim back. Returns the ids that were expired."""
+    now = int(now if now is not None else time.time())
+    ids = [r["id"] for r in conn.execute("""SELECT id FROM policies WHERE status = 'active' AND paid_at IS NOT NULL
+                                            AND end_time IS NOT NULL AND end_time > 0 AND end_time <= ?""", (now,))]
+    if ids:
+        conn.execute(f"UPDATE policies SET status = 'expired' WHERE status = 'active' AND id IN ({','.join('?' * len(ids))})", ids)
+        log.info("Expired %d polic%s whose coverage ended", len(ids), "y" if len(ids) == 1 else "ies")
+    return ids
+
+
+def ensure_policies_expired(now=None):
+    """On-access / timer entry point: a cheap read first, a write only when something is due. Never raises."""
+    now = int(now if now is not None else time.time())
+    try:
+        conn = db()
+        try:
+            if conn.execute("""SELECT 1 FROM policies WHERE status = 'active' AND paid_at IS NOT NULL AND end_time > 0
+                               AND end_time <= ? LIMIT 1""", (now,)).fetchone():
+                with conn:
+                    expire_due_policies(conn, now)
+        finally:
+            conn.close()
+    except Exception:
+        log.exception("Policy expiry check failed")
 
 
 def expire_unpaid(conn, now):
@@ -1813,7 +1846,7 @@ def save_policy_snapshot(conn, policy_id, stats, now, source):
 
 def _seed_missing_snapshots(conn, player_id, prev, current, now):
     """For active policies that still have no baseline, record one (prev counters if we have them)."""
-    rows = conn.execute("""SELECT id FROM policies WHERE player_id = ? AND status = 'active'
+    rows = conn.execute("""SELECT id FROM policies WHERE player_id = ? AND status IN ('active', 'expired')
                            AND paid_at IS NOT NULL AND id NOT IN (SELECT policy_id FROM policy_snapshots)""",
                         (player_id,)).fetchall()
     src_stats, source = (prev, "poll-prev") if prev is not None else (current, "poll")
@@ -1988,7 +2021,7 @@ def snapshot_after_activation(policy_ids):
         return
     conn = db()
     try:
-        rows = conn.execute(f"SELECT id, player_id FROM policies WHERE status = 'active' AND id IN ({','.join('?' * len(ids))})",
+        rows = conn.execute(f"SELECT id, player_id FROM policies WHERE status IN ('active', 'expired') AND id IN ({','.join('?' * len(ids))})",
                             ids).fetchall()
     finally:
         conn.close()
@@ -2068,11 +2101,11 @@ def classify_overdose(conn, player_id, od_count, drug, candidates, t0, t1, now, 
         if dup is not None:  # one claim per overdose (also enforced by ux_claims_player_od)
             return ("duplicate", dup["id"], dup["policy_id"],
                     f"Overdose #{od_count} already has claim #{dup['id']}; one overdose is only paid once.")
-    pols = conn.execute("""SELECT * FROM policies WHERE player_id = ? AND status = 'active' AND paid_at IS NOT NULL
+    pols = conn.execute("""SELECT * FROM policies WHERE player_id = ? AND status IN ('active', 'expired') AND paid_at IS NOT NULL
                            AND end_time > 0 AND paid_at < ? AND end_time > ? ORDER BY end_time, id""",
                         (player_id, t1, t0)).fetchall()
     if not pols:
-        capped = conn.execute("""SELECT * FROM policies WHERE player_id = ? AND status = 'active' AND end_reason = 'dose_cap'
+        capped = conn.execute("""SELECT * FROM policies WHERE player_id = ? AND status IN ('active', 'expired') AND end_reason = 'dose_cap'
                                  AND end_time <= ? AND end_time > ? ORDER BY end_time DESC, id DESC LIMIT 1""",
                               (player_id, t1, t0 - 30 * 86400)).fetchone()
         if capped and (drug is None or drug in POLICY_DRUGS[capped["policy_type"]]):
@@ -2158,7 +2191,7 @@ def update_dose_usage(conn, player_id, stats, now, prev=None):
         return []
     since = prev["checked_at"] if prev is not None else 0
     rows = conn.execute("""SELECT p.*, s.xanax AS base_xanax FROM policies p JOIN policy_snapshots s ON s.policy_id = p.id
-                           WHERE p.player_id = ? AND p.status = 'active' AND p.dose_cap > 0 AND p.end_time > 0
+                           WHERE p.player_id = ? AND p.status IN ('active', 'expired') AND p.dose_cap > 0 AND p.end_time > 0
                              AND p.end_reason IS NULL AND p.end_time > ?""", (player_id, since)).fetchall()
     out = []
     for r in rows:
@@ -2217,7 +2250,7 @@ def players_due(conn, now, limit):
     rows = conn.execute(
         """SELECT p.player_id, p.paid_at, p.end_time, t.checked_at FROM policies p
            LEFT JOIN od_trackers t ON t.player_id = p.player_id
-           WHERE p.status = 'active' AND p.paid_at IS NOT NULL AND p.end_time > 0
+           WHERE p.status IN ('active', 'expired') AND p.paid_at IS NOT NULL AND p.end_time > 0
              AND p.claims_used < p.max_claims AND p.end_time > COALESCE(t.checked_at, 0)""").fetchall()
     best = {}
     for r in rows:
@@ -2306,6 +2339,7 @@ def poll_once(blocking=True, overdoses=True):
                     log.warning("Payment check failed: %s", e)
             with conn:
                 expire_unpaid(conn, now)
+                expire_due_policies(conn, now)   # t202u: before the referral sweep and the overdose checks
             try:
                 with conn:
                     referral_tick(conn, now)   # t172u: commission sweep every cycle, weekly payout job
@@ -2726,6 +2760,8 @@ def _paged_result(items, total, flt):
 
 def policy_dict(r, now=None):
     st = r["status"]
+    if st == "active" and r["end_time"] and r["end_time"] <= (now if now is not None else int(time.time())):
+        st = "expired"   # t202u: never show a lapsed policy as active, even before expire_due_policies has persisted it
     return {
         "id": r["id"], "player_id": r["player_id"], "player_name": r["player_name"],
         "profile_url": _profile(r["player_id"]), "policy_type": r["policy_type"],
@@ -3740,10 +3776,10 @@ REFERRAL_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 REFERRAL_CODE_RE = re.compile(r"^[A-Z0-9]{4,16}$")
 # Completed + retained (see the header comment). Params: now, now.
 REFERRAL_COMPLETED_SQL = ("p.paid_at IS NOT NULL AND p.test_mode = 0 AND p.refund_status IS NULL "
-                          "AND p.status IN ('active', 'replaced') "
+                          "AND p.status IN ('active', 'expired', 'replaced') "
                           "AND (p.status = 'replaced' OR (p.end_time > 0 AND p.end_time <= ?) OR p.claims_used >= p.max_claims)")
 REFERRAL_GENUINE_PAID_SQL = ("p.paid_at IS NOT NULL AND p.test_mode = 0 AND p.refund_status IS NULL "
-                             "AND p.status IN ('active', 'replaced')")
+                             "AND p.status IN ('active', 'expired', 'replaced')")
 
 
 def init_referral_schema(conn):
@@ -3950,7 +3986,7 @@ def referral_sweep(conn, now):
         # a credited policy that was later refunded or rejected no longer qualifies
         cur = conn.execute("""UPDATE referral_commissions SET status = 'void'
                               WHERE referral_id = ? AND status = 'credited' AND policy_id IN (
-                                  SELECT id FROM policies WHERE refund_status IS NOT NULL OR status NOT IN ('active', 'replaced')
+                                  SELECT id FROM policies WHERE refund_status IS NOT NULL OR status NOT IN ('active', 'expired', 'replaced')
                                                              OR test_mode != 0)""", (ref["id"],))
         out["voided"] += cur.rowcount
         q = conn.execute("""SELECT COALESCE(SUM(premium), 0) AS s FROM referral_commissions
@@ -4441,7 +4477,7 @@ def compute_liability(conn, now, reserve=None):
     Per policy: possible claims = max_claims - claims_used (filed claims already count as used; denied ones are given
     back), limited by the Xanax doses left under a dose cap while coverage runs; each possible claim is valued at the
     policy's largest single payout (policy_max_claim_payout). This is an upper bound, not an expected cost."""
-    rows = conn.execute("""SELECT * FROM policies WHERE status = 'active' AND paid_at IS NOT NULL AND test_mode = 0
+    rows = conn.execute("""SELECT * FROM policies WHERE status IN ('active', 'expired') AND paid_at IS NOT NULL AND test_mode = 0
                            AND claims_used < max_claims AND end_time IS NOT NULL AND end_time + ? > ?
                            ORDER BY id""", (CLAIM_GRACE, now)).fetchall()
     pols, by_type = [], {}
@@ -5166,6 +5202,13 @@ def _requested_player(player_id):
     if pid is None or pid <= 0:
         return None, err("Invalid player_id.", 400)
     return pid, None
+
+
+@app.before_request
+def _expire_policies_on_access():
+    """t202u: before any API endpoint reads policies, persist expiry of anything whose coverage has ended."""
+    if request.method != "OPTIONS" and request.path.startswith("/api/"):
+        ensure_policies_expired()
 
 
 @app.route("/api/loyalty", methods=["POST"])
