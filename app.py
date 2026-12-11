@@ -4027,6 +4027,44 @@ def action_referral_reward(conn, reward_id, new_status, now):
     return True, f"Payout {r['txn_id']} voided.{extra}"
 
 
+def referral_reconciliation(conn, now):
+    """Owner-only, read-only referral payment reconciliation (t198u).
+    Marking a payout paid is a manual owner action (action_referral_reward); the app records no outgoing Xanax transfer, so
+    every paid row is listed as 'no transfer recorded' until transfer evidence exists. Also lists what is owed but unpaid
+    (queued payouts, accrued carry below a whole Xanax) and ledger inconsistencies the data can show on its own."""
+    names = _player_names(conn)
+    paid = [dict(_reward_dict(r, names), evidence=None, evidence_status="no transfer recorded")
+            for r in conn.execute("SELECT * FROM referral_rewards WHERE status = 'paid' ORDER BY paid_at, id")]
+    queued = [dict(_reward_dict(r, names), age_days=round((now - int(r["created_at"])) / 86400, 1))
+              for r in conn.execute("SELECT * FROM referral_rewards WHERE status = 'queued' ORDER BY created_at, id")]
+    carry, issues = [], []
+    for r in conn.execute("SELECT DISTINCT referring_id FROM referral_commissions").fetchall():
+        pid = r["referring_id"]
+        credited, p_x, q_x, c = referrer_balance(conn, pid)
+        if c > 0:
+            carry.append({"player_id": pid, "player_name": names.get(pid), "carry_hundredths": c, "carry": fmt_hundredths(c)})
+        if c < 0:
+            issues.append({"type": "commission_overpaid", "player_id": pid, "player_name": names.get(pid),
+                           "detail": f"paid + queued {p_x + q_x} Xanax exceeds credited {fmt_hundredths(credited)} Xanax"})
+    for r in conn.execute("""SELECT w.* FROM referral_rewards w LEFT JOIN referrals f ON f.referred_id = w.player_id
+                             WHERE w.kind = 'welcome' AND w.status != 'void' AND (f.id IS NULL OR f.first_paid_at IS NULL)"""):
+        issues.append({"type": "welcome_without_referral", "player_id": r["player_id"], "player_name": names.get(r["player_id"]),
+                       "detail": f"welcome payout {r['txn_id']} ({r['status']}) has no referral with a paid first policy"})
+    for r in conn.execute("SELECT * FROM referral_rewards WHERE status = 'paid' AND paid_at IS NULL"):
+        issues.append({"type": "paid_without_date", "player_id": r["player_id"], "player_name": names.get(r["player_id"]),
+                       "detail": f"payout {r['txn_id']} is marked paid with no paid date"})
+    tot = lambda rows: sum(int(x["amount_xanax"]) for x in rows)
+    return {"generated_at": now,
+            "marked_paid_no_transfer": {"count": len(paid), "xanax": tot(paid), "items": paid},
+            "owed_unpaid": {"queued_count": len(queued), "queued_xanax": tot(queued), "queued": queued,
+                            "carry_hundredths": sum(x["carry_hundredths"] for x in carry), "carry": carry},
+            "issues": issues,
+            "evidence_source": None,
+            "note": ("Paid status is set by the owner by hand; the app does not read the owner's outgoing item transfers, so it "
+                     "cannot confirm any payout was sent. Matching needs the owner's sent-item records (for example Torn's "
+                     "log of items sent, which needs a higher-access owner key than this app uses).")}
+
+
 def _player_names(conn):
     return {r["player_id"]: r["player_name"] for r in conn.execute(
         "SELECT player_id, player_name FROM policies WHERE player_name IS NOT NULL ORDER BY id")}
@@ -4583,6 +4621,19 @@ def admin_referral_settings():
     finally:
         conn.close()
     return jsonify({"success": True, "settings": st})
+
+
+@app.route("/api/admin/referrals/reconciliation", methods=["GET", "POST"])
+def admin_referral_reconciliation():
+    """Owner-only referral payment reconciliation (read-only)."""
+    problem = require_owner()
+    if problem:
+        return problem
+    conn = db()
+    try:
+        return jsonify(referral_reconciliation(conn, int(time.time())))
+    finally:
+        conn.close()
 
 
 @app.route("/api/admin/<what>", methods=["GET", "POST"])
