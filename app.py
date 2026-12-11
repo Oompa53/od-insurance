@@ -4500,9 +4500,130 @@ def compute_liability(conn, now, reserve=None):
                       "Excludes test purchases. Claims already filed count once, under claims owed.")}
 
 
+def _uw_sold_policies(conn):
+    """Sold policies for underwriting: paid, not an owner test purchase, active or replaced, not refunded (SOLD_POLICY_SQL)."""
+    return conn.execute(f"SELECT p.* FROM policies p WHERE {SOLD_POLICY_SQL} ORDER BY p.id").fetchall()
+
+
+def _uw_key(r):
+    return (r["policy_type"], int(_policy_mult(r) or 1))
+
+
+def _uw_group(key):
+    return {"policy_type": key[0], "name": policy_display_name(key[0]), "multiplier": key[1]}
+
+
+def policy_earned_fraction(r, now):
+    """Share of a sold policy's premium that is earned at `now`.
+    Fully earned (1.0) once coverage has ended (end_time reached, including a dose cap, which moves end_time to the cap
+    time), once every claim is used, or once the policy was replaced by a re-buy (coverage stopped, premium kept).
+    Otherwise pro-rata over the coverage period: (now - paid_at) / (end_time - paid_at)."""
+    if r["status"] == "replaced" or int(r["claims_used"] or 0) >= int(r["max_claims"] or 0):
+        return 1.0
+    paid, end = r["paid_at"], r["end_time"]
+    if not paid or not end or end <= paid or now >= end:
+        return 1.0
+    return max(0.0, min(1.0, (now - paid) / (end - paid)))
+
+
+def uw_premiums(conn, now):
+    """Collected and earned premiums (whole Xanax; earned is rounded to 2 decimals), by policy type and multiplier."""
+    groups, tot = {}, {"policies": 0, "collected": 0, "earned": 0.0, "fully_earned_policies": 0, "in_force_policies": 0}
+    for r in _uw_sold_policies(conn):
+        prem = int(r["premium"] or 0)
+        f = policy_earned_fraction(r, now)
+        g = groups.setdefault(_uw_key(r), dict(_uw_group(_uw_key(r)), policies=0, collected=0, earned=0.0))
+        g["policies"] += 1; g["collected"] += prem; g["earned"] += prem * f
+        tot["policies"] += 1; tot["collected"] += prem; tot["earned"] += prem * f
+        tot["fully_earned_policies" if f >= 1.0 else "in_force_policies"] += 1
+    rows = []
+    for g in sorted(groups.values(), key=lambda g: (g["policy_type"], g["multiplier"])):
+        g["earned"] = round(g["earned"], 2); g["unearned"] = round(g["collected"] - g["earned"], 2)
+        rows.append(g)
+    tot["earned"] = round(tot["earned"], 2); tot["unearned"] = round(tot["collected"] - tot["earned"], 2)
+    test = conn.execute("SELECT COUNT(*), COALESCE(SUM(premium), 0) FROM policies WHERE paid_at IS NOT NULL AND test_mode = 1").fetchone()
+    refunded = conn.execute("""SELECT COUNT(*), COALESCE(SUM(premium), 0) FROM policies
+                               WHERE paid_at IS NOT NULL AND test_mode = 0 AND refund_status = 'refunded'""").fetchone()
+    return {"totals": tot, "by_type": rows,
+            "excluded": {"test_policies": test[0], "test_premium": test[1], "refunded_policies": refunded[0], "refunded_premium": refunded[1]},
+            "method": ("Collected = premium of every paid, non-test, non-refunded policy (active or replaced). Earned = pro-rata "
+                       "over each policy's coverage (time since payment / coverage length); fully earned once coverage ends "
+                       "(time or dose cap), every claim is used, or the policy is replaced by a re-buy.")}
+
+
+def _uw_claim_rows(conn):
+    return conn.execute("""SELECT c.id AS claim_id, c.status AS claim_status, c.payout AS claim_payout, p.*
+                           FROM claims c JOIN policies p ON p.id = c.policy_id WHERE p.test_mode = 0""").fetchall()
+
+
+def uw_claims(conn, now):
+    """Paid and outstanding claims (Xanax, from each claim's stored payout, which was computed under the policy's own
+    terms: payout version, multiplier, ODX, tier). In-review claims also get an upper bound (the policy's largest claim)."""
+    blank = lambda: {"paid_count": 0, "paid_xanax": 0, "to_pay_count": 0, "to_pay_xanax": 0, "review_count": 0,
+                     "review_stored_xanax": 0, "review_upper_xanax": 0, "denied_count": 0}
+    tot, groups = blank(), {}
+    for c in _uw_claim_rows(conn):
+        g = groups.setdefault(_uw_key(c), dict(_uw_group(_uw_key(c)), **blank()))
+        st, amt = c["claim_status"], int(c["claim_payout"] or 0)
+        for a in (tot, g):
+            if st == "paid":
+                a["paid_count"] += 1; a["paid_xanax"] += amt
+            elif st == "pending":
+                a["to_pay_count"] += 1; a["to_pay_xanax"] += amt
+            elif st == "needs_review":
+                a["review_count"] += 1; a["review_stored_xanax"] += amt
+            elif st == "rejected":
+                a["denied_count"] += 1
+        if st == "needs_review":
+            up = max(amt, policy_max_claim_payout(conn, c, now)[0])
+            tot["review_upper_xanax"] += up; g["review_upper_xanax"] += up
+    tot["outstanding_xanax"] = tot["to_pay_xanax"] + tot["review_stored_xanax"]
+    for g in groups.values():
+        g["outstanding_xanax"] = g["to_pay_xanax"] + g["review_stored_xanax"]
+    return {"totals": tot, "by_type": sorted(groups.values(), key=lambda g: (g["policy_type"], g["multiplier"])),
+            "method": ("Every claim on a non-test policy (refunded policies included: a paid claim is still a cost). Amounts are "
+                       "the payout stored on the claim. Outstanding = to pay + in review (calculated amount); the in-review "
+                       "upper bound values each at the policy's largest claim.")}
+
+
+UW_SECTIONS = ["liability", "premiums", "claims"]
+
+
 def underwriting_report(conn, now, reserve=None):
-    """Owner-only underwriting & reserve report. Section 1: liability. Later sections plug in here."""
-    return {"generated_at": now, "sections": ["liability"], "liability": compute_liability(conn, now, reserve)}
+    """Owner-only Underwriting & Reserves report. Every section is a read of the database (no Torn calls, no writes) and
+    excludes owner test purchases."""
+    return {"generated_at": now, "sections": list(UW_SECTIONS), "liability": compute_liability(conn, now, reserve),
+            "premiums": uw_premiums(conn, now), "claims": uw_claims(conn, now)}
+
+
+def _uw_int_param(data, name):
+    """Optional whole-number what-if input from the JSON body or the query string. Returns (value, error)."""
+    raw = data.get(name) if isinstance(data, dict) else None
+    if raw is None:
+        raw = request.args.get(name)
+    if raw in (None, ""):
+        return None, None
+    val = to_int(raw)
+    if val is None or isinstance(raw, bool) or val < 0:
+        return None, f"{name} must be a whole number (0 or more)."
+    return val, None
+
+
+@app.route("/api/admin/underwriting", methods=["GET", "POST"])
+def admin_underwriting():
+    """Owner-only Underwriting & Reserves dashboard data. Optional what-if inputs (never stored): reserve (Xanax)."""
+    problem = require_owner()
+    if problem:
+        return problem
+    data = json_body() if request.method == "POST" else None
+    reserve, e = _uw_int_param(data, "reserve")
+    if e:
+        return err(e)
+    conn = db()
+    try:
+        return jsonify(underwriting_report(conn, int(time.time()), reserve))
+    finally:
+        conn.close()
 
 
 @app.route("/api/admin/liability", methods=["GET", "POST"])
