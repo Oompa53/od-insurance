@@ -4729,15 +4729,114 @@ def uw_od_rates(conn, now):
                        f"{UW_LOW_SAMPLE} = low sample. Risk class = Overdose X at purchase: the app stores no other risk class.")}
 
 
-UW_SECTIONS = ["liability", "premiums", "claims", "expected", "od_rates"]
+def uw_referral_obligations(conn, now):
+    """Outstanding referral obligations, from referral_reconciliation (queued payouts, accrued carry, ledger issues)
+    plus the referral cost to date (credited commissions + non-void welcome rewards)."""
+    rec = referral_reconciliation(conn, now)
+    q = rec["owed_unpaid"]["queued"]
+    comm_cost = conn.execute("SELECT COALESCE(SUM(amount_hundredths), 0) FROM referral_commissions WHERE status = 'credited'").fetchone()[0]
+    welcome_cost = conn.execute("SELECT COALESCE(SUM(amount_xanax), 0) FROM referral_rewards WHERE kind = 'welcome' AND status != 'void'").fetchone()[0]
+    carry = int(rec["owed_unpaid"]["carry_hundredths"])
+    queued = int(rec["owed_unpaid"]["queued_xanax"])
+    return {"queued_count": len(q), "queued_xanax": queued,
+            "queued_commission_xanax": sum(int(x["amount_xanax"]) for x in q if x["kind"] == "commission"),
+            "queued_welcome_xanax": sum(int(x["amount_xanax"]) for x in q if x["kind"] == "welcome"),
+            "carry_hundredths": carry, "carry": fmt_hundredths(carry),
+            "outstanding_xanax": round(queued + carry / 100, 2),
+            "marked_paid_no_transfer_count": rec["marked_paid_no_transfer"]["count"],
+            "marked_paid_no_transfer_xanax": rec["marked_paid_no_transfer"]["xanax"],
+            "issues": rec["issues"],
+            "cost_to_date_xanax": round(int(comm_cost) / 100 + int(welcome_cost), 2),
+            "commission_cost_xanax": round(int(comm_cost) / 100, 2), "welcome_cost_xanax": int(welcome_cost),
+            "method": ("Outstanding = queued payouts (commission + welcome) + accrued commission not yet a whole Xanax. Paid "
+                       "payouts are marked by hand; the app records no transfer, so they cannot be confirmed (see the "
+                       "reconciliation report).")}
 
 
-def underwriting_report(conn, now, reserve=None):
+def uw_profitability(conn, now):
+    """Realized profitability by policy type and multiplier: earned premium - paid claims - outstanding claims (to pay +
+    in review, calculated amount) - referral commissions credited on those policies. Welcome rewards are not tied to a
+    policy and are shown as one unallocated line. Loss ratio = (paid + outstanding claims) / earned premium."""
+    groups = {}
+    def g_for(r):
+        k = _uw_key(r)
+        return groups.setdefault(k, dict(_uw_group(k), policies=0, collected=0, earned=0.0, paid_claims=0,
+                                         outstanding_claims=0, commissions=0.0))
+    for r in _uw_sold_policies(conn):
+        g = g_for(r); g["policies"] += 1; g["collected"] += int(r["premium"] or 0)
+        g["earned"] += int(r["premium"] or 0) * policy_earned_fraction(r, now)
+    for c in _uw_claim_rows(conn):
+        g = g_for(c); amt = int(c["claim_payout"] or 0)
+        if c["claim_status"] == "paid":
+            g["paid_claims"] += amt
+        elif c["claim_status"] in ("pending", "needs_review"):
+            g["outstanding_claims"] += amt
+    for r in conn.execute("""SELECT p.*, rc.amount_hundredths AS rc_amt FROM referral_commissions rc JOIN policies p ON p.id = rc.policy_id
+                             WHERE rc.status = 'credited' AND p.test_mode = 0"""):
+        g_for(r)["commissions"] += int(r["rc_amt"]) / 100
+    rows = []
+    for g in sorted(groups.values(), key=lambda g: (g["policy_type"], g["multiplier"])):
+        claims = g["paid_claims"] + g["outstanding_claims"]
+        g["earned"] = round(g["earned"], 2); g["commissions"] = round(g["commissions"], 2)
+        g["profit"] = round(g["earned"] - claims - g["commissions"], 2)
+        g["loss_ratio"] = _ratio(claims, g["earned"])
+        g["combined_ratio"] = _ratio(claims + g["commissions"], g["earned"])
+        rows.append(g)
+    welcome = int(conn.execute("SELECT COALESCE(SUM(amount_xanax), 0) FROM referral_rewards WHERE kind = 'welcome' AND status != 'void'").fetchone()[0])
+    tot = {k: round(sum(g[k] for g in rows), 2) for k in ("policies", "collected", "earned", "paid_claims", "outstanding_claims", "commissions")}
+    tot["welcome_rewards"] = welcome
+    claims = tot["paid_claims"] + tot["outstanding_claims"]
+    tot["profit"] = round(tot["earned"] - claims - tot["commissions"] - welcome, 2)
+    tot["loss_ratio"] = _ratio(claims, tot["earned"])
+    tot["combined_ratio"] = _ratio(claims + tot["commissions"] + welcome, tot["earned"])
+    return {"totals": tot, "by_type": rows,
+            "method": ("Profit = earned premium - paid claims - outstanding claims (to pay + in review, calculated) - referral "
+                       "commissions credited on the policy; welcome rewards are not tied to a policy and are taken off the "
+                       "total only. Loss ratio = claims / earned premium; combined ratio adds referral costs. Excludes test "
+                       "purchases; refunded policies add no premium but their claims count.")}
+
+
+def _uw_last_xanax_price(conn):
+    r = conn.execute("""SELECT xanax_price_usd, price_recorded_at FROM claims WHERE xanax_price_usd IS NOT NULL
+                        ORDER BY COALESCE(price_recorded_at, paid_at) DESC, id DESC LIMIT 1""").fetchone()
+    return (int(r["xanax_price_usd"]), r["price_recorded_at"]) if r else (None, None)
+
+
+def uw_reserves(conn, now, liability, claims, expected, referrals, reserve=None, cash=None):
+    """Available reserves vs what is owed. The app holds no inventory or money data (it never reads the owner's items or
+    cash), so available Xanax / cash are a data gap unless the owner types what-if amounts (not stored)."""
+    max_need = round(liability["total_exposure"] + referrals["outstanding_xanax"], 2)
+    exp_need = round(claims["totals"]["to_pay_xanax"] + claims["totals"]["review_stored_xanax"]
+                     + expected["totals"]["expected_xanax"] + referrals["outstanding_xanax"], 2)
+    price, price_at = _uw_last_xanax_price(conn)
+    cash_x = round(cash / price, 2) if (cash is not None and price) else None
+    avail = None
+    if reserve is not None or cash_x is not None:
+        avail = round((reserve or 0) + (cash_x or 0), 2)
+    return {"data_available": False, "gap": "No Xanax inventory or cash balance is recorded or fetched by the app.",
+            "xanax_reserve": reserve, "cash_reserve": cash, "source": "what-if input (not stored)" if avail is not None else None,
+            "xanax_price_usd": price, "xanax_price_recorded_at": price_at, "cash_in_xanax": cash_x,
+            "available_xanax": avail, "max_need_xanax": max_need, "expected_need_xanax": exp_need,
+            "covers_max": None if avail is None else avail >= max_need,
+            "covers_expected": None if avail is None else avail >= exp_need,
+            "shortfall_max": None if avail is None else round(max(0, max_need - avail), 2),
+            "method": ("Maximum need = total liability exposure (maximum outstanding + claims to pay + in-review upper bound) + "
+                       "referral obligations. Expected need = claims to pay + in review (calculated) + expected future claims "
+                       "+ referral obligations. Cash is converted at the last Xanax price recorded on a paid claim.")}
+
+
+UW_SECTIONS = ["liability", "premiums", "claims", "expected", "od_rates", "referrals", "reserves", "profitability"]
+
+
+def underwriting_report(conn, now, reserve=None, cash=None):
     """Owner-only Underwriting & Reserves report. Every section is a read of the database (no Torn calls, no writes) and
-    excludes owner test purchases."""
-    return {"generated_at": now, "sections": list(UW_SECTIONS), "liability": compute_liability(conn, now, reserve),
-            "premiums": uw_premiums(conn, now), "claims": uw_claims(conn, now),
-            "expected": uw_expected_claims(conn, now), "od_rates": uw_od_rates(conn, now)}
+    excludes owner test purchases. `reserve` (Xanax) / `cash` ($) are optional what-if inputs, never stored."""
+    out = {"generated_at": now, "sections": list(UW_SECTIONS), "liability": compute_liability(conn, now, reserve),
+           "premiums": uw_premiums(conn, now), "claims": uw_claims(conn, now),
+           "expected": uw_expected_claims(conn, now), "od_rates": uw_od_rates(conn, now),
+           "referrals": uw_referral_obligations(conn, now), "profitability": uw_profitability(conn, now)}
+    out["reserves"] = uw_reserves(conn, now, out["liability"], out["claims"], out["expected"], out["referrals"], reserve, cash)
+    return out
 
 
 def _uw_int_param(data, name):
@@ -4755,17 +4854,18 @@ def _uw_int_param(data, name):
 
 @app.route("/api/admin/underwriting", methods=["GET", "POST"])
 def admin_underwriting():
-    """Owner-only Underwriting & Reserves dashboard data. Optional what-if inputs (never stored): reserve (Xanax)."""
+    """Owner-only Underwriting & Reserves dashboard data. Optional what-if inputs (never stored): reserve (Xanax), cash ($)."""
     problem = require_owner()
     if problem:
         return problem
     data = json_body() if request.method == "POST" else None
     reserve, e = _uw_int_param(data, "reserve")
-    if e:
-        return err(e)
+    cash, e2 = _uw_int_param(data, "cash")
+    if e or e2:
+        return err(e or e2)
     conn = db()
     try:
-        return jsonify(underwriting_report(conn, int(time.time()), reserve))
+        return jsonify(underwriting_report(conn, int(time.time()), reserve, cash))
     finally:
         conn.close()
 

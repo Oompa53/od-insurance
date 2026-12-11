@@ -948,7 +948,41 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
           </div>
         </div>
       </div>
-<!--uw-sections-->
+      <div id="uw-referrals-card" class="od-card" style="--accent:#c084fc">
+        <div class="od-card-head"><svg class="od-ico" aria-hidden="true"><use href="#od-i-users"/></svg><h3>Referral obligations</h3><span class="od-card-note">owed to referrers, not yet sent</span></div>
+        <div class="od-card-body">
+          <div id="uw-referrals" data-uw-section="referrals">
+            <div id="uw-referrals-tiles" class="od-tiles od-stat-tiles"></div>
+            <p id="uw-referrals-basis" class="od-tile-sub" style="margin-top:.6rem"></p>
+          </div>
+        </div>
+      </div>
+      <div id="uw-reserves-card" class="od-card" style="--accent:#facc15">
+        <div class="od-card-head"><svg class="od-ico" aria-hidden="true"><use href="#od-i-shield"/></svg><h3>Reserves</h3><span class="od-card-note">available vs needed</span></div>
+        <div class="od-card-body">
+          <div id="uw-reserves" data-uw-section="reserves">
+            <p id="uw-reserves-gap" class="text-amber-300" style="font-size:.85rem;margin-bottom:.6rem"></p>
+            <form id="uw-reserves-form" class="od-price-form" onsubmit="event.preventDefault(); loadUnderwriting();">
+              <span class="od-label" style="align-self:center;text-transform:none;letter-spacing:0;font-size:.78rem;font-weight:600">What-if (not saved):</span>
+              <label class="od-label">Xanax held <input id="uw-reserve-xanax" type="number" min="0" step="1" class="od-input" style="width:7rem"></label>
+              <label class="od-label">Cash $ <input id="uw-reserve-cash" type="number" min="0" step="1" class="od-input" style="width:9rem"></label>
+              <button type="submit" class="od-btn od-btn-primary">Compare</button>
+            </form>
+            <div id="uw-reserves-tiles" class="od-tiles od-stat-tiles" style="margin-top:.6rem"></div>
+            <p id="uw-reserves-basis" class="od-tile-sub" style="margin-top:.6rem"></p>
+          </div>
+        </div>
+      </div>
+      <div id="uw-profit-card" class="od-card" style="--accent:#34d399">
+        <div class="od-card-head"><svg class="od-ico" aria-hidden="true"><use href="#od-i-trend"/></svg><h3>Profitability</h3><span class="od-card-note">by policy type and multiplier</span></div>
+        <div class="od-card-body">
+          <div id="uw-profit" data-uw-section="profitability">
+            <div id="uw-profit-tiles" class="od-tiles od-stat-tiles"></div>
+            <div id="uw-profit-table" class="od-table-wrap" style="margin-top:.6rem"></div>
+            <p id="uw-profit-basis" class="od-tile-sub" style="margin-top:.6rem"></p>
+          </div>
+        </div>
+      </div>
     </div>
   </section>
 
@@ -2235,7 +2269,9 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       if (!adminToken) return;
       uwText("uw-message", "");
       try {
-        const d = await adminFetch("/api/admin/underwriting");
+        const rx = (document.getElementById("uw-reserve-xanax") || {}).value || "", rc = (document.getElementById("uw-reserve-cash") || {}).value || "";
+        const body = rx || rc ? Object.assign({}, rx ? { reserve: parseInt(rx, 10) } : {}, rc ? { cash: parseInt(rc, 10) } : {}) : null;
+        const d = body ? await adminFetch("/api/admin/underwriting", body) : await adminFetch("/api/admin/underwriting");
         if (!d || d.error || !d.liability) { uwText("uw-message", (d && d.error) || "Could not load the underwriting report."); return; }
         renderUnderwriting(d);
       } catch (e) { uwText("uw-message", "Could not reach the server."); }
@@ -2306,6 +2342,44 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       uwTable("uw-od-class", [["Drug", r => r.drug_name], ["Class", r => r.risk_class]].concat(common), O.by_risk_class, "No covered exposure yet.");
       uwTable("uw-od-type", [["Policy", r => r.name], ["Drug", r => r.drug_name]].concat(common), O.by_policy_type, "No covered exposure yet.");
       uwText("uw-odrates-basis", O.method);
+    }
+
+    function renderUwFinance(d) {
+      if (d.referrals) {
+        const R = d.referrals;
+        uwTiles("uw-referrals-tiles", [
+          ["Outstanding", uwN(R.outstanding_xanax) + " Xanax", "queued + accrued"],
+          ["Queued payouts", uwN(R.queued_xanax) + " Xanax", uwN(R.queued_count) + " payouts · " + uwN(R.queued_commission_xanax) + " commission · " + uwN(R.queued_welcome_xanax) + " welcome"],
+          ["Accrued", R.carry + " Xanax", "commission below a whole Xanax"],
+          ["Paid, unconfirmed", uwN(R.marked_paid_no_transfer_xanax) + " Xanax", uwN(R.marked_paid_no_transfer_count) + " marked paid · no transfer recorded" + ((R.issues || []).length ? " · " + R.issues.length + " ledger issues" : "")]
+        ], ["od-tone-violet", "od-tone-amber", "od-tone-sky", "od-tone-green"]);
+        uwText("uw-referrals-basis", R.method);
+      }
+      if (d.reserves) {
+        const V = d.reserves, yn = v => v === null || v === undefined ? "–" : (v ? "Yes" : "No");
+        uwText("uw-reserves-gap", V.available_xanax === null ? "Data gap: " + V.gap + " Enter what you hold to compare (not saved)." : "Using your what-if amounts (not saved). " + V.gap);
+        uwTiles("uw-reserves-tiles", [
+          ["Available", V.available_xanax === null ? "Not recorded" : uwN(V.available_xanax) + " Xanax",
+            V.cash_reserve === null ? "no cash entered" : (V.cash_in_xanax === null ? "$" + uwN(V.cash_reserve) + " (no recorded Xanax price)" : "$" + uwN(V.cash_reserve) + " = " + uwN(V.cash_in_xanax) + " Xanax at $" + uwN(V.xanax_price_usd))],
+          ["Maximum need", uwN(V.max_need_xanax) + " Xanax", "covered: " + yn(V.covers_max) + (V.shortfall_max ? " · short " + uwN(V.shortfall_max) : "")],
+          ["Expected need", uwN(V.expected_need_xanax) + " Xanax", "covered: " + yn(V.covers_expected)],
+          ["Xanax price", V.xanax_price_usd ? "$" + uwN(V.xanax_price_usd) : "Not recorded", "last price on a paid claim"]
+        ], ["od-tone-green", "od-tone-amber", "od-tone-sky", "od-tone-violet"]);
+        uwText("uw-reserves-basis", V.method);
+      }
+      if (d.profitability) {
+        const F = d.profitability, t = F.totals || {};
+        uwTiles("uw-profit-tiles", [
+          ["Profit", uwN(t.profit) + " Xanax", "after claims and referral costs"],
+          ["Earned premium", uwN(t.earned) + " Xanax", uwN(t.collected) + " collected"],
+          ["Loss ratio", uwPct(t.loss_ratio), "claims / earned premium"],
+          ["Combined ratio", uwPct(t.combined_ratio), "incl. " + uwN(t.commissions) + " commission + " + uwN(t.welcome_rewards) + " welcome"]
+        ], ["od-tone-green", "od-tone-sky", "od-tone-amber", "od-tone-violet"]);
+        uwTable("uw-profit-table", [["Policy", uwType], ["Earned", r => uwN(r.earned)], ["Paid claims", r => uwN(r.paid_claims)],
+          ["Outstanding", r => uwN(r.outstanding_claims)], ["Commission", r => uwN(r.commissions)], ["Profit", r => uwN(r.profit)],
+          ["Loss ratio", r => uwPct(r.loss_ratio)]], F.by_type, "No paid policies yet.");
+        uwText("uw-profit-basis", F.method);
+      }
     }
 
     function renderLiability(L) {
