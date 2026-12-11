@@ -250,6 +250,7 @@ CLAIM_STATUS_LABELS = {"pending": "To pay", "needs_review": "Needs review", "pai
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("od-insurance")
 app = Flask(__name__, static_folder=None)
+app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024   # t203u: request bodies are small JSON; cap at 1 MB
 _poll_lock = threading.Lock()
 _od_lock = threading.RLock()
 _od_pass_lock = threading.Lock()   # one overdose pass at a time (poller vs. "check now")
@@ -4334,11 +4335,126 @@ def require_owner():
     return None
 
 
+# ---- t203u: abuse limits ------------------------------------------------------------------------------------------
+# Every endpoint that takes a Torn API key makes Torn calls, and /api/register and /api/claim/manual also spend the
+# shared 30/minute OWNER key budget (purchase snapshot, fresh counters). Without a limit one client could exhaust that
+# budget (delaying payment and overdose detection for everyone), fill the database with pending rows, or use the
+# server as a key-checking oracle. This is a small in-memory sliding-window limiter (single worker, no dependency).
+# The limits are deliberately generous: a normal visitor makes a handful of these requests per minute (the page polls
+# history once a minute). Requests carrying a valid owner session token are never limited. RATE_LIMIT=0 disables it.
+RATE_LIMIT_ENABLED = os.environ.get("RATE_LIMIT", "1").strip() != "0"
+RATE_LIMIT_MESSAGE = "Too many requests. Please wait a minute and try again."
+# bucket -> (max requests, window seconds), counted per client IP
+RATE_LIMITS = {
+    "auth": (30, 60),        # /api/validate-key, /api/admin/login, /api/referral/me, /api/referral/dashboard
+    "player": (120, 60),     # /api/history, /api/loyalty (key verified with Torn on every call)
+    "register": (20, 60),    # /api/register
+    "claim": (20, 60),       # /api/claim/manual
+}
+# bucket -> (max, window), counted per VERIFIED player id (after the key check, before any owner-key Torn call)
+PLAYER_RATE_LIMITS = {
+    "register": (10, 600),
+    "claim": (10, 600),
+}
+RATE_LIMIT_PATHS = (
+    ("/api/validate-key", "auth"), ("/api/admin/login", "auth"),
+    ("/api/referral/me", "auth"), ("/api/referral/dashboard", "auth"),
+    ("/api/history", "player"), ("/api/loyalty", "player"),
+    ("/api/register", "register"), ("/api/claim/manual", "claim"),
+)
+
+
+class SlidingWindowLimiter:
+    """Thread-safe in-memory limiter: at most `limit` hits per `window` seconds for each key."""
+    MAX_KEYS = 20000
+
+    def __init__(self):
+        self._hits = {}
+        self._lock = threading.Lock()
+
+    def hit(self, key, limit, window, now=None):
+        """Record a hit for key if allowed. Returns 0 if allowed, else seconds until the next hit is allowed."""
+        now = time.time() if now is None else now
+        with self._lock:
+            q = self._hits.get(key)
+            if q is None:
+                if len(self._hits) >= self.MAX_KEYS:
+                    self._prune(now)
+                q = self._hits[key] = collections.deque()
+            while q and q[0] <= now - window:
+                q.popleft()
+            if len(q) >= limit:
+                return max(1, int(q[0] + window - now + 0.999))
+            q.append(now)
+            return 0
+
+    def _prune(self, now):
+        longest = max([w for _, w in RATE_LIMITS.values()] + [w for _, w in PLAYER_RATE_LIMITS.values()] + [60])
+        for k in [k for k, q in self._hits.items() if not q or q[-1] <= now - longest]:
+            del self._hits[k]
+
+    def reset(self):
+        with self._lock:
+            self._hits.clear()
+
+
+RATE_LIMITER = SlidingWindowLimiter()
+
+
+def client_ip():
+    """Best-effort client address. Behind a proxy (Railway etc.) the first X-Forwarded-For entry is the client."""
+    fwd = request.headers.get("X-Forwarded-For", "")
+    ip = fwd.split(",")[0].strip() if fwd else ""
+    return (ip or request.remote_addr or "?")[:64]
+
+
+def _too_many(retry_after):
+    resp = jsonify({"error": RATE_LIMIT_MESSAGE})
+    resp.status_code = 429
+    resp.headers["Retry-After"] = str(int(retry_after))
+    return resp
+
+
+def rate_limit_player(bucket, player_id):
+    """Per-verified-player limit. Returns a 429 response, or None if allowed."""
+    if not RATE_LIMIT_ENABLED or bucket not in PLAYER_RATE_LIMITS or player_id == OWNER_ID:
+        return None
+    limit, window = PLAYER_RATE_LIMITS[bucket]
+    wait = RATE_LIMITER.hit(("player", bucket, int(player_id)), limit, window)
+    return _too_many(wait) if wait else None
+
+
+def _has_owner_token():
+    auth = request.headers.get("Authorization", "")
+    token = auth[7:].strip() if auth.lower().startswith("bearer ") else request.headers.get("X-Admin-Token")
+    return bool(token) and verify_admin_token(token) is not None
+
+
+@app.before_request
+def _rate_limit():
+    if not RATE_LIMIT_ENABLED or request.method == "OPTIONS":
+        return None
+    path = request.path
+    bucket = next((b for prefix, b in RATE_LIMIT_PATHS if path == prefix or path.startswith(prefix + "/")), None)
+    if bucket is None or _has_owner_token():
+        return None
+    limit, window = RATE_LIMITS[bucket]
+    wait = RATE_LIMITER.hit(("ip", bucket, client_ip()), limit, window)
+    if wait:
+        log.warning("Rate limit hit: %s from %s", bucket, client_ip())
+        return _too_many(wait)
+    return None
+
+
 @app.after_request
 def cors(resp):
     resp.headers["Access-Control-Allow-Origin"] = "*"
     resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
     resp.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
+    # t203u: low-risk security headers (no CSP here: the page relies on inline scripts, GTM and the Tailwind CDN).
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
     return resp
 
 
@@ -4350,6 +4466,11 @@ def not_found(_e):
 @app.errorhandler(405)
 def bad_method(_e):
     return err("Method not allowed", 405)
+
+
+@app.errorhandler(413)
+def too_large(_e):
+    return err("Request body too large.", 413)
 
 
 @app.errorhandler(500)
@@ -5374,6 +5495,9 @@ def register():
         return err(str(e), torn_error_status(e))
     if key_player != player_id:
         return err("API key does not belong to this player.", 403)
+    limited = rate_limit_player("register", player_id)  # t203u: before the owner-key purchase snapshot
+    if limited:
+        return limited
     fac_id, fac_name = faction if faction else (None, None)
 
     now = int(time.time())
@@ -5510,6 +5634,9 @@ def manual_claim():
         player_id, _, *_ = torn_user(data.get("api_key"))
     except TornError as e:
         return err(str(e), torn_error_status(e))
+    limited = rate_limit_player("claim", player_id)  # t203u: before the owner-key counter fetch
+    if limited:
+        return limited
 
     now = int(time.time())
     conn = db()
