@@ -4565,14 +4565,70 @@ def admin_check_now():
                     "message": "Payment check done; overdose check started."})
 
 
-@app.get("/api/loyalty/<player_id>")
-def loyalty(player_id):
+# t198u: customer data endpoints (policy history, loyalty status) require authentication inside the handler.
+AUTH_REQUIRED_MESSAGE = "Authentication required. Validate your Limited API key and try again."
+AUTH_FORBIDDEN_MESSAGE = "You can only view your own policies."
+AUTH_UNAVAILABLE_MESSAGE = "Could not verify your API key right now. Please try again shortly."
+
+
+def authorize_player_request(requested_pid):
+    """Auth for customer-scoped data. Accepts either
+      - the owner's signed session token (Authorization: Bearer ... or X-Admin-Token; HMAC checked with
+        hmac.compare_digest in verify_admin_token, same as every owner route), or
+      - a Torn API key in the JSON body (`api_key`), verified server-side with torn_user (the same check as
+        /api/validate-key: Public keys refused, player id read from Torn). The key's player must be the requested
+        player, or the owner. Keys are never read from the query string, never stored and never logged.
+    `requested_pid` None = the player comes from the key alone. Returns (player_id, None) or (None, error response)."""
+    auth = request.headers.get("Authorization", "")
+    token = auth[7:].strip() if auth.lower().startswith("bearer ") else request.headers.get("X-Admin-Token")
+    if token:
+        if verify_admin_token(token) and requested_pid is not None:
+            return requested_pid, None
+        return None, err(AUTH_REQUIRED_MESSAGE, 401)
+    data = json_body() or {}
+    key = data.get("api_key")
+    if not isinstance(key, str) or not key.strip():
+        return None, err(AUTH_REQUIRED_MESSAGE, 401)
+    try:
+        key_pid, *_ = torn_user(key.strip())
+    except KeyAccessError as e:
+        if torn_error_status(e) >= 500:
+            return None, err(AUTH_UNAVAILABLE_MESSAGE, 503)
+        return None, err(AUTH_REQUIRED_MESSAGE, 401 if torn_error_status(e) < 403 else 403)
+    except TornError:
+        return None, err(AUTH_UNAVAILABLE_MESSAGE, 503)
+    if requested_pid is None or key_pid == requested_pid:
+        return key_pid, None
+    if key_pid == OWNER_ID:
+        return requested_pid, None
+    log.warning("Refused customer data request: key for player %s asked for player %s", key_pid, requested_pid)
+    return None, err(AUTH_FORBIDDEN_MESSAGE, 403)
+
+
+def _requested_player(player_id):
+    """Player id from the URL (None if the route has none). Returns (pid, error)."""
+    if player_id is None:
+        return None, None
     pid = to_int(player_id)
-    qualifying, bonus = 0, 0
-    if pid is not None:
-        conn = db()
-        qualifying, bonus = loyalty_at(conn, pid, int(time.time()))
-        conn.close()
+    if pid is None or pid <= 0:
+        return None, err("Invalid player_id.", 400)
+    return pid, None
+
+
+@app.route("/api/loyalty", methods=["POST"])
+@app.route("/api/loyalty/<player_id>", methods=["GET", "POST"])
+def loyalty(player_id=None):
+    """Body: {api_key} (the player's own key, or the owner's), or an owner session token. Loyalty status of the
+    authenticated player. 401 without credentials, 403 for another player's key."""
+    pid, problem = _requested_player(player_id)
+    if problem:
+        return problem
+    pid, problem = authorize_player_request(pid)
+    if problem:
+        return problem
+    conn = db()
+    qualifying, bonus = loyalty_at(conn, pid, int(time.time()))
+    conn.close()
     nxt = loyalty_next_tier(qualifying)
     return jsonify({"qualifying_premium_90d": qualifying, "tier": loyalty_tier_for(qualifying)[0], "bonus_xanax": bonus,
                     "next_tier": nxt[0] if nxt else None, "next_tier_needs": nxt[1] if nxt else None,
@@ -4581,12 +4637,18 @@ def loyalty(player_id):
                              [{"name": n, "min_premium": need, "bonus_xanax": b} for need, b, n in reversed(LOYALTY_TIERS)]})
 
 
-@app.get("/api/history/<player_id>")
-def history(player_id):
-    """Bare JSON array (the page uses history.length / history.map). Newest first."""
-    pid = to_int(player_id)
-    if pid is None:
-        return jsonify([])
+@app.route("/api/history", methods=["POST"])
+@app.route("/api/history/<player_id>", methods=["GET", "POST"])
+def history(player_id=None):
+    """Bare JSON array (the page uses history.length / history.map). Newest first.
+    t198u: requires the player's own Torn key in the POST body ({api_key}), the owner's key, or an owner session token.
+    401 without credentials, 403 for another player's key."""
+    pid, problem = _requested_player(player_id)
+    if problem:
+        return problem
+    pid, problem = authorize_player_request(pid)
+    if problem:
+        return problem
     conn = db()
     has_pending = conn.execute("SELECT 1 FROM policies WHERE player_id = ? AND status = 'pending' LIMIT 1",
                                (pid,)).fetchone()

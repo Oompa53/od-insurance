@@ -1517,7 +1517,14 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       if (!currentPlayerId) return;
       const el = document.getElementById("policy-history");
       try {
-        const res = await fetch(`${API_BASE}/api/history/${currentPlayerId}`);
+        // t198u: the server requires the validated key (POST body, never the URL) to return this player's policies.
+        const res = await fetch(`${API_BASE}/api/history/${currentPlayerId}`, {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ api_key: currentApiKey })
+        });
+        if (res.ok === false) {
+          el.innerHTML = `<p class="text-amber-300">Could not load your policy history. Validate your Limited API key and try again.</p>`;
+          return;
+        }
         const history = await res.json();
         if (!history || history.length === 0) {
           el.innerHTML = `<p class="text-slate-400">No policies found.</p>`;
@@ -1626,7 +1633,10 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     async function loadLoyalty() {
       if (!currentPlayerId) return;
       try {
-        const res = await fetch(`${API_BASE}/api/loyalty/${currentPlayerId}`);
+        const res = await fetch(`${API_BASE}/api/loyalty/${currentPlayerId}`, {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ api_key: currentApiKey })
+        });
+        if (res.ok === false) throw new Error("loyalty " + res.status);
         const data = await res.json();
         const earned = data.qualifying_premium_90d || 0;
         const tier = data.tier || "Base";
