@@ -721,6 +721,19 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         </form>
       </div>
     </div>
+    <div id="underwriting" class="od-card" style="--accent:#f59e0b">
+      <div class="od-card-head">
+        <svg class="od-ico" aria-hidden="true"><use href="#od-i-alert"/></svg><h3>Liability &amp; reserve</h3><span class="od-card-note">(maximum outstanding, excludes test purchases)</span>
+      </div>
+      <div class="od-card-body">
+        <div id="uw-liability" data-uw-section="liability">
+          <div id="uw-liability-tiles" class="od-tiles od-stat-tiles"></div>
+          <p id="uw-liability-reserve" class="od-tile-sub" style="margin:.6rem 0"></p>
+          <div class="od-table-wrap"><table class="od-table"><thead><tr><th>Policy</th><th>Multiplier</th><th>Policies</th><th>Possible claims</th><th>Max liability</th></tr></thead><tbody id="uw-liability-types"></tbody></table></div>
+          <p id="uw-liability-basis" class="od-tile-sub" style="margin-top:.6rem"></p>
+        </div>
+      </div>
+    </div>
     <form id="dash-filters" class="od-card" style="--accent:#a78bfa" onsubmit="applyDashFilters(event)">
       <div class="od-card-head"><svg class="od-ico" aria-hidden="true"><use href="#od-i-filter"/></svg><h3>Filters</h3><span class="od-card-note">apply to claims, policies and reports</span></div>
       <div class="od-filter-grid">
@@ -2112,6 +2125,57 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       });
     }
 
+    // Liability & reserve (t198u): section 1 of the owner underwriting report (/api/admin/liability, owner auth). textContent only.
+    async function loadLiability() {
+      if (!adminToken) return;
+      try {
+        const d = await adminFetch("/api/admin/liability");
+        if (d && d.liability) renderLiability(d.liability);
+      } catch (e) { /* the rest of the dashboard still works */ }
+    }
+
+    function renderLiability(L) {
+      const box = document.getElementById("uw-liability-tiles");
+      if (!box || !L) return;
+      const n = v => Number(v || 0).toLocaleString("en-US");
+      const t = L.totals || {}, o = L.claims_owed || {};
+      const tiles = [
+        ["Max outstanding liability", n(t.max_outstanding_liability) + " Xanax", n(t.possible_claims) + " possible claims on " + n(t.policies) + " policies"],
+        ["Claims to pay", n(o.to_pay_xanax) + " Xanax", n(o.to_pay_count) + " claim" + (o.to_pay_count === 1 ? "" : "s") + " waiting to be paid"],
+        ["Claims in review", "up to " + n(o.review_upper_xanax) + " Xanax", n(o.review_count) + " claim" + (o.review_count === 1 ? "" : "s") + " · " + n(o.review_stored_xanax) + " Xanax calculated"],
+        ["Total exposure", n(L.total_exposure) + " Xanax", n(t.covered_now) + " covered now · " + n(t.in_claim_window) + " in 24h claim window"]
+      ];
+      const tones = ["od-tone-amber", "od-tone-violet", "od-tone-sky", "od-tone-green"];
+      box.textContent = "";
+      tiles.forEach(([label, value, sub], i) => {
+        const el = document.createElement("div");
+        el.className = "od-tile " + tones[i % tones.length];
+        const a = document.createElement("p"); a.className = "od-tile-label"; a.textContent = label;
+        const b = document.createElement("p"); b.className = "od-tile-num"; b.textContent = value;
+        const c = document.createElement("p"); c.className = "od-tile-sub"; c.textContent = sub;
+        el.append(a, b, c);
+        box.appendChild(el);
+      });
+      const r = L.reserve || {};
+      document.getElementById("uw-liability-reserve").textContent = r.configured
+        ? "Reserve " + n(r.xanax) + " Xanax: " + (r.covers ? "covers the total exposure." : "short by " + n(r.shortfall) + " Xanax.")
+        : "No reserve setting is configured; compare the total exposure with the Xanax you hold.";
+      const body = document.getElementById("uw-liability-types");
+      body.textContent = "";
+      (L.by_type || []).forEach(g => {
+        const tr = document.createElement("tr");
+        [g.name, g.multiplier + "x", n(g.policies), n(g.possible_claims), n(g.liability) + " Xanax"].forEach(v => {
+          const td = document.createElement("td"); td.textContent = v; tr.appendChild(td);
+        });
+        body.appendChild(tr);
+      });
+      if (!(L.by_type || []).length) {
+        const tr = document.createElement("tr"); const td = document.createElement("td");
+        td.colSpan = 5; td.textContent = "No active paid policies can produce a claim right now."; tr.appendChild(td); body.appendChild(tr);
+      }
+      document.getElementById("uw-liability-basis").textContent = L.basis || "";
+    }
+
     async function setClaimPrice(ev) {
       if (ev && ev.preventDefault) ev.preventDefault();
       const id = parseInt(document.getElementById("stat-price-claim").value, 10);
@@ -2123,6 +2187,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     function renderDashboard(d) {
       const s = d.summary || {};
       if (typeof renderOwnerStats === "function") renderOwnerStats(d.stats);
+      if (typeof loadLiability === "function") loadLiability();
       // t169u: big number, small label, an icon and an accent colour per tile; a zero value is dimmed.
       const tile = (label, value, sub, icon, tone) => `<div class="od-tile od-tone-${tone}" data-zero="${Number(value) === 0}"><p class="od-tile-label"><svg class="od-ico" aria-hidden="true"><use href="#od-i-${icon}"/></svg>${label}</p><p class="od-tile-num">${esc(value)}</p>${sub ? `<p class="od-tile-sub">${esc(sub)}</p>` : `<p class="od-tile-sub">&nbsp;</p>`}</div>`;
       document.getElementById("dash-summary").innerHTML = [

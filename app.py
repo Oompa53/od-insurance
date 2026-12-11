@@ -4375,6 +4375,121 @@ def _admin_action(fn, *args):
     return (jsonify({"success": True, "message": msg}) if ok else err(msg, 409 if "not found" not in msg.lower() else 404))
 
 
+# ---- Underwriting / reserve (t198u) -------------------------------------------------------------------------------
+# compute_liability() is section 1 of the owner-only underwriting & reserve report. It is a pure read of the database
+# (no Torn calls, no writes) so later sections (premiums earned, expected claims, referral obligations, OD rates,
+# profitability) can be added next to it in underwriting_report() without changing it.
+LIABILITY_TOP_POLICIES = 25
+
+
+def policy_max_claim_payout(conn, policy, now):
+    """Largest single claim a policy row can still pay, from its own stored terms: per-row payout_version / tier_ladder
+    (top tier), multiplier, the Overdose X flag stored at purchase, Happy Jump Ecstasy, and the loyalty bonus as of now.
+    Returns (xanax, drug, tier)."""
+    ptype = policy["policy_type"]
+    tiers = tier_ladder_for(policy) if ptype in PAYOUT_TIERS else None
+    best = (0, None, None)
+    for drug in sorted(POLICY_DRUGS.get(ptype, ())):
+        tier = len(tiers) if tiers else None
+        total, _ = calc_payout(conn, policy, drug, now, tier=tier)
+        if total > best[0]:
+            best = (int(total), drug, tier)
+    return best
+
+
+def compute_liability(conn, now, reserve=None):
+    """Maximum outstanding liability (Xanax) across paid, non-test, active policies that can still produce a claim
+    (covered now, or ended less than CLAIM_GRACE ago with claims left), plus claims already filed and not yet paid.
+    Per policy: possible claims = max_claims - claims_used (filed claims already count as used; denied ones are given
+    back), limited by the Xanax doses left under a dose cap while coverage runs; each possible claim is valued at the
+    policy's largest single payout (policy_max_claim_payout). This is an upper bound, not an expected cost."""
+    rows = conn.execute("""SELECT * FROM policies WHERE status = 'active' AND paid_at IS NOT NULL AND test_mode = 0
+                           AND claims_used < max_claims AND end_time IS NOT NULL AND end_time + ? > ?
+                           ORDER BY id""", (CLAIM_GRACE, now)).fetchall()
+    pols, by_type = [], {}
+    tot = {"policies": 0, "covered_now": 0, "in_claim_window": 0, "remaining_claims": 0, "possible_claims": 0,
+           "max_outstanding_liability": 0, "covered_now_liability": 0, "claim_window_liability": 0}
+    for r in rows:
+        remaining = int(r["max_claims"]) - int(r["claims_used"])
+        covered = int(r["end_time"]) > now
+        cap, used, left = dose_info(r)
+        possible = remaining
+        if covered and left is not None and _policy_field(r, "end_reason") != "dose_cap":
+            possible = max(0, min(remaining, left))
+        per, drug, tier = policy_max_claim_payout(conn, r, now)
+        exposure = possible * per
+        mult = _policy_field(r, "multiplier") or policy_multiplier(r["policy_type"], r["premium"]) or 1
+        tot["policies"] += 1
+        tot["covered_now" if covered else "in_claim_window"] += 1
+        tot["remaining_claims"] += remaining
+        tot["possible_claims"] += possible
+        tot["max_outstanding_liability"] += exposure
+        tot["covered_now_liability" if covered else "claim_window_liability"] += exposure
+        key = (r["policy_type"], int(mult))
+        g = by_type.setdefault(key, {"policy_type": r["policy_type"], "name": policy_display_name(r["policy_type"]),
+                                     "multiplier": int(mult), "policies": 0, "possible_claims": 0, "liability": 0})
+        g["policies"] += 1; g["possible_claims"] += possible; g["liability"] += exposure
+        pols.append({"policy_id": r["id"], "player_id": r["player_id"], "player_name": r["player_name"],
+                     "policy_type": r["policy_type"], "name": policy_display_name(r["policy_type"]),
+                     "multiplier": int(mult), "overdose_x": bool(r["has_overdose_x"]),
+                     "payout_version": _policy_field(r, "payout_version"), "tier_ladder": _policy_field(r, "tier_ladder"),
+                     "claims_left": remaining, "dose_cap": cap, "doses_used": used, "doses_left": left,
+                     "possible_claims": possible, "max_claim_payout": per, "max_claim_drug": drug, "max_claim_tier": tier,
+                     "liability": exposure, "covered_now": covered, "end_time": r["end_time"]})
+    claims = conn.execute("""SELECT c.status, c.payout, p.* FROM claims c JOIN policies p ON p.id = c.policy_id
+                             WHERE c.status IN ('pending', 'needs_review') AND p.test_mode = 0""").fetchall()
+    owed = {"to_pay_count": 0, "to_pay_xanax": 0, "review_count": 0, "review_stored_xanax": 0, "review_upper_xanax": 0}
+    for c in claims:
+        stored = int(c["payout"] or 0)
+        if c["status"] == "pending":
+            owed["to_pay_count"] += 1; owed["to_pay_xanax"] += stored
+        else:  # needs review: stored payout may be 0 (e.g. tier unknown); the upper bound is the policy's largest claim
+            owed["review_count"] += 1; owed["review_stored_xanax"] += stored
+            owed["review_upper_xanax"] += max(stored, policy_max_claim_payout(conn, c, now)[0])
+    total = tot["max_outstanding_liability"] + owed["to_pay_xanax"] + owed["review_upper_xanax"]
+    res = {"configured": False, "source": None, "xanax": None, "covers": None, "shortfall": None, "ratio": None}
+    if reserve is not None:
+        res.update({"configured": True, "source": "request", "xanax": int(reserve),
+                    "covers": int(reserve) >= total, "shortfall": max(0, total - int(reserve)),
+                    "ratio": round(int(reserve) / total, 3) if total else None})
+    pols.sort(key=lambda x: (-x["liability"], x["policy_id"]))
+    return {"generated_at": now, "unit": "xanax", "totals": tot, "claims_owed": owed,
+            "total_exposure": total, "reserve": res,
+            "by_type": sorted(by_type.values(), key=lambda g: (-g["liability"], g["policy_type"], g["multiplier"])),
+            "top_policies": pols[:LIABILITY_TOP_POLICIES], "policy_count": len(pols),
+            "basis": ("Upper bound: every claim left is valued at the policy's largest payout under its own stored terms "
+                      "(payout version, tier ladder top tier, multiplier, Overdose X at purchase, loyalty bonus now). "
+                      "Excludes test purchases. Claims already filed count once, under claims owed.")}
+
+
+def underwriting_report(conn, now, reserve=None):
+    """Owner-only underwriting & reserve report. Section 1: liability. Later sections plug in here."""
+    return {"generated_at": now, "sections": ["liability"], "liability": compute_liability(conn, now, reserve)}
+
+
+@app.route("/api/admin/liability", methods=["GET", "POST"])
+def admin_liability():
+    """Owner-only maximum outstanding liability. Optional what-if reserve (whole Xanax, not stored): ?reserve=N or
+    {"reserve": N}. No reserve setting is stored by the app."""
+    problem = require_owner()
+    if problem:
+        return problem
+    data = json_body() if request.method == "POST" else None
+    raw = (data or {}).get("reserve") if isinstance(data, dict) else None
+    if raw is None:
+        raw = request.args.get("reserve")
+    reserve = None
+    if raw not in (None, ""):
+        reserve = to_int(raw)
+        if reserve is None or isinstance(raw, bool) or reserve < 0:
+            return err("reserve must be a whole number of Xanax (0 or more).")
+    conn = db()
+    try:
+        return jsonify(underwriting_report(conn, int(time.time()), reserve))
+    finally:
+        conn.close()
+
+
 @app.route("/api/admin/dashboard", methods=["GET", "POST"])
 def admin_dashboard():
     problem = require_owner()
