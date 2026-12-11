@@ -475,6 +475,7 @@ def init_db():
         init_referral_schema(conn)
         ensure_snapshot_guards(conn)
         expire_due_policies(conn, int(time.time()))   # t202u: persist anything that lapsed while the app was down
+        expire_unpaid(conn, int(time.time()))        # t204u: sunset registrations left unpaid for 24h while down
         conn.execute("ANALYZE")
     conn.close()
 
@@ -736,15 +737,32 @@ def ensure_policies_expired(now=None):
                                AND end_time <= ? LIMIT 1""", (now,)).fetchone():
                 with conn:
                     expire_due_policies(conn, now)
+            if conn.execute("""SELECT 1 FROM policies WHERE status = 'pending' AND paid_at IS NULL AND created_at <= ?
+                               LIMIT 1""", (now - PENDING_TTL,)).fetchone():   # t204u
+                with conn:
+                    expire_unpaid(conn, now)
         finally:
             conn.close()
     except Exception:
         log.exception("Policy expiry check failed")
 
 
+# t204u: sunset of never-paid policies.
+# A registration stays 'pending' for PENDING_TTL (24h). Once created_at + 24h has passed it is persisted as 'unpaid'
+# (label "Unpaid"), which is its terminal status: the policy was never paid, so it is NOT the paid 'expired' state
+# (paid 'expired' counts like 'active' for loyalty, referrals, financials and liability). 'unpaid' rows have
+# paid_at NULL and are kept, never deleted. They are left out of the customer history, the owner pending list and
+# the default owner Policies list (the existing "Unpaid" policy-status filter still lists them). A payment sent more
+# than 24h after registering never matches an 'unpaid' row (the match window is the same 24h), so it is recorded as an
+# unmatched payment for owner review; the owner's CLI `confirm` can still activate an 'unpaid' row deliberately.
 def expire_unpaid(conn, now):
-    conn.execute("UPDATE policies SET status = 'unpaid' WHERE status = 'pending' AND created_at <= ?",
-                 (now - PENDING_TTL,))
+    """Sunset pending registrations older than 24h as 'unpaid'. Idempotent. Returns the ids that were sunset."""
+    ids = [r["id"] for r in conn.execute(
+        "SELECT id FROM policies WHERE status = 'pending' AND paid_at IS NULL AND created_at <= ?", (now - PENDING_TTL,))]
+    if ids:
+        conn.execute(f"UPDATE policies SET status = 'unpaid' WHERE status = 'pending' AND id IN ({','.join('?' * len(ids))})", ids)
+        log.info("Sunset %d unpaid polic%s older than 24h", len(ids), "y" if len(ids) == 1 else "ies")
+    return ids
 
 
 # ----------------------------------------------------------------------------- loyalty and payouts
@@ -2339,7 +2357,7 @@ def poll_once(blocking=True, overdoses=True):
                 except TornError as e:
                     log.warning("Payment check failed: %s", e)
             with conn:
-                expire_unpaid(conn, now)
+                expire_unpaid(conn, now)         # t204u: sunset pending registrations older than 24h
                 expire_due_policies(conn, now)   # t202u: before the referral sweep and the overdose checks
             try:
                 with conn:
@@ -2763,6 +2781,9 @@ def policy_dict(r, now=None):
     st = r["status"]
     if st == "active" and r["end_time"] and r["end_time"] <= (now if now is not None else int(time.time())):
         st = "expired"   # t202u: never show a lapsed policy as active, even before expire_due_policies has persisted it
+    elif st == "pending" and r["paid_at"] is None and \
+            (now if now is not None else int(time.time())) >= r["created_at"] + PENDING_TTL:
+        st = "unpaid"    # t204u: never show a registration unpaid for 24h as pending, even before it is persisted
     return {
         "id": r["id"], "player_id": r["player_id"], "player_name": r["player_name"],
         "profile_url": _profile(r["player_id"]), "policy_type": r["policy_type"],
@@ -2791,6 +2812,9 @@ def _dose_fields(r, now):
 def query_policies(conn, now, flt):
     params = []
     where = _policy_where(flt, params)
+    if not flt.get("policy_status"):   # t204u: sunset (unpaid) registrations only show under the "Unpaid" filter
+        where += " AND p.status != 'unpaid' AND NOT (p.status = 'pending' AND p.paid_at IS NULL AND p.created_at <= ?)"
+        params.append(now - PENDING_TTL)
     total = conn.execute(f"SELECT COUNT(*) FROM policies p WHERE {where}", params).fetchone()[0]
     limit, offset = _page(flt)
     rows = conn.execute(
@@ -5378,6 +5402,10 @@ def history(player_id=None):
     conn.close()
     out = []
     for r in rows:
+        # t204u: registrations that were never paid and are older than 24h are hidden from the customer's history
+        if r["paid_at"] is None and (r["status"] == "unpaid" or
+                                     (r["status"] == "pending" and now >= r["created_at"] + PENDING_TTL)):
+            continue
         st = status_of(r, now)
         out.append({
             "id": r["id"], "policy_type": r["policy_type"], "message": r["message"],
