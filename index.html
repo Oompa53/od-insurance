@@ -924,6 +924,30 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
           </div>
         </div>
       </div>
+      <div id="uw-expected-card" class="od-card" style="--accent:#f472b6">
+        <div class="od-card-head"><svg class="od-ico" aria-hidden="true"><use href="#od-i-trend"/></svg><h3>Expected future claims</h3><span class="od-card-note">estimate from claim history</span></div>
+        <div class="od-card-body">
+          <div id="uw-expected" data-uw-section="expected">
+            <div id="uw-expected-tiles" class="od-tiles od-stat-tiles"></div>
+            <div id="uw-expected-table" class="od-table-wrap" style="margin-top:.6rem"></div>
+            <p id="uw-expected-basis" class="od-tile-sub" style="margin-top:.6rem"></p>
+          </div>
+        </div>
+      </div>
+      <div id="uw-odrates-card" class="od-card" style="--accent:#fb7185">
+        <div class="od-card-head"><svg class="od-ico" aria-hidden="true"><use href="#od-i-pill"/></svg><h3>Overdose rates</h3><span class="od-card-note">during coverage, per 100 covered days</span></div>
+        <div class="od-card-body">
+          <div id="uw-odrates" data-uw-section="od_rates">
+            <p class="od-group-label">By drug</p>
+            <div id="uw-od-drug" class="od-table-wrap"></div>
+            <p class="od-group-label" style="margin-top:.8rem">By risk class (Overdose X at purchase)</p>
+            <div id="uw-od-class" class="od-table-wrap"></div>
+            <p class="od-group-label" style="margin-top:.8rem">By policy type</p>
+            <div id="uw-od-type" class="od-table-wrap"></div>
+            <p id="uw-odrates-basis" class="od-tile-sub" style="margin-top:.6rem"></p>
+          </div>
+        </div>
+      </div>
 <!--uw-sections-->
     </div>
   </section>
@@ -2251,6 +2275,37 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         ["To pay", r => uwN(r.to_pay_count) + " · " + uwN(r.to_pay_xanax)], ["In review", r => uwN(r.review_count) + " · " + uwN(r.review_stored_xanax)],
         ["Outstanding", r => uwN(r.outstanding_xanax)]], C.by_type, "No claims yet.");
       uwText("uw-claims-basis", C.method);
+    }
+
+    const uwSample = v => v === "ok" ? "ok" : (v === "low sample" ? "Low sample" : "Insufficient data");
+    function renderUwMore(d) {
+      if (d.expected) renderUwExpected(d.expected);
+      if (d.od_rates) renderUwOdRates(d.od_rates);
+      if (typeof renderUwFinance === "function") renderUwFinance(d);
+    }
+
+    function renderUwExpected(E) {
+      const t = E.totals || {};
+      uwTiles("uw-expected-tiles", [
+        ["Expected claims", uwN(t.expected_claims), "on " + uwN(t.in_force_policies) + " in-force policies"],
+        ["Expected cost", uwN(t.expected_xanax) + " Xanax", "estimate, not a maximum"],
+        ["Insufficient data", uwN(t.insufficient_policies) + " policies", "not estimated · max " + uwN(t.insufficient_max_liability) + " Xanax"]
+      ], ["od-tone-violet", "od-tone-amber", "od-tone-sky"]);
+      uwTable("uw-expected-table", [["Policy", r => r.name || r.policy_type], ["Completed", r => uwN(r.completed_policies)],
+        ["Claims / policy", r => r.frequency === null ? "–" : uwN(r.frequency)], ["Sample", r => uwSample(r.sample)],
+        ["In force", r => uwN(r.in_force_policies)],
+        ["Expected claims", r => r.expected_claims === null ? "Insufficient data" : uwN(r.expected_claims)],
+        ["Expected Xanax", r => r.expected_xanax === null ? "Insufficient data" : uwN(r.expected_xanax)]], E.by_type, "No in-force policies.");
+      uwText("uw-expected-basis", E.method);
+    }
+
+    function renderUwOdRates(O) {
+      const rate = r => r.per_100_days === null ? "–" : uwN(r.per_100_days);
+      const common = [["Covered days", r => uwN(r.covered_days)], ["Overdoses", r => uwN(r.overdoses)], ["Per 100 days", rate], ["Sample", r => uwSample(r.sample)]];
+      uwTable("uw-od-drug", [["Drug", r => r.drug_name]].concat(common), O.by_drug, "No covered exposure yet.");
+      uwTable("uw-od-class", [["Drug", r => r.drug_name], ["Class", r => r.risk_class]].concat(common), O.by_risk_class, "No covered exposure yet.");
+      uwTable("uw-od-type", [["Policy", r => r.name], ["Drug", r => r.drug_name]].concat(common), O.by_policy_type, "No covered exposure yet.");
+      uwText("uw-odrates-basis", O.method);
     }
 
     function renderLiability(L) {

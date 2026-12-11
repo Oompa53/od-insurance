@@ -4586,14 +4586,158 @@ def uw_claims(conn, now):
                        "upper bound values each at the policy's largest claim.")}
 
 
-UW_SECTIONS = ["liability", "premiums", "claims"]
+UW_MIN_SAMPLE = 5        # fewer completed policies (or overdoses) than this: "insufficient data", no estimate
+UW_LOW_SAMPLE = 30       # fewer than this: estimate shown, labelled "low sample"
+
+
+def _uw_sample(n):
+    return "insufficient data" if n < UW_MIN_SAMPLE else ("low sample" if n < UW_LOW_SAMPLE else "ok")
+
+
+def _uw_severity(conn, r, now, hist_per1x):
+    """Expected Xanax for one future claim on policy row r. Fixed-payout types: calc_payout under the row's own terms
+    (payout version, multiplier, ODX flag, loyalty now) for its main covered drug (Xanax when covered). Tiered types:
+    the historical average claim per 1x for that type (paid / to-pay claims) times the row's multiplier, else the mean of
+    the row's ladder (Standard or ODX column) times the multiplier."""
+    ptype = r["policy_type"]
+    mult = int(_policy_mult(r) or 1)
+    if ptype in PAYOUT_TIERS:
+        if hist_per1x is not None:
+            return hist_per1x * mult, "historical average per 1x"
+        lad = tier_ladder_for(r)
+        col = 1 if _policy_field(r, "has_overdose_x", 0) else 0
+        return sum(t[col] for t in lad) / len(lad) * mult, "ladder average"
+    drugs = POLICY_DRUGS.get(ptype, {"xanax"})
+    drug = "xanax" if "xanax" in drugs else sorted(drugs)[0]
+    return float(calc_payout(conn, r, drug, now)[0]), "policy terms"
+
+
+def uw_expected_claims(conn, now):
+    """Expected future claims on in-force policies. Frequency per policy type = non-denied claims / completed policies
+    (coverage over and the 24h claim window closed, or every claim used, or replaced). Each in-force policy expects
+    min(claims left, frequency x share of coverage still to run) claims, each valued by _uw_severity."""
+    pols = _uw_sold_policies(conn)
+    live = collections.defaultdict(list)
+    for c in _uw_claim_rows(conn):
+        if c["claim_status"] != "rejected":
+            live[c["id"]].append(c)
+    hist = {}
+    for r in pols:
+        h = hist.setdefault(r["policy_type"], {"completed": 0, "claims": 0, "sev_sum": 0.0, "sev_n": 0})
+        done = (r["status"] == "replaced" or int(r["claims_used"] or 0) >= int(r["max_claims"] or 0)
+                or (r["end_time"] and r["end_time"] + CLAIM_GRACE <= now))
+        if done:
+            h["completed"] += 1
+            h["claims"] += len(live.get(r["id"], []))
+        for c in live.get(r["id"], []):
+            if c["claim_status"] in ("paid", "pending") and c["claim_payout"]:
+                h["sev_sum"] += int(c["claim_payout"]) / max(1, int(_policy_mult(r) or 1)); h["sev_n"] += 1
+    rows, tot = {}, {"in_force_policies": 0, "expected_claims": 0.0, "expected_xanax": 0.0,
+                     "insufficient_policies": 0, "insufficient_max_liability": 0}
+    for r in pols:
+        f = policy_earned_fraction(r, now)
+        if f >= 1.0:
+            continue
+        t = r["policy_type"]; h = hist.get(t, {"completed": 0, "claims": 0, "sev_sum": 0.0, "sev_n": 0})
+        sample = _uw_sample(h["completed"])
+        g = rows.setdefault(t, {"policy_type": t, "name": policy_display_name(t), "completed_policies": h["completed"],
+                                "historical_claims": h["claims"],
+                                "frequency": round(h["claims"] / h["completed"], 4) if h["completed"] else None,
+                                "sample": sample, "in_force_policies": 0, "expected_claims": None, "expected_xanax": None,
+                                "severity_basis": None})
+        g["in_force_policies"] += 1; tot["in_force_policies"] += 1
+        left = max(0, int(r["max_claims"]) - int(r["claims_used"]))
+        if sample == "insufficient data":
+            tot["insufficient_policies"] += 1
+            tot["insufficient_max_liability"] += left * policy_max_claim_payout(conn, r, now)[0]
+            continue
+        exp_n = min(left, h["claims"] / h["completed"] * (1.0 - f))
+        sev, basis = _uw_severity(conn, r, now, (h["sev_sum"] / h["sev_n"]) if h["sev_n"] else None)
+        g["expected_claims"] = round((g["expected_claims"] or 0) + exp_n, 4)
+        g["expected_xanax"] = round((g["expected_xanax"] or 0) + exp_n * sev, 2)
+        g["severity_basis"] = basis
+        tot["expected_claims"] += exp_n; tot["expected_xanax"] += exp_n * sev
+    tot["expected_claims"] = round(tot["expected_claims"], 4); tot["expected_xanax"] = round(tot["expected_xanax"], 2)
+    return {"totals": tot, "by_type": sorted(rows.values(), key=lambda g: g["policy_type"]),
+            "thresholds": {"insufficient_below": UW_MIN_SAMPLE, "low_sample_below": UW_LOW_SAMPLE},
+            "method": (f"Claim frequency per policy type = non-denied claims / completed policies. Each in-force policy expects "
+                       f"min(claims left, frequency x share of coverage left) claims, valued under its own terms (tiered types: "
+                       f"historical average claim per 1x, else ladder average, x multiplier). Fewer than {UW_MIN_SAMPLE} completed "
+                       f"policies = insufficient data (no estimate; their maximum liability is shown instead); fewer than "
+                       f"{UW_LOW_SAMPLE} = low sample.")}
+
+
+def _merge_intervals(iv):
+    out = []
+    for a, b in sorted(iv):
+        if out and a <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return out
+
+
+def uw_od_rates(conn, now):
+    """Overdose rates during coverage. Exposure = covered days per drug (union of each player's coverage periods of sold,
+    non-test policies covering that drug, up to now). An overdose counts for drug d when its detection window ends inside
+    such a period. The app has no risk classes; the closest existing dimension is the Overdose X flag recorded at purchase
+    (ODX vs Standard), plus the policy type."""
+    pols = _uw_sold_policies(conn)
+    iv = {"drug": collections.defaultdict(list), "class": collections.defaultdict(list), "type": collections.defaultdict(list)}
+    for r in pols:
+        a, b = r["paid_at"], min(int(r["end_time"] or 0), now)
+        if not a or b <= a:
+            continue
+        odx = "Overdose X" if _policy_field(r, "has_overdose_x", 0) else "Standard"
+        for d in POLICY_DRUGS.get(r["policy_type"], ()):
+            iv["drug"][(r["player_id"], d)].append((a, b))
+            iv["class"][(r["player_id"], d, odx)].append((a, b))
+            iv["type"][(r["player_id"], r["policy_type"], d)].append((a, b))
+    merged = {k: {kk: _merge_intervals(v) for kk, v in m.items()} for k, m in iv.items()}
+    ods = conn.execute("SELECT player_id, drug, window_end FROM overdoses WHERE drug IS NOT NULL").fetchall()
+    def inside(ivs, t):
+        return any(a <= t <= b for a, b in ivs)
+    def table(kind, keyf, labelf):
+        agg = {}
+        for k, ivs in merged[kind].items():
+            g = agg.setdefault(keyf(k), {"exposure_seconds": 0, "overdoses": 0})
+            g["exposure_seconds"] += sum(b - a for a, b in ivs)
+        by_player = collections.defaultdict(list)
+        for k, ivs in merged[kind].items():
+            by_player[k[0]].append((k, ivs))
+        for o in ods:
+            for k, ivs in by_player.get(o["player_id"], ()):
+                if k[-1 if kind != "class" else 1] == o["drug"] and inside(ivs, o["window_end"]):
+                    agg[keyf(k)]["overdoses"] += 1
+        rows = []
+        for key, g in sorted(agg.items()):
+            days = g["exposure_seconds"] / 86400
+            rows.append(dict(labelf(key), covered_days=round(days, 2), overdoses=g["overdoses"],
+                             per_100_days=round(100 * g["overdoses"] / days, 2) if days > 0 else None,
+                             sample=_uw_sample(g["overdoses"]) if days >= 1 else "insufficient data"))
+        return rows
+    dn = lambda d: DRUG_DISPLAY.get(d, d.title())
+    by_drug = table("drug", lambda k: k[1], lambda d: {"drug": d, "drug_name": dn(d)})
+    by_class = table("class", lambda k: (k[1], k[2]), lambda k: {"drug": k[0], "drug_name": dn(k[0]), "risk_class": k[1]})
+    by_type = table("type", lambda k: (k[1], k[2]), lambda k: {"policy_type": k[0], "name": policy_display_name(k[0]),
+                                                              "drug": k[1], "drug_name": dn(k[1])})
+    return {"by_drug": by_drug, "by_risk_class": by_class, "by_policy_type": by_type,
+            "risk_classes": None, "risk_class_basis": "Overdose X flag at purchase (the app has no risk classes)",
+            "method": ("Overdoses per 100 covered days. Covered days = union of each player's coverage periods per drug "
+                       "(sold, non-test policies, up to now). An overdose counts when its detection window ends in a covered "
+                       f"period for that drug. Fewer than {UW_MIN_SAMPLE} overdoses = insufficient data; fewer than "
+                       f"{UW_LOW_SAMPLE} = low sample. Risk class = Overdose X at purchase: the app stores no other risk class.")}
+
+
+UW_SECTIONS = ["liability", "premiums", "claims", "expected", "od_rates"]
 
 
 def underwriting_report(conn, now, reserve=None):
     """Owner-only Underwriting & Reserves report. Every section is a read of the database (no Torn calls, no writes) and
     excludes owner test purchases."""
     return {"generated_at": now, "sections": list(UW_SECTIONS), "liability": compute_liability(conn, now, reserve),
-            "premiums": uw_premiums(conn, now), "claims": uw_claims(conn, now)}
+            "premiums": uw_premiums(conn, now), "claims": uw_claims(conn, now),
+            "expected": uw_expected_claims(conn, now), "od_rates": uw_od_rates(conn, now)}
 
 
 def _uw_int_param(data, name):
