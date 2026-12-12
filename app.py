@@ -447,7 +447,11 @@ def init_db():
             ("tier_ladder", "INTEGER"),
             # Per-row payout version for types in PAYOUT_VERSIONS (Weekly Premium 1 = 30/35, 2 = 31/37; t214u: Single Xanax, Single
             # Ecstasy, Monthly and the Full Happy Jump Ecstasy overdose, 1 = old rates, 2 = new). NULL = older row, read as 1.
-            ("payout_version", "INTEGER")])
+            ("payout_version", "INTEGER"),
+            # t222u: Overdose X source. has_overdose_x stays the EFFECTIVE flag (detected OR declared) that every payout, liability and
+            # report path already reads. odx_declared = 1 when the buyer ticked "I have Overdose X" (only possible when the key could not
+            # show perks); odx_source = 'detected' | 'declared' | 'none'. NULL = row from before t222u (read as detected / none from has_overdose_x).
+            ("odx_declared", "INTEGER NOT NULL DEFAULT 0"), ("odx_source", "TEXT")])
         _add_columns(conn, "claims", [
             ("source", "TEXT"), ("drug", "TEXT"), ("od_count", "INTEGER"), ("window_start", "INTEGER"),
             ("od_time", "INTEGER"), ("payout", "INTEGER"), ("payout_json", "TEXT"), ("note", "TEXT"),
@@ -488,6 +492,7 @@ def init_db():
         backfill_tier_ladders(conn)
         backfill_payout_versions(conn)
         backfill_payout_versions_t214u(conn)
+        backfill_odx_source(conn)
         init_referral_schema(conn)
         ensure_snapshot_guards(conn)
         expire_due_policies(conn, int(time.time()))   # t202u: persist anything that lapsed while the app was down
@@ -603,6 +608,29 @@ def backfill_payout_versions_t214u(conn):
         conn.execute("UPDATE policies SET payout_version = 1 WHERE policy_type = ? AND payout_version IS NULL", (ptype,))
     conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('payout_version_backfill_t214u_done', ?)",
                  (str(int(time.time())),))
+
+
+def backfill_odx_source(conn):
+    """One-time (settings flag, t222u): every policy that exists before self-declared Overdose X was possible got its flag from
+    the key's perks, so rows with has_overdose_x = 1 are 'detected' and the rest 'none'. Behaviour does not change (the flag
+    itself is untouched); this only fills the new column so owner views can show the source."""
+    if get_setting(conn, "odx_source_backfill_done"):
+        return
+    conn.execute("UPDATE policies SET odx_source = CASE WHEN has_overdose_x = 1 THEN 'detected' ELSE 'none' END WHERE odx_source IS NULL")
+    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('odx_source_backfill_done', ?)", (str(int(time.time())),))
+
+
+def policy_odx_source(policy):
+    """'detected' | 'declared' | 'none' for a policy row (rows from before t222u have no stored source)."""
+    v = _policy_field(policy, "odx_source")
+    if v in ("detected", "declared", "none"):
+        return v
+    return "detected" if _policy_field(policy, "has_overdose_x", 0) else "none"
+
+
+ODX_SOURCE_LABELS = {"detected": "detected from the player's key at purchase",
+                     "declared": "self-declared by the player at purchase (not verified)",
+                     "none": "not detected at purchase"}
 
 
 def backfill_tier_ladders(conn):
@@ -1002,7 +1030,9 @@ def calc_payout(conn, policy, drug, at, odx=None, tier=None):
         "loyalty_qualifying_premium": qualifying, "loyalty_tier": loyalty_tier_for(qualifying)[0],
         "loyalty_bonus": bonus, "total": total,
         "has_overdose_x": use_odx, "odx_at_purchase": policy_odx, "odx_detected_at": odx_at,
-        "odx_source": ("detected at purchase" if policy_odx else "not detected at purchase"),
+        "odx_source": policy_odx_source(policy),
+        "odx_source_label": ("detected at purchase" if policy_odx_source(policy) == "detected" else
+                             "self-declared at purchase" if policy_odx_source(policy) == "declared" else "not detected at purchase"),
         "odx_override": None if odx is None else use_odx,
         "standard_total": std_total, "odx_total": odx_total,
         "faction_id_at_purchase": _policy_field(policy, "faction_id"),
@@ -1116,13 +1146,20 @@ def parse_faction(data):
 
 
 # ----------------------------------------------------------------------------- key access level (t131u)
-PUBLIC_KEY_MESSAGE = ("This is a Public key. OD Insurance requires a Minimal Torn API key. "
-                      "Please create a Minimal key in Torn (Settings → API Keys) and try again.")
+# t222u: customers may use a Public key (Overdose X is then declared, not detected). Owner access still needs a Minimal+ key.
+OWNER_PUBLIC_KEY_MESSAGE = ("Owner access needs a Minimal API key. A Public key is not enough to open the owner dashboard. "
+                            "Please use a Minimal key in Torn (Settings → API Keys) and try again.")
+CUSTOM_KEY_MESSAGE = ("This custom key cannot read the data OD Insurance needs (it must allow at least basic and profile). "
+                      "Please use a Public or Minimal API key (Torn Settings → API Keys) and try again.")
+ODX_DECLARE_REFUSED_MESSAGE = ("Your key shows no Overdose X perk, so it cannot be declared. Overdose X is detected "
+                               "automatically from Minimal (or higher) keys.")
 KEY_CHECK_FAILED_MESSAGE = ("Could not verify your API key's access level with Torn right now. "
                             "Please try again in a moment.")
-# Player keys are only used for v1 user selections basic, perks and profile. basic and profile are Public;
-# perks is Minimal. Minimal keys can read everything the app needs from a player key, so they are accepted.
-PLAYER_KEY_SELECTIONS = ("basic", "perks", "profile")
+# Player keys are only used for v1 user selections basic, perks and profile. basic and profile are Public; perks is Minimal.
+# t222u: Public keys are accepted (identity + faction only). They cannot read perks, so Overdose X cannot be detected from them and
+# the buyer declares it (see register). Custom keys need basic + profile; perks is read only if the key allows it.
+PLAYER_KEY_SELECTIONS = ("basic", "profile")
+PERKS_SELECTION = "perks"
 _ACCESS_BY_LEVEL = {1: "public", 2: "minimal", 3: "limited", 4: "full"}
 _ACCESS_BY_TYPE = {"public only": "public", "public": "public", "minimal access": "minimal",
                    "limited access": "limited", "full access": "full", "custom": "custom"}
@@ -1165,11 +1202,10 @@ def _parse_key_info(data):
     return kind, user_sels
 
 
-def check_player_key_access(api_key):
-    """Refuse Public keys (and Custom keys that cannot read the selections the app needs).
-    Uses Torn API v2 /key/info (public selection). Returns the access kind if the key may be used.
-    Raises KeyAccessError: 403 for a refused key, 400 if Torn rejects the key itself, 503 if the check
-    could not be completed (network/Torn error/unreadable response). Never stores or logs the key."""
+def _key_access(api_key):
+    """(access kind, selections the key can read for 'user' or None) from Torn API v2 /key/info.
+    Raises KeyAccessError: 400 if Torn rejects the key itself, 503 if the check could not be completed (network / Torn error /
+    unreadable response). Never stores or logs the key."""
     try:
         data = torn_request(f"{TORN_V2}/key/info", {}, api_key)
     except TornError as e:
@@ -1178,35 +1214,82 @@ def check_player_key_access(api_key):
         if low.startswith("api key must be") or "incorrect key" in low:
             raise KeyAccessError(msg, 400)  # Torn rejected the key itself (same wording as before)
         # Network error, timeout, Torn outage/maintenance, rate limit, unreadable response:
-        # fail safely. Not treated as Public, and the key is not let through unchecked.
+        # fail safely. The key is not let through unchecked.
         raise KeyAccessError(KEY_CHECK_FAILED_MESSAGE, 503)
     kind, user_sels = _parse_key_info(data)
     if kind is None:
         raise KeyAccessError(KEY_CHECK_FAILED_MESSAGE, 503)
-    if kind == "public":
-        raise KeyAccessError(PUBLIC_KEY_MESSAGE, 403)
+    return kind, user_sels
+
+
+def key_can_read_perks(kind, user_sels):
+    """True when a key of this access level may request the `perks` selection (Minimal, Limited, Full, or a Custom key that
+    lists perks). Public keys and Custom keys without perks cannot."""
+    if kind in ("minimal", "limited", "full"):
+        return True
+    return kind == "custom" and bool(user_sels) and PERKS_SELECTION in user_sels
+
+
+class AccessKind(str):
+    """The access kind string returned by check_player_key_access, carrying the user selections a Custom key lists (.selections)."""
+    selections = None
+
+
+def check_player_key_access(api_key):
+    """Check a player's key with Torn API v2 /key/info. Public keys are accepted (t222u). Custom keys must be able to read
+    the basic and profile selections the app needs. Returns the access kind (public, minimal, limited, full or custom).
+    Raises KeyAccessError: 403 for a refused custom key, 400 if Torn rejects the key itself, 503 if the check could not be
+    completed. Never stores or logs the key."""
+    kind, user_sels = _key_access(api_key)
     if kind == "custom":
         if user_sels is None:
             raise KeyAccessError(KEY_CHECK_FAILED_MESSAGE, 503)
         if not set(PLAYER_KEY_SELECTIONS) <= user_sels:
-            raise KeyAccessError("This custom key cannot read the data OD Insurance needs. OD Insurance requires a "
-                                 "Minimal Torn API key. Please create a Minimal key in Torn (Settings → API Keys) "
-                                 "and try again.", 403)
-    return kind  # minimal, limited, full, or custom with the needed selections
+            raise KeyAccessError(CUSTOM_KEY_MESSAGE, 403)
+    out = AccessKind(kind)
+    out.selections = user_sels
+    return out
 
 
 def torn_error_status(e, default=400):
     return getattr(e, "status", default)
 
 
+class KeyUser(tuple):
+    """(player_id, name, has_overdose_x, (faction_id, faction_name)) for a validated player key, plus .access (public / minimal /
+    limited / full / custom) and .perks_read (True when Overdose X could be read from the key's perks, False for Public keys,
+    Custom keys without perks, or when the perks read failed and was skipped). Unpacks as the plain 4-tuple."""
+    def __new__(cls, player_id, name, odx, faction, access="minimal", perks_read=True):
+        self = super().__new__(cls, (player_id, name, odx, faction))
+        self.access = access
+        self.perks_read = perks_read
+        return self
+
+
+def user_access(u):
+    """(access, perks_read) of a torn_user() result; a plain 4-tuple (older callers / test doubles) counts as a perks-reading Minimal key."""
+    return getattr(u, "access", "minimal"), bool(getattr(u, "perks_read", True))
+
+
 def torn_user(api_key):
-    """Return (player_id, name, has_overdose_x, (faction_id, faction_name)) for a player's key.
-    Player keys are first checked for access level (Public keys are refused)."""
-    check_player_key_access(api_key)
-    data = torn_get("basic,perks,profile", api_key)
+    """Return a KeyUser: (player_id, name, has_overdose_x, (faction_id, faction_name)) for a player's key.
+    The key's access level is checked first (t222u: Public keys are accepted). `perks` is only requested when the key can read
+    it; has_overdose_x is then detected from the perks, otherwise False (the buyer declares it, see register). If the perks
+    read fails unexpectedly the lookup falls back to basic + profile instead of failing the validation."""
+    kind = check_player_key_access(api_key)
+    perks_ok = key_can_read_perks(kind, getattr(kind, "selections", None))
+    try:
+        data = torn_get("basic,perks,profile" if perks_ok else "basic,profile", api_key)
+    except TornError as e:
+        if not perks_ok or "incorrect key" in str(e).lower() or str(e).lower().startswith("api key must be"):
+            raise
+        log.warning("Torn perks read failed (%s); falling back to basic + profile", type(e).__name__)
+        perks_ok = False
+        data = torn_get("basic,profile", api_key)
     if "player_id" not in data:
         raise TornError("Unexpected response from the Torn API.")
-    return int(data["player_id"]), data.get("name"), has_overdose_x(data), parse_faction(data)
+    odx = has_overdose_x(data) if perks_ok else False
+    return KeyUser(int(data["player_id"]), data.get("name"), odx, parse_faction(data), str(kind), perks_ok)
 
 
 # Best page to start a one-sided item transfer or a trade with a chosen player.
@@ -1307,8 +1390,14 @@ def check_odx_at_claim(policy, faction=None, fetch_error=None):
         "odx_at_purchase": bool(_policy_field(policy, "has_overdose_x", 0)),
         "odx_detected_at": odx_at, "odx_check": "not_applicable",
     }
+    info["odx_source"] = policy_odx_source(policy)
     if not _policy_field(policy, "has_overdose_x"):
         return True, None, info
+    if info["odx_source"] == "declared":
+        # t222u: a self-declared Overdose X (Public key, or a key that could not show perks) cannot be verified by the app, so
+        # the claim is held for the owner, who checks the player's faction perk and approves with odx=on or odx=off.
+        info["odx_check"] = "declared_unverified"
+        return False, "Overdose X was self-declared at purchase and is not verified", info
     if fetch_error or faction is None:
         info["odx_check"] = "lookup_failed"
         info["fetch_error"] = str(fetch_error) if fetch_error else "faction lookup failed"
@@ -1349,7 +1438,10 @@ def format_odx_summary(breakdown):
     chk = breakdown.get("odx_check") or {}
     when = breakdown.get("odx_detected_at") or chk.get("odx_detected_at")
     when_s = f"{format_tct(when)} TCT" if when else "purchase"
-    if breakdown.get("odx_at_purchase"):
+    osrc = breakdown.get("odx_source")
+    if breakdown.get("odx_at_purchase") and osrc == "declared":
+        src = "SELF-DECLARED at purchase, not verified"
+    elif breakdown.get("odx_at_purchase"):
         src = f"detected at purchase ({when_s})"
     else:
         src = "not detected at purchase"
@@ -1370,6 +1462,9 @@ def format_odx_summary(breakdown):
         parts.append("could not re-read the player's faction; Overdose X may no longer apply")
     elif check == "no_purchase_faction":
         parts.append("no faction was stored at purchase; Overdose X may no longer apply")
+    elif check == "declared_unverified":
+        parts.append("the player declared Overdose X without a key that shows perks: check the faction perk in Torn, "
+                     "then approve with odx=on or odx=off")
     std, ox = breakdown.get("standard_total"), breakdown.get("odx_total")
     if std is not None and ox is not None and std != ox:
         parts.append(f"standard payout {std} / Overdose X {ox}")
@@ -2488,6 +2583,7 @@ def claim_dict(r):
         "source": r["source"], "player_id": r["player_id"], "player_name": r["player_name"],
         "profile_url": _profile(r["player_id"]), "policy_id": r["policy_id"], "policy_type": r["policy_type"],
         "premium": r["premium"], "has_overdose_x": bool(r["has_overdose_x"]), "drug": r["drug"],
+        "odx_source": policy_odx_source(r), "odx_declared": bool(_policy_field(r, "odx_declared", 0)),
         "od_count": r["od_count"], "od_window_start": r["window_start"], "od_time": r["od_time"] or r["created_at"],
         "payout": r["payout"], "payout_breakdown": bd,
         "xanax_price_usd": r["xanax_price_usd"], "usd_value": r["usd_value"], "price_source": r["price_source"],
@@ -2504,7 +2600,7 @@ def claim_dict(r):
     return out
 
 
-_CLAIM_SELECT = """SELECT c.*, p.player_name, p.policy_type, p.premium, p.has_overdose_x
+_CLAIM_SELECT = """SELECT c.*, p.player_name, p.policy_type, p.premium, p.has_overdose_x, p.odx_source, p.odx_declared
                    FROM claims c JOIN policies p ON p.id = c.policy_id"""
 
 
@@ -2827,6 +2923,7 @@ def policy_dict(r, now=None):
         "has_overdose_x": bool(_policy_field(r, "has_overdose_x", 0)),
         "faction_id": _policy_field(r, "faction_id"), "faction_name": _policy_field(r, "faction_name"),
         "odx_detected_at": _policy_field(r, "odx_detected_at"),
+        "odx_source": policy_odx_source(r), "odx_declared": bool(_policy_field(r, "odx_declared", 0)),
         "test_mode": bool(_policy_field(r, "test_mode", 0)),
         "note": rename_policy_display(_policy_field(r, "note")), "refund_status": _policy_field(r, "refund_status"),
         "refunded_at": _policy_field(r, "refunded_at"),
@@ -2968,7 +3065,7 @@ def report_spec():
          "policy within 30 / 90 days (a re-buy counts). Only purchases at least 30 / 90 days old are counted. Customer "
          "columns count each customer once per tier. Tier-less (older) purchases show as 'unknown'. The date range is the policy paid date."),
         ("player_summary", "Per-player summary", "Policies bought, premiums paid, claims, payouts and net per player."),
-        ("odx_policies", "Overdose X policies", "Policies where Overdose X was detected at purchase."),
+        ("odx_policies", "Overdose X policies", "Policies with Overdose X at purchase: detected from the player's key, or self-declared (odx_source column)."),
         ("claims", "Claims list", "Searchable claims list (same filters as the dashboard)."),
         ("policies", "Policies list", "Searchable policies list."),
         ("payments", "Payments list", "Searchable policy payments (pending and received)."),
@@ -2982,7 +3079,7 @@ REPORT_NAMES = [n for n, _, _ in report_spec()]
 def _rows_from_claims(items, include_outcome=True):
     rows, cols = [], ["claim_id", "status", "status_label", "player_id", "player_name", "policy_id",
                       "policy_type", "drug", "od_time", "payout", "formula", "send_line", "send_url",
-                      "odx_summary", "verification", "note", "source", "created_at", "paid_at"]
+                      "odx_source", "odx_summary", "verification", "note", "source", "created_at", "paid_at"]
     if include_outcome:
         pass
     for c in items:
@@ -2993,7 +3090,7 @@ def _rows_from_claims(items, include_outcome=True):
             "policy_type": c["policy_type"], "drug": c.get("drug"), "od_time": c.get("od_time"),
             "payout": c.get("payout"), "formula": bd.get("formula"),
             "send_line": c.get("send_line") or "", "send_url": c.get("send_url") or "",
-            "odx_summary": c.get("odx_summary") or "", "verification": c.get("verification") or "",
+            "odx_source": c.get("odx_source") or "", "odx_summary": c.get("odx_summary") or "", "verification": c.get("verification") or "",
             "note": c.get("note") or "", "source": c.get("source"),
             "created_at": c.get("created_at"), "paid_at": c.get("paid_at"),
         })
@@ -3364,7 +3461,7 @@ def build_report(conn, name, flt, now):
             items = [policy_dict(r, now) for r in rows_db]
             data = _paged_result(items, total, pf)
         cols = ["id", "player_id", "player_name", "policy_type", "premium", "status", "status_label",
-                "created_at", "paid_at", "end_time", "claims_used", "max_claims", "has_overdose_x",
+                "created_at", "paid_at", "end_time", "claims_used", "max_claims", "has_overdose_x", "odx_source",
                 "faction_id", "faction_name", "message"]
         rows = [{k: r.get(k) for k in cols} for r in data["items"]]
         totals = {"count": data["total"], "premium": sum((r["premium"] or 0) for r in rows)}
@@ -4339,6 +4436,15 @@ def err(message, status=400):
     return jsonify({"error": message}), status
 
 
+def parse_bool(v):
+    """Strict boolean from a JSON body value: True / 1 / "true" / "1" / "yes" / "on" are true; anything else is false."""
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, int):
+        return v == 1
+    return isinstance(v, str) and v.strip().lower() in ("true", "1", "yes", "on")
+
+
 def to_int(value):
     try:
         return int(str(value).strip())
@@ -4382,13 +4488,17 @@ def require_owner():
     if not data.get("api_key"):
         return err("Owner authentication required.", 401)
     try:
-        player_id, _, *_ = torn_user(data.get("api_key"))
+        ku = torn_user(data.get("api_key"))
+        player_id = ku[0]
     except TornError as e:
         if isinstance(e, KeyAccessError):
             g.key_access_error = e
         return err(str(e), torn_error_status(e))
     if player_id != OWNER_ID:
         return err("Only the owner can do this.", 403)
+    if user_access(ku)[0] == "public":  # t222u: customers may use Public keys, owner access may not
+        g.key_access_error = KeyAccessError(OWNER_PUBLIC_KEY_MESSAGE, 403)  # keeps the message (route wrappers only reword plain 403s)
+        return err(OWNER_PUBLIC_KEY_MESSAGE, 403)
     return None
 
 
@@ -4604,11 +4714,14 @@ def admin_login():
     if data is None or not data.get("api_key"):
         return err("api_key is required.")
     try:
-        player_id, _, *_ = torn_user(data.get("api_key"))
+        ku = torn_user(data.get("api_key"))
+        player_id = ku[0]
     except TornError as e:
         return err(str(e), torn_error_status(e))
     if player_id != OWNER_ID:
         return err("Only the owner can open the dashboard.", 403)
+    if user_access(ku)[0] == "public":  # t222u: customers may use Public keys, owner access may not
+        return err(OWNER_PUBLIC_KEY_MESSAGE, 403)
     token, exp = make_admin_token(player_id)
     return jsonify({"success": True, "token": token, "expires_at": exp})
 
@@ -5333,7 +5446,7 @@ def admin_check_now():
 
 
 # t198u: customer data endpoints (policy history, loyalty status) require authentication inside the handler.
-AUTH_REQUIRED_MESSAGE = "Authentication required. Validate your Minimal API key and try again."
+AUTH_REQUIRED_MESSAGE = "Authentication required. Validate your API key and try again."
 AUTH_FORBIDDEN_MESSAGE = "You can only view your own policies."
 AUTH_UNAVAILABLE_MESSAGE = "Could not verify your API key right now. Please try again shortly."
 
@@ -5343,7 +5456,7 @@ def authorize_player_request(requested_pid):
       - the owner's signed session token (Authorization: Bearer ... or X-Admin-Token; HMAC checked with
         hmac.compare_digest in verify_admin_token, same as every owner route), or
       - a Torn API key in the JSON body (`api_key`), verified server-side with torn_user (the same check as
-        /api/validate-key: Public keys refused, player id read from Torn). The key's player must be the requested
+        /api/validate-key: Public keys accepted since t222u, player id read from Torn). The key's player must be the requested
         player, or the owner. Keys are never read from the query string, never stored and never logged.
     `requested_pid` None = the player comes from the key alone. Returns (player_id, None) or (None, error response)."""
     auth = request.headers.get("Authorization", "")
@@ -5357,7 +5470,8 @@ def authorize_player_request(requested_pid):
     if not isinstance(key, str) or not key.strip():
         return None, err(AUTH_REQUIRED_MESSAGE, 401)
     try:
-        key_pid, *_ = torn_user(key.strip())
+        ku = torn_user(key.strip())
+        key_pid = ku[0]
     except KeyAccessError as e:
         if torn_error_status(e) >= 500:
             return None, err(AUTH_UNAVAILABLE_MESSAGE, 503)
@@ -5366,7 +5480,7 @@ def authorize_player_request(requested_pid):
         return None, err(AUTH_UNAVAILABLE_MESSAGE, 503)
     if requested_pid is None or key_pid == requested_pid:
         return key_pid, None
-    if key_pid == OWNER_ID:
+    if key_pid == OWNER_ID and user_access(ku)[0] != "public":  # t222u: a Public owner key only reaches the owner's own data
         return requested_pid, None
     log.warning("Refused customer data request: key for player %s asked for player %s", key_pid, requested_pid)
     return None, err(AUTH_FORBIDDEN_MESSAGE, 403)
@@ -5455,16 +5569,21 @@ def history(player_id=None):
 
 @app.post("/api/validate-key")
 def validate_key():
-    """Body: {api_key}. Checks the key's access level (Public keys are refused) and verifies it with Torn.
-    Returns {success, player_id, name, has_overdose_x}. The raw key is never stored or logged."""
+    """Body: {api_key}. Checks the key's access level and verifies it with Torn (Public keys are accepted since t222u).
+    Returns {success, player_id, name, has_overdose_x, key_access, odx_auto_detect, odx_declarable}: has_overdose_x is the
+    DETECTED perk (always false when the key cannot read perks); odx_auto_detect says whether perks could be read, and
+    odx_declarable whether the buyer may tick "I have Overdose X" instead. The raw key is never stored or logged."""
     data = json_body()
     if data is None or not data.get("api_key"):
         return err("api_key is required.")
     try:
-        player_id, name, odx, _faction = torn_user(data.get("api_key"))  # checks the key's access level first
+        ku = torn_user(data.get("api_key"))  # checks the key's access level first
+        player_id, name, odx, _faction = ku
     except TornError as e:
         return err(str(e), torn_error_status(e))
-    out = {"success": True, "player_id": player_id, "name": name, "has_overdose_x": bool(odx)}
+    access, perks_read = user_access(ku)
+    out = {"success": True, "player_id": player_id, "name": name, "has_overdose_x": bool(odx),
+           "key_access": access, "odx_auto_detect": perks_read, "odx_declarable": not perks_read}
     ref = data.get("ref")
     if ref:  # t172u: referral link, recorded against the VERIFIED player id above (never a client-sent id)
         conn = db()
@@ -5551,11 +5670,24 @@ def register():
     if not sales_open and not test_mode:  # owner's Test Purchase still works while paused
         return err(pause_message, 503)
     try:
-        key_player, name, odx, faction = torn_user(data.get("api_key"))  # raw key is never stored
+        ku = torn_user(data.get("api_key"))  # raw key is never stored
+        key_player, name, odx_detected, faction = ku
     except TornError as e:
         return err(str(e), torn_error_status(e))
     if key_player != player_id:
         return err("API key does not belong to this player.", 403)
+    access, perks_read = user_access(ku)
+    if test_mode and access == "public":  # t222u: the owner's instant-active Test Purchase needs a Minimal+ key like every owner action
+        return err(OWNER_PUBLIC_KEY_MESSAGE, 403)
+    # t222u: effective Overdose X = detected from the key's perks OR declared by the buyer. A declaration is only accepted when the
+    # key could not show perks (Public / Custom without perks / perks read skipped). When perks were read, they decide: a
+    # declaration is ignored if the perk was detected anyway, and refused if the key shows no perk.
+    declared = parse_bool(data.get("odx_declared"))
+    if declared and perks_read and not odx_detected:
+        return err(ODX_DECLARE_REFUSED_MESSAGE, 400)
+    declared = bool(declared and not perks_read)
+    odx = bool(odx_detected or declared)
+    odx_source = "detected" if odx_detected else ("declared" if declared else "none")
     limited = rate_limit_player("register", player_id)  # t203u: before the owner-key purchase snapshot
     if limited:
         return limited
@@ -5571,14 +5703,15 @@ def register():
             cur = conn.execute(
                 """INSERT INTO policies (player_id, player_name, policy_type, message, premium, xanax_sent,
                                          created_at, end_time, max_claims, has_overdose_x, status, duration_hours,
-                                         test_mode, faction_id, faction_name, odx_detected_at, loyalty_disabled, dose_cap, multiplier, tier_ladder, payout_version)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                         test_mode, faction_id, faction_name, odx_detected_at, loyalty_disabled, dose_cap, multiplier, tier_ladder, payout_version,
+                                         odx_declared, odx_source)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (player_id, name, policy_type, cfg["message"], premium, premium, now,
                  cfg["max_claims"], int(odx), cfg["hours"], int(test_mode),
-                 fac_id, fac_name, now if odx else None, int(not cfg.get("loyalty", True)), int(cfg.get("dose_cap", 0)),
+                 fac_id, fac_name, now if odx_detected else None, int(not cfg.get("loyalty", True)), int(cfg.get("dose_cap", 0)),
                  _registered_multiplier(policy_type, premium),
                  STACKCAT_LADDER_CURRENT if policy_type in PAYOUT_TIERS else None,
-                 PAYOUT_VERSION_CURRENT.get(policy_type)))
+                 PAYOUT_VERSION_CURRENT.get(policy_type), int(declared), odx_source))
             policy_id = cur.lastrowid
             if test_mode:
                 row = conn.execute("SELECT * FROM policies WHERE id = ?", (policy_id,)).fetchone()
@@ -5595,7 +5728,7 @@ def register():
     return jsonify({"success": True, "policy_id": policy_id, "policy_type": policy_type,
                     "status": status_of(row, now), "required_message": cfg["message"], "premium_xanax": premium,
                     "send_to": f"OompaX [{OWNER_ID}]", "pay_within_hours": PENDING_TTL // 3600,
-                    "has_overdose_x": odx, "end_time": row["end_time"] or None, "max_claims": cfg["max_claims"],
+                    "has_overdose_x": odx, "odx_source": odx_source, "odx_declared": declared, "end_time": row["end_time"] or None, "max_claims": cfg["max_claims"],
                     "dose_cap": cfg.get("dose_cap")})
 
 
