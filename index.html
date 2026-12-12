@@ -1348,9 +1348,10 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       const renderCard = p => {
         const selected = selectedPolicyId === p.id;
         const mult = multOf(p);
-        // Premium row: the chosen tier once selected; before that "From <lowest>" for cards that have several tiers.
+        // Premium row: the chosen tier once selected; before that the lowest cost for cards that have several tiers.
         const facts = getFacts(p, mult);
-        if (!selected && p.multipliers.length > 1) facts[0] = ["Premium", `From ${costOf(p, lowestTier(p))} Xanax`];
+        // t211u: a collapsed multi-tier card shows just the lowest cost, e.g. "11 Xanax" (the word "From" was removed). Display only.
+        if (!selected && p.multipliers.length > 1) facts[0] = ["Premium", `${costOf(p, lowestTier(p))} Xanax`];
 
         // Rules that always stay visible (they are not tier options).
         let rulesNote = "";
