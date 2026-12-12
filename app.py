@@ -67,7 +67,7 @@ POLICIES = {
     "lsd":      {"base": 1,  "mults": [1, 2],          "hours": 2,   "message": "OD LSD",      "max_claims": 1,
                  "retired": True},
     # Xanax 1 Dose: premium 1-3 Xanax (multiplier 1x-3x like Ecstasy; 4x / 5x no longer sold since t127u, rows bought at 4 or 5
-    # keep their stored multiplier), payout 33/39 x multiplier, no loyalty bonus,
+    # keep their stored multiplier), payout 36/42 x multiplier since t214u (33/39 before: see PAYOUT_VERSIONS), no loyalty bonus,
     # and at most 1 Xanax dose may be taken during coverage at every multiplier (more -> claim goes to needs_review).
     # Duration (t196u): 1 hour -> 2 hours for NEW policies (the one-dose limit is unchanged). Each row stores its own
     # duration_hours at registration, so rows registered before the change keep 1 hour.
@@ -85,8 +85,12 @@ POLICIES = {
     # Two tiers (t128u): 1x = 4 Xanax, 2x = 7 Xanax (not a multiple of 4, so the premiums are listed per multiplier in
     # "premiums"). Payout ladder = STACKCAT_TIERS x the row's stored multiplier. Rows sold at the earlier 3 Xanax (and
     # pending 3-Xanax rows) keep premium 3 and their stored multiplier 1, i.e. the 1x ladder, unchanged.
-    "stackcat": {"base": 4,  "mults": [1, 2],          "hours": 48,  "message": "OD STACKCAT", "max_claims": 1,
-                 "tiers": "stackcat", "dose_cap": 4, "premiums": {1: 4, 2: 7}},
+    # t214u: 3x added = 12 Xanax (3 x the 1x premium), payout ladder x 3 (same rule as 2x: ladder x stored multiplier);
+    # dose_cap 4 and 1 claim at every multiplier. 1x / 2x unchanged.
+    "stackcat": {"base": 4,  "mults": [1, 2, 3],       "hours": 48,  "message": "OD STACKCAT", "max_claims": 1,
+                 "tiers": "stackcat", "dose_cap": 4, "premiums": {1: 4, 2: 7, 3: 12}},
+    # Full Happy Jump: 2 / 4 / 6 / 8 Xanax = 1x-4x (already more than 1x-3x, unchanged). Xanax OD 7/9 x multiplier; Ecstasy OD
+    # 22/26 x multiplier since t214u (20/24 before: see FULLJUMP_ECSTASY_VERSIONS, chosen by the row's payout_version).
     "fulljump": {"base": 2,  "mults": [1, 2, 3, 4],    "hours": 72,  "message": "OD FULL",     "max_claims": 1},
     # Retired: the 7-day Xanax policy is no longer sold or matched (OD WEEKLY payments go to unmatched for
     # refund). Kept so existing weekly rows still display, follow the stacking rules and claim under their
@@ -114,13 +118,14 @@ POLICIES = {
     "week1":    _week_tier(10, "OD WEEK1"),
     "week2":    _week_tier(20, "OD WEEK2"),
     "week3":    _week_tier(30, "OD WEEK3"),
-    # 30-Day Monthly Flex (internal id monthly, message OD MONTHLY; formerly "30-day Xanax"): 40 / 80 Xanax = 1x / 2x,
-    # payout 16/20 per claim x multiplier + loyalty, max 4 claims, Xanax only. Hard cap of 85 covered Xanax doses
+    # 30-Day Monthly Flex (internal id monthly, message OD MONTHLY; formerly "30-day Xanax"): 40 / 80 / 120 Xanax = 1x / 2x / 3x
+    # (3x added in t214u), payout 16/19 per claim x multiplier since t214u (16/20 before: see PAYOUT_VERSIONS) + loyalty,
+    # max 4 claims at every multiplier, Xanax only. Hard cap of 85 covered Xanax doses
     # (does not scale with the multiplier), counted from the activation baseline including the overdosing doses.
     # Coverage ends at the earliest of 30 days, 85 doses or 4 claims. The cap is stored per row (policies.dose_cap,
     # set at registration), so monthly rows registered before the change (dose_cap 0) keep their old terms: no cap.
     # t196u: dose cap 60 -> 75, t197u: 75 -> 85, for NEW policies only. Rows sold at 60 or 75 store that dose_cap and keep it.
-    "monthly":  {"base": 40, "mults": [1, 2],          "hours": 720, "message": "OD MONTHLY",  "max_claims": 4,
+    "monthly":  {"base": 40, "mults": [1, 2, 3],       "hours": 720, "message": "OD MONTHLY",  "max_claims": 4,
                  "dose_cap": 85},
 }
 XANAX_TYPES = {"xanax1", "stack48", "stackcat", "fulljump", "weekprot", "weekess", "week1", "week2", "week3", "weekly", "monthly"}  # policies covering Xanax
@@ -130,8 +135,8 @@ RETIRED_MESSAGES = {cfg["message"]: pid for pid, cfg in POLICIES.items() if cfg.
 
 # Payouts per 1x multiplier, (Standard, Overdose X) - mirror standardPayout/odxPayout in index.html.
 PAYOUTS = {
-    "ecstasy": (20, 26), "vicodin": (30, 38), "lsd": (12, 16), "stack48": (11, 14),
-    "fulljump": (7, 9), "weekly": (16, 20), "monthly": (16, 20), "xanax1": (33, 39), "weekprot": (31, 37), "weekess": (16, 20), "week1": (30, 35), "week2": (60, 70), "week3": (90, 105),
+    "ecstasy": (22, 26), "vicodin": (30, 38), "lsd": (12, 16), "stack48": (11, 14),
+    "fulljump": (7, 9), "weekly": (16, 20), "monthly": (16, 19), "xanax1": (36, 42), "weekprot": (31, 37), "weekess": (16, 20), "week1": (30, 35), "week2": (60, 70), "week3": (90, 105),
     "stackcat": (55, 80),  # 1x top tier only, t130u (shown as "up to" on the card); claims use STACKCAT_TIERS x the stored multiplier
 }
 # Per-row terms for policies whose terms changed after some were sold. Each policy row stores its own
@@ -149,8 +154,17 @@ LEGACY_PAYOUTS = {("week1", 1): (16, 20)}  # old Weekly Premium (week1) v1: 1 cl
 # Payout versions stored per row (policies.payout_version), so changing PAYOUTS never changes what an existing policy pays
 # (t197u). Weekly Premium: version 1 = 30 / 35 (every row sold before t197u), version 2 = 31 / 37. A row with no stored
 # version (NULL) is read as version 1. New rows store PAYOUT_VERSION_CURRENT at registration. PAYOUTS holds the current terms.
-PAYOUT_VERSIONS = {"weekprot": {1: (30, 35), 2: (31, 37)}}
-PAYOUT_VERSION_CURRENT = {"weekprot": 2}
+# t214u: rate change for Single Xanax (33/39 -> 36/42), Single Ecstasy (20/26 -> 22/26), Monthly (16/20 -> 16/19) and the Full
+# Happy Jump Ecstasy overdose (20/24 -> 22/26; its Xanax overdose stays 7/9). Same mechanism: version 1 = the terms every
+# existing row was sold under (a one-time startup backfill pins it, see backfill_payout_versions_t214u), version 2 = new rows.
+PAYOUT_VERSIONS = {"weekprot": {1: (30, 35), 2: (31, 37)},
+                   "xanax1": {1: (33, 39), 2: (36, 42)},
+                   "ecstasy": {1: (20, 26), 2: (22, 26)},
+                   "monthly": {1: (16, 20), 2: (16, 19)},
+                   "fulljump": {1: (7, 9), 2: (7, 9)}}   # Xanax overdose (unchanged); the Ecstasy overdose is versioned below
+PAYOUT_VERSION_CURRENT = {"weekprot": 2, "xanax1": 2, "ecstasy": 2, "monthly": 2, "fulljump": 2}
+# Full Happy Jump Ecstasy-overdose payout per payout_version (1x, (Standard, ODX)); multiplied by the row's multiplier.
+FULLJUMP_ECSTASY_VERSIONS = {1: (20, 24), 2: (22, 26)}
 # Catastrophic Stack Protection payout per tier, (Standard, Overdose X). Tier N = the Nth Xanax since
 # activation caused the overdose. Mirror `tiers` on the stackcat card in index.html. This is the 1x ladder; the 2x ladder is
 # twice it (10/14, 20/28, 40/56, 90/130).
@@ -168,7 +182,7 @@ def tier_ladder_for(policy):
     v = _policy_field(policy, "tier_ladder")
     return STACKCAT_LADDERS.get(int(v) if v is not None else 1, STACKCAT_LADDERS[1])
 TIER_MANUAL_MAX_GAP = 600     # manual tiered claim: counters read > 10 min after the OD go to review
-FULLJUMP_ECSTASY_PAYOUT = (20, 24)  # ecstasyPayout / ecstasyOdxPayout in index.html
+FULLJUMP_ECSTASY_PAYOUT = FULLJUMP_ECSTASY_VERSIONS[2]  # current terms = ecstasyPayout / ecstasyOdxPayout in index.html
 # Which drug overdoses each policy covers.
 POLICY_DRUGS = {
     "ecstasy": {"ecstasy"}, "vicodin": {"vicodin"}, "lsd": {"lsd"},
@@ -431,7 +445,8 @@ def init_db():
             # Catastrophic Stack payout-ladder version the row was sold under (1 = 5/7..45/65, 2 = 8/10..55/80).
             # NULL = older row not yet backfilled; read as version 1.
             ("tier_ladder", "INTEGER"),
-            # Per-row payout version for types in PAYOUT_VERSIONS (Weekly Premium: 1 = 30/35, 2 = 31/37). NULL = older row, read as 1.
+            # Per-row payout version for types in PAYOUT_VERSIONS (Weekly Premium 1 = 30/35, 2 = 31/37; t214u: Single Xanax, Single
+            # Ecstasy, Monthly and the Full Happy Jump Ecstasy overdose, 1 = old rates, 2 = new). NULL = older row, read as 1.
             ("payout_version", "INTEGER")])
         _add_columns(conn, "claims", [
             ("source", "TEXT"), ("drug", "TEXT"), ("od_count", "INTEGER"), ("window_start", "INTEGER"),
@@ -472,6 +487,7 @@ def init_db():
         backfill_metrics(conn)
         backfill_tier_ladders(conn)
         backfill_payout_versions(conn)
+        backfill_payout_versions_t214u(conn)
         init_referral_schema(conn)
         ensure_snapshot_guards(conn)
         expire_due_policies(conn, int(time.time()))   # t202u: persist anything that lapsed while the app was down
@@ -571,6 +587,22 @@ def backfill_payout_versions(conn):
     for ptype in PAYOUT_VERSIONS:
         conn.execute("UPDATE policies SET payout_version = 1 WHERE policy_type = ? AND payout_version IS NULL", (ptype,))
     conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('payout_version_backfill_done', ?)", (str(int(time.time())),))
+
+
+# t214u: types whose payouts changed in t214u. Their existing rows (sold, pending or unpaid) were all registered under the
+# old terms, so they get payout_version 1 once, before any row registers under version 2.
+T214U_REPRICED_TYPES = ("xanax1", "ecstasy", "monthly", "fulljump")
+
+
+def backfill_payout_versions_t214u(conn):
+    """One-time (settings flag): pin every existing Single Xanax / Single Ecstasy / Monthly / Full Happy Jump row with no stored
+    payout_version to version 1 (the pre-t214u rates). NULL already reads as 1; this makes it explicit and permanent."""
+    if get_setting(conn, "payout_version_backfill_t214u_done"):
+        return
+    for ptype in T214U_REPRICED_TYPES:
+        conn.execute("UPDATE policies SET payout_version = 1 WHERE policy_type = ? AND payout_version IS NULL", (ptype,))
+    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('payout_version_backfill_t214u_done', ?)",
+                 (str(int(time.time())),))
 
 
 def backfill_tier_ladders(conn):
@@ -945,9 +977,10 @@ def calc_payout(conn, policy, drug, at, odx=None, tier=None):
     else:
         tier = None
         std, odx_amt = FULLJUMP_ECSTASY_PAYOUT if fulljump_ecstasy else PAYOUTS[ptype]
-        if ptype in PAYOUT_VERSIONS and not fulljump_ecstasy:  # per-row payout version (grandfathered rows keep the terms they were sold under)
-            vers = PAYOUT_VERSIONS[ptype]
-            std, odx_amt = vers.get(int(_policy_field(policy, "payout_version", 1) or 1), vers[1])
+        if ptype in PAYOUT_VERSIONS:  # per-row payout version (grandfathered rows keep the terms they were sold under)
+            ver = int(_policy_field(policy, "payout_version", 1) or 1)
+            vers = FULLJUMP_ECSTASY_VERSIONS if fulljump_ecstasy else PAYOUT_VERSIONS[ptype]
+            std, odx_amt = vers.get(ver, vers[1])
         std, odx_amt = LEGACY_PAYOUTS.get((ptype, _policy_field(policy, "max_claims")), (std, odx_amt))
     per = odx_amt if use_odx else std
     qualifying, bonus = loyalty_at(conn, policy["player_id"], at, exclude_policy=policy["id"])
