@@ -325,7 +325,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         <div>
           <h3 class="font-semibold text-sky-300">Validate your API key</h3>
           <p class="text-sm text-slate-300 mt-1">
-            Enter your Public or Minimal Torn API key so we can verify your account, insurance eligibility and loyalty benefits.
+            Enter your Public Torn API key so we can verify your account, insurance eligibility and loyalty benefits.
           </p>
         </div>
       </div>
@@ -399,7 +399,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     <div class="space-y-4">
       <div>
         <h3 class="font-semibold text-sky-300">Overdose X Perk</h3>
-        <p class="text-sm text-slate-200">Players with the verified Overdose X faction perk receive higher payouts on all policies. (Verified via API.) With a Public key the perk cannot be read, so you can declare it with the "I have Overdose X" box when you buy; declared Overdose X is checked when you claim.</p>
+        <p class="text-sm text-slate-200">Players with the verified Overdose X faction perk receive higher payouts on all policies. (Verified via API.) If Overdose X cannot be detected from your key, tick the "I have Overdose X" box when you buy; declared Overdose X is checked when you claim.</p>
       </div>
       <div>
         <h3 class="font-semibold text-sky-300">Loyalty Bonus</h3>
@@ -668,7 +668,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
   </div>
 
   <div id="claimbot-api-box" class="mb-6 flex flex-col sm:flex-row gap-2 justify-center items-center">
-    <input id="api-key-claimbot" type="password" placeholder="Enter a Public or Minimal key" aria-label="Enter your Public or Minimal API key" class="px-4 py-2 rounded bg-slate-800 border border-slate-600 text-sm w-64 text-slate-100">
+    <input id="api-key-claimbot" type="password" placeholder="Enter your Public API key" aria-label="Enter your Public API key" class="px-4 py-2 rounded bg-slate-800 border border-slate-600 text-sm w-64 text-slate-100">
     <button onclick="validateApi('api-key-claimbot')" class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-2 px-4 rounded btn">Validate API</button>
   </div>
 
@@ -1347,7 +1347,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       const checked = odxMode === "detected" || (odxMode === "declare" && odxDeclared);
       const note = odxMode === "detected" ? "Detected automatically from your key."
         : odxMode === "none" ? "No Overdose X perk found on your key, so Standard payouts apply."
-        : "Public keys can't show perks, so Overdose X can't be detected. Tick this if you have it. Minimal keys detect it automatically, and a declared Overdose X is checked when you claim.";
+        : "Tick this if you have Overdose X. A declared Overdose X is checked when you claim.";
       return `
               <div id="odx-declare" class="rounded border border-slate-600 bg-slate-800/50 p-2 text-left" data-odx-mode="${odxMode}">
                 <label class="flex items-center gap-2 text-sm font-medium text-slate-100 ${locked ? "opacity-80" : "cursor-pointer"}" for="odx-checkbox">
@@ -1628,7 +1628,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       if (source) syncApiKeyInputs(source);
       const key = source?.value?.trim();
       if (!key || key.length < 10) {
-        alert("Please enter a valid Public or Minimal Torn API key.");
+        alert("Please enter a valid Public Torn API key.");
         hideAccountStatus();
         return;
       }
@@ -1642,7 +1642,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         const data = await res.json();
         if (!data.success) {
           const msg = data.error || "Unknown error";
-          alert(res.ok || msg.includes("Minimal API key") || msg.includes("access level") || msg.includes("Overdose X") ? msg : "Invalid API key: " + msg);
+          alert(res.ok || msg.includes("Minimal API key") || msg.includes("Public API key") || msg.includes("access level") || msg.includes("Overdose X") ? msg : "Invalid API key: " + msg);
           hideAccountStatus();
           return;
         }
@@ -1861,7 +1861,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         registered = result;
         if (!result.success) {
           const rmsg = result.error || "Unknown error";
-          alert(rmsg.includes("Minimal API key") || rmsg.includes("access level") || rmsg.includes("Overdose X") ? rmsg : "Failed: " + rmsg);
+          alert(rmsg.includes("Minimal API key") || rmsg.includes("Public API key") || rmsg.includes("access level") || rmsg.includes("Overdose X") ? rmsg : "Failed: " + rmsg);
           return;
         }
       } catch (e) {
@@ -2650,7 +2650,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     const apiDiv = document.createElement("div");
     apiDiv.className = "mt-6 flex flex-col sm:flex-row gap-2 justify-center items-center";
     apiDiv.innerHTML = `
-      <input id="api-key" type="password" placeholder="Enter a Public or Minimal key" aria-label="Enter your Public or Minimal API key" class="px-4 py-2 rounded bg-slate-800 border border-slate-600 text-sm w-64 text-slate-100">
+      <input id="api-key" type="password" placeholder="Enter your Public API key" aria-label="Enter your Public API key" class="px-4 py-2 rounded bg-slate-800 border border-slate-600 text-sm w-64 text-slate-100">
       <button onclick="validateApi()" class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-2 px-4 rounded btn">Validate API</button>
     `;
     header.appendChild(apiDiv);

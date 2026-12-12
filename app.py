@@ -1150,9 +1150,8 @@ def parse_faction(data):
 OWNER_PUBLIC_KEY_MESSAGE = ("Owner access needs a Minimal API key. A Public key is not enough to open the owner dashboard. "
                             "Please use a Minimal key in Torn (Settings → API Keys) and try again.")
 CUSTOM_KEY_MESSAGE = ("This custom key cannot read the data OD Insurance needs (it must allow at least basic and profile). "
-                      "Please use a Public or Minimal API key (Torn Settings → API Keys) and try again.")
-ODX_DECLARE_REFUSED_MESSAGE = ("Your key shows no Overdose X perk, so it cannot be declared. Overdose X is detected "
-                               "automatically from Minimal (or higher) keys.")
+                      "Please use a Public API key (Torn Settings → API Keys) and try again.")
+ODX_DECLARE_REFUSED_MESSAGE = "Your key shows no Overdose X perk, so Standard payouts apply."
 KEY_CHECK_FAILED_MESSAGE = ("Could not verify your API key's access level with Torn right now. "
                             "Please try again in a moment.")
 # Player keys are only used for v1 user selections basic, perks and profile. basic and profile are Public; perks is Minimal.

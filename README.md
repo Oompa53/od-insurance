@@ -10,6 +10,8 @@
 
 ## API keys and Overdose X
 
+- t223u: the site asks customers only for a **Public** API key, and the "I have Overdose X" box is how a buyer declares the perk. Minimal or higher keys are still accepted silently and still auto-detect Overdose X (checkbox ticked or unticked and locked), so existing users are unaffected.
+
 - Customers can use a **Public** or a **Minimal** (or higher) Torn API key. The key is sent in the POST body only, checked with Torn (`/v2/key/info`), and never stored or logged.
 - `perks` is only requested when the key can read it (Minimal, Limited, Full, or a Custom key that lists it). Overdose X is then **detected** automatically. If that read fails unexpectedly the lookup falls back to `basic,profile` instead of failing the validation.
 - Public keys (and Custom keys without `perks`) cannot show perks, so the buyer ticks **"I have Overdose X"** when buying. The server accepts a declaration only when the key could not show perks; a Minimal+ key that shows no perk cannot declare (refused). A client-sent `has_overdose_x` is never used.
