@@ -1116,8 +1116,8 @@ def parse_faction(data):
 
 
 # ----------------------------------------------------------------------------- key access level (t131u)
-PUBLIC_KEY_MESSAGE = ("This is a Public key. OD Insurance requires a Limited Torn API key. "
-                      "Please create a Limited key in Torn (Settings → API Keys) and try again.")
+PUBLIC_KEY_MESSAGE = ("This is a Public key. OD Insurance requires a Minimal Torn API key. "
+                      "Please create a Minimal key in Torn (Settings → API Keys) and try again.")
 KEY_CHECK_FAILED_MESSAGE = ("Could not verify your API key's access level with Torn right now. "
                             "Please try again in a moment.")
 # Player keys are only used for v1 user selections basic, perks and profile. basic and profile are Public;
@@ -1190,7 +1190,7 @@ def check_player_key_access(api_key):
             raise KeyAccessError(KEY_CHECK_FAILED_MESSAGE, 503)
         if not set(PLAYER_KEY_SELECTIONS) <= user_sels:
             raise KeyAccessError("This custom key cannot read the data OD Insurance needs. OD Insurance requires a "
-                                 "Limited Torn API key. Please create a Limited key in Torn (Settings → API Keys) "
+                                 "Minimal Torn API key. Please create a Minimal key in Torn (Settings → API Keys) "
                                  "and try again.", 403)
     return kind  # minimal, limited, full, or custom with the needed selections
 
@@ -5333,7 +5333,7 @@ def admin_check_now():
 
 
 # t198u: customer data endpoints (policy history, loyalty status) require authentication inside the handler.
-AUTH_REQUIRED_MESSAGE = "Authentication required. Validate your Limited API key and try again."
+AUTH_REQUIRED_MESSAGE = "Authentication required. Validate your Minimal API key and try again."
 AUTH_FORBIDDEN_MESSAGE = "You can only view your own policies."
 AUTH_UNAVAILABLE_MESSAGE = "Could not verify your API key right now. Please try again shortly."
 
