@@ -45,7 +45,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
     .store-section:has(> .store-section-head > .store-section-toggle[aria-expanded="false"]) .store-section-title { font-size: 1.15rem; line-height: 1.75rem; }
     .store-section:has(> .store-section-head > .store-section-toggle[aria-expanded="false"]) .store-section-head::before { height: 1.25rem; }
     @media (prefers-reduced-motion: reduce) { .store-section-chevron { transition: none; } }
-    /* t171u: "Buy A Policy" is the parent card that holds the four collapsible policy-type groups. Closed by default.
+    /* t171u: "Select A Policy" is the parent card that holds the four collapsible policy-type groups. Closed by default.
        Same header-button pattern as the groups (a full-width button over the header row with a rotating chevron). */
     #buy-a-policy { position: relative; background: #151a23; border: 1px solid #3b4a63; border-top: 3px solid #38bdf8; border-radius: 1rem;
       padding: 0.85rem 1rem; margin-bottom: 2.5rem; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); }
@@ -62,7 +62,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
     #buy-a-policy-body { margin-top: 1rem; padding-top: 1.1rem; border-top: 1px solid #2b3444; }
     #buy-a-policy-body[hidden] { display: none; }
     #buy-a-policy-body #policy-cards { margin-bottom: 0; }
-    /* t189u: while collapsed, "Buy A Policy" gets the same halo treatment as the referral click box (border ring + soft outer glow,
+    /* t189u: while collapsed, "Select A Policy" gets the same halo treatment as the referral click box (border ring + soft outer glow,
        stronger on hover), in its own sky-blue accent (#38bdf8). Keyed off the header button's aria-expanded="false"; when open the box is
        exactly as before (no glow). Only colours and shadows change, so the doubled header height is unaffected. */
     #buy-a-policy:has(#toggle-buy-a-policy[aria-expanded="false"]) { border-color: #38bdf8;
@@ -86,7 +86,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
       #buy-a-policy, #buy-a-policy:has(#toggle-buy-a-policy[aria-expanded="false"]) { animation: none; }
     }
     /* t179u: collapsible content cards (Policy History, Key Rules, Customer Bonuses, TCP&C Referral Partners). Same header-button
-       pattern as "Buy A Policy" and the policy groups: a full-width button over the header row, rotating chevron, hidden body.
+       pattern as "Select A Policy" and the policy groups: a full-width button over the header row, rotating chevron, hidden body.
        Closed = compact header-only card; open = the normal card with its content. */
     .collapsible-card .collapse-head { position: relative; display: flex; align-items: center; min-height: 2.5rem; padding-right: 2.5rem; margin-bottom: 1rem; }
     .collapsible-card .collapse-head h2 { margin-bottom: 0; }
@@ -280,7 +280,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
 
   <div id="buy-a-policy">
     <div class="buy-policy-head">
-      <h2 id="buy-a-policy-title" class="buy-policy-title">Buy A Policy</h2>
+      <h2 id="buy-a-policy-title" class="buy-policy-title">Select A Policy</h2>
       <button type="button" id="toggle-buy-a-policy" class="buy-policy-toggle" onclick="toggleBuyPolicy()" aria-expanded="false" aria-controls="buy-a-policy-body" aria-labelledby="buy-a-policy-title">
         <svg class="store-section-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
       </button>
@@ -1273,7 +1273,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     // closed on purpose (so a selected card inside does not force the group open again on the next re-render).
     const openSections = new Set();
     const userCollapsed = new Set();
-    let buyPolicyOpen = false;        // t171u: the outer "Buy A Policy" section starts closed
+    let buyPolicyOpen = false;        // t171u: the outer "Select A Policy" section starts closed
     let buyPolicyUserCollapsed = false;
     const sectionOfPolicy = pid => { const sec = STOREFRONT_SECTIONS.find(x => x.ids.includes(pid)); return sec ? sec.id : null; };
     const lowestTier = p => Math.min(...p.multipliers);
@@ -1463,7 +1463,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     }
     function toggleSection(secId) { setSectionOpen(secId, !openSections.has(secId), true); }
 
-    // t171u: open or close the outer "Buy A Policy" section (visibility only; the groups inside keep their own state,
+    // t171u: open or close the outer "Select A Policy" section (visibility only; the groups inside keep their own state,
     // selection, tiers and prices are untouched).
     function setBuyPolicyOpen(open, byUser) {
       if (open) { buyPolicyOpen = true; buyPolicyUserCollapsed = false; }
@@ -1483,7 +1483,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         selectedPolicyId = id;
         const secId = sectionOfPolicy(id);
         if (secId) { openSections.add(secId); userCollapsed.delete(secId); }   // a selected card's group is always open
-        if (typeof setBuyPolicyOpen === "function") setBuyPolicyOpen(true, false);   // t171u: and so is the outer "Buy A Policy" section
+        if (typeof setBuyPolicyOpen === "function") setBuyPolicyOpen(true, false);   // t171u: and so is the outer "Select A Policy" section
         const p = policies.find(x => x.id === id);
         chooseTier(id, lowestTier(p));   // a newly selected card always starts at its lowest tier (1x)
       }
@@ -2855,7 +2855,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         const target = document.getElementById(id) || (isPolicy ? document.getElementById("policy-cards") : null);
         if (!target) return;
         ev.preventDefault();
-        // t170u / t171u: a Policy Types pill opens "Buy A Policy" first, then its (collapsed-by-default) group, then scrolls to it and flashes it.
+        // t170u / t171u: a Policy Types pill opens "Select A Policy" first, then its (collapsed-by-default) group, then scrolls to it and flashes it.
         if (isPolicy && typeof setBuyPolicyOpen === "function") setBuyPolicyOpen(true, false);
         if (isPolicy && typeof setSectionOpen === "function" && id.indexOf("section-") === 0) setSectionOpen(id.slice(8), true);
         // t176u: the Referrals pill opens the (collapsed-by-default) referral dashboard, then scrolls to it and flashes it.
