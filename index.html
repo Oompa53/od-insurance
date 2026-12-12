@@ -1237,10 +1237,15 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       const rows = [
         ["Premium", `${costOf(p, mult)} Xanax`],
         ["Duration", p.duration],
-        ["Max claims", String(p.maxClaims)],
       ];
-      if (p.covers) rows.push(["Covers", p.covers]);
-      if (p.maxDoses) rows.push(["Dose limit", `${p.maxDoses} doses (hard cap)`]);
+      // t206u / t207u / t208u / t209u (display only; backend max_claims and the dose caps are unchanged):
+      // the single dose cards (xanax1, ecstasy) and the Stack / Jump cards (stackcat, fulljump) do not show "Max claims";
+      // the weekly cards (weekess, weekprot) show neither "Max claims", "Covers" nor "Dose limit"; the Monthly card (monthly)
+      // shows neither "Max claims" nor "Covers" (its other rows stay).
+      const weekly = p.id === "weekess" || p.id === "weekprot";
+      if (p.id !== "monthly" && !weekly && !["xanax1", "ecstasy", "stackcat", "fulljump"].includes(p.id)) rows.splice(2, 0, ["Max claims", String(p.maxClaims)]);
+      if (p.covers && !weekly && p.id !== "monthly") rows.push(["Covers", p.covers]);
+      if (p.maxDoses && !weekly) rows.push(["Dose limit", `${p.maxDoses} doses (hard cap)`]);
       return rows;
     }
 
