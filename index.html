@@ -229,6 +229,30 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
     @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
     @keyframes quicknavFlash { 0%, 100% { box-shadow: 0 0 0 0 rgba(251, 146, 60, 0); } 20%, 70% { box-shadow: 0 0 0 3px #fb923c, 0 0 22px rgba(251, 146, 60, 0.45); } }
     .quicknav-flash { animation: quicknavFlash 1.8s ease-out 1; }
+    /* t234u: privacy note + API key row (header and Claim Bot), styled as one unit. Classes only; text, ids and links unchanged. */
+    .od-privacy { display: flex; align-items: flex-start; gap: 0.75rem; box-sizing: border-box; width: 100%; max-width: 44rem;
+      margin: 0 auto; padding: 0.85rem 1rem 0.8rem; text-align: left; font-size: 0.78rem; line-height: 1.6; color: #a8b6c8;
+      border: 1px solid #334155; border-left: 3px solid #38bdf8; border-radius: 0.9rem 0.9rem 0 0;
+      background: linear-gradient(135deg, rgba(14, 165, 233, 0.10) 0%, rgba(15, 23, 42, 0.72) 55%, rgba(15, 23, 42, 0.55) 100%); }
+    .od-privacy-header { margin-top: 1.5rem; }
+    .od-privacy-ico { flex: 0 0 auto; width: 1.35rem; height: 1.35rem; margin-top: 0.1rem; color: #38bdf8; }
+    .od-privacy-text { flex: 1 1 auto; min-width: 0; }
+    .od-privacy-text p { margin: 0; }
+    .od-privacy-tag { margin-top: 0.4rem !important; color: #cbd5e1; letter-spacing: 0.01em; }
+    .od-keyrow { box-sizing: border-box; width: 100%; max-width: 44rem; margin-left: auto; margin-right: auto;
+      padding: 0.75rem 1rem 0.9rem; border: 1px solid #334155; border-top: 1px solid rgba(56, 189, 248, 0.18); border-left: 3px solid #38bdf8;
+      border-radius: 0 0 0.9rem 0.9rem; background: rgba(15, 23, 42, 0.55); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25); }
+    .od-keyrow .od-keyinput, .od-keyrow .od-keybtn { box-sizing: border-box; height: 2.6rem; line-height: 1.25rem; }
+    .od-keyinput { background: #0f172a; border-color: #3b4a63; transition: border-color 0.15s, box-shadow 0.15s; }
+    .od-keyinput::placeholder { color: #7c8aa0; }
+    .od-keyinput:hover { border-color: #4f6585; }
+    .od-keyinput:focus, .od-keyinput:focus-visible { outline: none; border-color: #38bdf8; box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.28); }
+    .od-keybtn { display: inline-flex; align-items: center; justify-content: center; text-align: center; }
+    .od-keybtn:focus-visible { outline: 2px solid #7dd3fc; outline-offset: 2px; }
+    .od-keybtn-secondary { background: rgba(56, 189, 248, 0.06); }
+    .od-keybtn-secondary:hover { background: rgba(56, 189, 248, 0.14); }
+    @media (max-width: 767px) { .od-keyrow > * { width: 100%; } }
+    @media (min-width: 768px) { .od-keyrow .od-keyinput { flex: 1 1 auto; max-width: 16rem; } }
   </style>
 </head>
 <body class="p-4 md:p-8 max-w-6xl mx-auto">
@@ -667,14 +691,17 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     </div>
   </div>
 
-  <div id="privacy-note-claimbot" class="mb-2 mx-auto w-full max-w-xl rounded-lg border border-slate-600/70 bg-slate-900/50 px-4 py-2 text-center text-xs text-slate-400">
-    <p class="mt-1">TCP&amp;C only requests the API permissions necessary to administer your insurance coverage. (Basic, Profile, Perks)  No other data is used or accessible through your key.  Your Custom API key is not saved from session to session.</p>
-    <p class="mt-1 italic">Your training. Your finances. Your business.</p>
+  <div id="privacy-note-claimbot" class="od-privacy">
+    <svg class="od-privacy-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3l7 3v5c0 4.6-3 8.3-7 10-4-1.7-7-5.4-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>
+    <div class="od-privacy-text">
+    <p>TCP&amp;C only requests the API permissions necessary to administer your insurance coverage. (Basic, Profile, Perks)  No other data is used or accessible through your key.  Your Custom API key is not saved from session to session.</p>
+    <p class="od-privacy-tag italic">Your training. Your finances. Your business.</p>
+    </div>
   </div>
-  <div id="claimbot-api-box" class="mb-6 flex flex-col sm:flex-row gap-2 justify-center items-center">
-    <input id="api-key-claimbot" type="password" placeholder="Enter your Custom API Key" aria-label="Enter your Custom API Key" class="px-4 py-2 rounded bg-slate-800 border border-slate-600 text-sm w-64 text-slate-100">
-    <button onclick="validateApi('api-key-claimbot')" class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-2 px-4 rounded btn">Validate API</button>
-    <a id="create-key-claimbot" href="https://www.torn.com/preferences.php#tab=api?step=addNewKey&amp;title=Torn%20OD%20Insurance&amp;user=basic,profile,perks" target="_blank" rel="noopener noreferrer" class="px-4 py-2 rounded border border-sky-400 text-sky-200 hover:bg-slate-700 text-sm font-bold btn whitespace-nowrap">Create a key for OD Insurance</a>
+  <div id="claimbot-api-box" class="od-keyrow mb-6 flex flex-col md:flex-row gap-2 justify-center items-stretch md:items-center">
+    <input id="api-key-claimbot" type="password" placeholder="Enter your Custom API Key" aria-label="Enter your Custom API Key" class="od-keyinput px-4 py-2 rounded-lg bg-slate-800 border border-slate-600 text-sm w-full md:w-64 text-slate-100">
+    <button onclick="validateApi('api-key-claimbot')" class="od-keybtn bg-sky-600 hover:bg-sky-500 text-white font-bold py-2 px-5 rounded-lg btn whitespace-nowrap">Validate API</button>
+    <a id="create-key-claimbot" href="https://www.torn.com/preferences.php#tab=api?step=addNewKey&amp;title=Torn%20OD%20Insurance&amp;user=basic,profile,perks" target="_blank" rel="noopener noreferrer" class="od-keybtn od-keybtn-secondary px-4 py-2 rounded-lg border border-sky-400 text-sky-200 hover:bg-slate-700 text-sm font-bold btn whitespace-nowrap">Create a key for OD Insurance</a>
   </div>
 
   <section id="claim-bot" class="quicknav-target card rounded-xl p-6 mb-8">
@@ -2653,19 +2680,22 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
 
     const header = document.querySelector("header");
     const apiDiv = document.createElement("div");
-    apiDiv.className = "mt-6 flex flex-col sm:flex-row gap-2 justify-center items-center";
+    apiDiv.className = "od-keyrow mt-6 flex flex-col md:flex-row gap-2 justify-center items-stretch md:items-center";
     apiDiv.innerHTML = `
-      <input id="api-key" type="password" placeholder="Enter your Custom API Key" aria-label="Enter your Custom API Key" class="px-4 py-2 rounded bg-slate-800 border border-slate-600 text-sm w-64 text-slate-100">
-      <button onclick="validateApi()" class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-2 px-4 rounded btn">Validate API</button>
-      <a id="create-key" href="https://www.torn.com/preferences.php#tab=api?step=addNewKey&amp;title=Torn%20OD%20Insurance&amp;user=basic,profile,perks" target="_blank" rel="noopener noreferrer" class="px-4 py-2 rounded border border-sky-400 text-sky-200 hover:bg-slate-700 text-sm font-bold btn whitespace-nowrap">Create a key for OD Insurance</a>
+      <input id="api-key" type="password" placeholder="Enter your Custom API Key" aria-label="Enter your Custom API Key" class="od-keyinput px-4 py-2 rounded-lg bg-slate-800 border border-slate-600 text-sm w-full md:w-64 text-slate-100">
+      <button onclick="validateApi()" class="od-keybtn bg-sky-600 hover:bg-sky-500 text-white font-bold py-2 px-5 rounded-lg btn whitespace-nowrap">Validate API</button>
+      <a id="create-key" href="https://www.torn.com/preferences.php#tab=api?step=addNewKey&amp;title=Torn%20OD%20Insurance&amp;user=basic,profile,perks" target="_blank" rel="noopener noreferrer" class="od-keybtn od-keybtn-secondary px-4 py-2 rounded-lg border border-sky-400 text-sky-200 hover:bg-slate-700 text-sm font-bold btn whitespace-nowrap">Create a key for OD Insurance</a>
     `;
     const privacyDiv = document.createElement("div");
-    privacyDiv.innerHTML = `<div id="privacy-note" class="mt-6 mx-auto w-full max-w-xl rounded-lg border border-slate-600/70 bg-slate-900/50 px-4 py-2 text-center text-xs text-slate-400">
-        <p class="mt-1">TCP&amp;C only requests the API permissions necessary to administer your insurance coverage. (Basic, Profile, Perks)  No other data is used or accessible through your key.  Your Custom API key is not saved from session to session.</p>
-        <p class="mt-1 italic">Your training. Your finances. Your business.</p>
+    privacyDiv.innerHTML = `<div id="privacy-note" class="od-privacy od-privacy-header">
+        <svg class="od-privacy-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3l7 3v5c0 4.6-3 8.3-7 10-4-1.7-7-5.4-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>
+        <div class="od-privacy-text">
+        <p>TCP&amp;C only requests the API permissions necessary to administer your insurance coverage. (Basic, Profile, Perks)  No other data is used or accessible through your key.  Your Custom API key is not saved from session to session.</p>
+        <p class="od-privacy-tag italic">Your training. Your finances. Your business.</p>
+        </div>
       </div>`;
     header.appendChild(privacyDiv);
-    apiDiv.classList.replace("mt-6", "mt-2");   // t231u: the privacy note above carries the top spacing
+    apiDiv.classList.remove("mt-6");   // t231u: the privacy note above carries the top spacing; t234u: no gap, the note and the key row form one unit
     header.appendChild(apiDiv);
     bindApiKeySync();
 
