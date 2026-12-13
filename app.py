@@ -426,6 +426,8 @@ def init_db():
                 resolved_at INTEGER
             );
         """)
+        # t245u: the policy a payment was credited to; t247u: how the row was closed (dashboard / cli / auto re-check)
+        _add_columns(conn, "unmatched_payments", [("policy_id", "INTEGER"), ("resolved_via", "TEXT")])
         _add_columns(conn, "policies", [
             ("status", "TEXT"), ("paid_at", "INTEGER"), ("duration_hours", "INTEGER"), ("note", "TEXT"),
             ("has_overdose_x", "INTEGER NOT NULL DEFAULT 0"), ("test_mode", "INTEGER NOT NULL DEFAULT 0"),
@@ -1951,12 +1953,15 @@ def process_events(conn, events, now):
     return activated
 
 
+_RECHECK_ACTIVATED = []   # t245u: policies activated by the startup re-check, waiting for their baseline snapshot
+
+
 def recheck_unmatched_payments(conn, now):
     """t236u: open unmatched payments are never re-read by process_events (their event id is already recorded), so on
     startup re-parse each open row's stored event text with the current parser. A row whose quantity, sender or message
     was misread before (e.g. 'some Xanax' stored as unknown quantity, escaped link markup in the sender name) is updated,
     and if it now matches a pending/unpaid policy exactly like a fresh payment would, that policy is activated and the
-    row is closed as 'ignored' (note says which policy). Rates, payouts and already resolved rows are not touched.
+    row is closed as 'credited' (note says which policy). Rates, payouts and already resolved rows are not touched.
     Returns the list of activated policy ids."""
     activated = []
     rows = conn.execute("SELECT * FROM unmatched_payments WHERE status = 'open' ORDER BY event_time, id").fetchall()
@@ -1984,12 +1989,13 @@ def recheck_unmatched_payments(conn, now):
             conn.execute("INSERT OR IGNORE INTO processed_events (event_id, policy_id, event_time, event_text, processed_at) "
                          "VALUES (?, ?, ?, ?, ?)", (u["event_id"], matched["id"], ts, (u["raw_text"] or "")[:1000], now))
             conn.execute("UPDATE unmatched_payments SET qty = ?, sender_id = ?, sender_name = ?, item = ?, message = ?, "
-                         "status = 'ignored', resolved_at = ?, note = ? WHERE id = ?",
-                         (p["qty"], sid, p["sender_name"], p["item"], p["message"], now,
-                          f"Matched to policy #{matched['id']} on re-check" + ("" if ok else " (policy rejected by the rules)"),
-                          u["id"]))
+                         "status = 'credited', policy_id = ?, resolved_at = ?, resolved_via = 'auto re-check', note = ? WHERE id = ?",
+                         (p["qty"], sid, p["sender_name"], p["item"], p["message"], matched["id"], now,
+                          f"Credited to policy #{matched['id']} (matched on re-check)"
+                          + ("" if ok else " - rejected by the rules, see refunds"), u["id"]))
             if ok:
                 activated.append(matched["id"])
+                _RECHECK_ACTIVATED.append(matched["id"])   # t245u: the poller takes the activation baseline snapshot
             log.info("Unmatched payment %s re-checked: matched policy %s", u["id"], matched["id"])
             continue
         reason = explain_unmatched(conn, p, ptype, ts)
@@ -2541,6 +2547,8 @@ def poll_once(blocking=True, overdoses=True):
                         activated = process_events(conn, events, now)
                 except TornError as e:
                     log.warning("Payment check failed: %s", e)
+            while _RECHECK_ACTIVATED:   # t245u: baseline snapshot for policies the startup re-check activated
+                activated.append(_RECHECK_ACTIVATED.pop())
             with conn:
                 expire_unpaid(conn, now)         # t204u: sunset pending registrations older than 24h
                 expire_due_policies(conn, now)   # t202u: before the referral sweep and the overdose checks
@@ -2669,7 +2677,7 @@ def list_claims(conn, which="open", limit=200):
 
 
 def list_unmatched(conn, which="open", limit=200):
-    where = "status = 'open'" if which == "open" else "1=1"
+    where = "status = 'open'" if which == "open" else ("status != 'open'" if which == "closed" else "1=1")   # t247u: closed
     rows = conn.execute(f"SELECT * FROM unmatched_payments WHERE {where} ORDER BY event_time DESC LIMIT ?",
                         (limit,)).fetchall()
     return [{**dict(r), "profile_url": _profile(r["sender_id"]) if r["sender_id"] else None} for r in rows]
@@ -2710,8 +2718,11 @@ def summary(conn, now):
     refunds = one("SELECT COUNT(*), COALESCE(SUM(premium), 0) FROM policies WHERE status = 'rejected' "
                   "AND refund_status IS NULL")
     unm = one("SELECT COUNT(*), COALESCE(SUM(qty), 0) FROM unmatched_payments WHERE status = 'open'")
+    seen = int(get_setting(conn, "unmatched_seen_id", "0") or 0)   # t247u: highest unmatched id the owner has acknowledged
+    unm_new = one("SELECT COUNT(*) FROM unmatched_payments WHERE status = 'open' AND id > ?", seen)[0]
     recv_pol = one("SELECT COALESCE(SUM(premium), 0) FROM policies WHERE paid_at IS NOT NULL AND test_mode = 0")[0]
-    recv_unm = one("SELECT COALESCE(SUM(qty), 0) FROM unmatched_payments WHERE item = 'Xanax' OR LOWER(item) = 'xanax'")[0]
+    recv_unm = one("SELECT COALESCE(SUM(qty), 0) FROM unmatched_payments WHERE (item = 'Xanax' OR LOWER(item) = 'xanax') "
+                   "AND status != 'credited'")[0]   # t245u: a credited payment is counted once, as its policy's premium
     paid_out = one("SELECT COALESCE(SUM(payout), 0) FROM claims WHERE status = 'paid'")[0]
     refunded = one("SELECT COALESCE(SUM(premium), 0) FROM policies WHERE refund_status = 'refunded'")[0] + \
         one("SELECT COALESCE(SUM(qty), 0) FROM unmatched_payments WHERE status = 'refunded'")[0]
@@ -2719,7 +2730,7 @@ def summary(conn, now):
         "pending_payments": pend[0], "pending_payments_xanax": pend[1], "active_policies": active,
         "claims_to_pay": to_pay[0], "claims_to_pay_xanax": to_pay[1], "claims_needing_review": review,
         "refunds_owed": refunds[0], "refunds_owed_xanax": refunds[1],
-        "unmatched_open": unm[0], "unmatched_open_xanax": unm[1],
+        "unmatched_open": unm[0], "unmatched_open_xanax": unm[1], "unmatched_new": unm_new, "unmatched_seen_id": seen,
         "xanax_owed": to_pay[1] + refunds[1],
         "xanax_received": recv_pol + recv_unm, "xanax_paid_out": paid_out, "xanax_refunded": refunded,
         "owner_key_configured": bool(load_owner_key()),
@@ -2940,7 +2951,11 @@ def _claim_where(flt, params, which=None):
 def _unmatched_where(flt, params, which=None):
     clauses = ["1=1"]
     which = which if which is not None else flt.get("which")
-    if which != "all" and not flt.get("claim_status") and not flt.get("policy_status"):
+    if str(flt.get("policy_status") or "").lower() == "all":   # t247u: ?status=all = every status, like which=all
+        which, flt = "all", dict(flt, policy_status="")
+    if which == "closed":                                     # t247u: refunded / ignored / credited only
+        clauses.append("u.status != 'open'")
+    elif which != "all" and not flt.get("claim_status") and not flt.get("policy_status"):
         # default: open items, unless the caller asked for a specific status
         if not which or which == "open":
             clauses.append("u.status = 'open'")
@@ -3609,7 +3624,7 @@ def build_report(conn, name, flt, now):
             uf["which"] = "all"
         data = query_unmatched(conn, now, uf, which=uf["which"])
         cols = ["id", "status", "sender_id", "sender_name", "item", "qty", "message", "reason",
-                "event_time", "created_at", "note"]
+                "event_time", "created_at", "note", "policy_id", "resolved_at", "resolved_via"]
         rows = [{k: r.get(k) for k in cols} for r in data["items"]]
         totals = {"count": data["total"], "qty": sum((r.get("qty") or 0) for r in rows)}
 
@@ -3941,15 +3956,160 @@ def action_approve_claim(conn, claim_id, now, drug=None, payout=None, odx=None, 
     return True, f"Claim #{claim_id} approved: {total} Xanax to pay."
 
 
-def action_unmatched(conn, item_id, new_status, note, now):
+def action_unmatched(conn, item_id, new_status, note, now, via="owner"):
     r = conn.execute("SELECT * FROM unmatched_payments WHERE id = ?", (item_id,)).fetchone()
     if r is None:
         return False, "Unmatched payment not found."
     if r["status"] != "open":
         return False, f"Unmatched payment #{item_id} is already '{r['status']}'."
-    conn.execute("UPDATE unmatched_payments SET status = ?, note = ?, resolved_at = ? WHERE id = ?",
-                 (new_status, (str(note or "").strip()[:300] or None), now, item_id))
+    conn.execute("UPDATE unmatched_payments SET status = ?, note = ?, resolved_at = ?, resolved_via = ? WHERE id = ?",
+                 (new_status, (str(note or "").strip()[:300] or None), now, via, item_id))
     return True, f"Unmatched payment #{item_id} marked {new_status}."
+
+
+# ----------------------------------------------------------------------------- credit an unmatched payment (t245u)
+# "Credit" turns an open unmatched payment into a paid policy: the owner picks one of the sender's pending/unpaid
+# policies, or (when the payment itself carries a valid policy code + amount) creates the policy from the payment.
+# Both go through activate(), exactly like `python app.py confirm`: coverage starts when the owner credits it (never
+# back-dated to the payment, so an overdose between the payment and the credit is not covered), terms/payout version are
+# the current ones stored on the new row (or the registered row's own terms), and the baseline snapshot is taken from
+# the owner key's public personalstats right after (snapshot_after_activation). The unmatched row becomes 'credited'.
+def _credit_sender_policies(conn, u):
+    who, arg = _sender_clause({"sender_id": u["sender_id"], "sender_name": u["sender_name"] or ""})
+    return conn.execute(f"SELECT * FROM policies WHERE status IN ('pending', 'unpaid') AND paid_at IS NULL AND test_mode = 0 "
+                        f"AND {who} ORDER BY id DESC", (arg,)).fetchall()
+
+
+def _credit_warnings(u, pol):
+    w = []
+    if u["qty"] != pol["premium"]:
+        w.append(f"The payment was {u['qty']} Xanax but this policy needs {pol['premium']}.")
+    if (u["message"] or "") != pol["message"]:
+        w.append(f"The payment message was {u['message'] or '(none)'} but this policy's code is {pol['message']}.")
+    return w
+
+
+def credit_options(conn, item_id, now):
+    """What the owner can credit unmatched payment `item_id` to. Returns (data, error)."""
+    u = conn.execute("SELECT * FROM unmatched_payments WHERE id = ?", (item_id,)).fetchone()
+    if u is None:
+        return None, "Unmatched payment not found."
+    if u["status"] != "open":
+        return None, f"Unmatched payment #{item_id} is already '{u['status']}'."
+    out = {"id": u["id"], "sender_id": u["sender_id"], "sender_name": u["sender_name"], "item": u["item"],
+           "qty": u["qty"], "message": u["message"], "policies": [], "create": None, "create_unavailable": None}
+    if (u["item"] or "").lower() != "xanax" or not u["qty"]:
+        out["create_unavailable"] = "Only a Xanax payment with a known amount can be credited."
+        return out, None
+    for r in _credit_sender_policies(conn, u):
+        problem = check_rules(conn, r["player_id"], r["policy_type"], now, exclude_id=r["id"])
+        out["policies"].append({"policy_id": r["id"], "policy_type": r["policy_type"], "label": policy_display_name(r["policy_type"]),
+                                "premium": r["premium"],
+                                "status": status_of(r, now), "message": r["message"], "created_at": r["created_at"],
+                                "warnings": _credit_warnings(u, r), "blocked": problem})
+    ptype = MESSAGE_TO_TYPE.get(u["message"] or "")
+    if not u["sender_id"]:
+        out["create_unavailable"] = "The payment has no player ID, so a policy cannot be created from it."
+    elif ptype is None:
+        out["create_unavailable"] = "The payment message is not a current policy code, so no policy type can be chosen."
+    elif u["qty"] not in [p for _, p in premium_options(POLICIES[ptype])]:
+        allowed = ", ".join(str(p) for _, p in premium_options(POLICIES[ptype]))
+        out["create_unavailable"] = f"{u['qty']} Xanax is not a {policy_display_name(ptype)} price (allowed: {allowed})."
+    else:
+        problem = check_rules(conn, u["sender_id"], ptype, now)
+        if problem:
+            out["create_unavailable"] = problem
+        else:
+            out["create"] = {
+                "policy_type": ptype, "label": policy_display_name(ptype), "premium": u["qty"], "message": POLICIES[ptype]["message"],
+                "warnings": ["Overdose X cannot be detected without the player's own key, so the policy is created "
+                             "without it (Standard payouts). You can approve a claim with odx=on later.",
+                             "Coverage starts now, when you credit it, not at the time of the payment."]}
+    return out, None
+
+
+def credit_unmatched(conn, item_id, now, policy_id=None, create=False, confirm=False, note=None, via="owner"):
+    """Credit an open unmatched payment to a pending/unpaid policy of the sender (policy_id) or to a new policy created
+    from the payment (create=True). Call inside a transaction. Returns a dict: ok, message, policy_id, needs_confirm,
+    warnings. Anything that does not fit the normal rules (amount/code differs, create-from-payment) needs confirm=True."""
+    res = lambda ok, msg, **kw: {"ok": ok, "message": msg, "policy_id": None, "needs_confirm": False, "warnings": [], **kw}
+    opts, error = credit_options(conn, item_id, now)
+    if error:
+        return res(False, error)
+    u = conn.execute("SELECT * FROM unmatched_payments WHERE id = ?", (item_id,)).fetchone()
+    if create:
+        c = opts["create"]
+        if c is None:
+            return res(False, opts["create_unavailable"] or "A policy cannot be created from this payment.")
+        if not confirm:
+            return res(False, "Confirm to create a policy from this payment.", needs_confirm=True, warnings=c["warnings"])
+        ptype, premium = c["policy_type"], c["premium"]
+        cfg = POLICIES[ptype]
+        name = (u["sender_name"] or "").strip()[:60] or f"Player {u['sender_id']}"
+        cur = conn.execute(
+            """INSERT INTO policies (player_id, player_name, policy_type, message, premium, xanax_sent, created_at, end_time,
+                                     max_claims, has_overdose_x, status, duration_hours, test_mode, faction_id, faction_name,
+                                     odx_detected_at, loyalty_disabled, dose_cap, multiplier, tier_ladder, payout_version,
+                                     odx_declared, odx_source)
+               VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 'pending', ?, 0, NULL, NULL, NULL, ?, ?, ?, ?, ?, 0, 'none')""",
+            (u["sender_id"], name, ptype, cfg["message"], premium, premium, now, cfg["max_claims"], cfg["hours"],
+             int(not cfg.get("loyalty", True)), int(cfg.get("dose_cap", 0)), _registered_multiplier(ptype, premium),
+             STACKCAT_LADDER_CURRENT if ptype in PAYOUT_TIERS else None, PAYOUT_VERSION_CURRENT.get(ptype)))
+        policy_id = cur.lastrowid
+        warnings = c["warnings"]
+    else:
+        match = next((p for p in opts["policies"] if p["policy_id"] == to_int(policy_id)), None)
+        if match is None:
+            return res(False, f"Policy #{policy_id} is not a pending or unpaid policy of this sender.")
+        if match["blocked"]:
+            return res(False, f"Policy #{match['policy_id']} cannot be activated: {match['blocked']}")
+        if match["warnings"] and not confirm:
+            return res(False, "Confirm to credit despite: " + " ".join(match["warnings"]), needs_confirm=True,
+                       warnings=match["warnings"])
+        policy_id, warnings = match["policy_id"], match["warnings"]
+    row = conn.execute("SELECT * FROM policies WHERE id = ?", (policy_id,)).fetchone()
+    ok, msg = activate(conn, row, now, now)
+    if not ok:
+        return res(False, f"Policy #{policy_id} was not activated: {msg}")
+    text = f"Credited to policy #{policy_id}" + (" (created from this payment)" if create else "")
+    extra = str(note or "").strip()[:200]
+    conn.execute("UPDATE unmatched_payments SET status = 'credited', policy_id = ?, note = ?, resolved_at = ?, resolved_via = ? "
+                 "WHERE id = ?", (policy_id, text + (f" - {extra}" if extra else ""), now, via, item_id))
+    log.info("Unmatched payment %s credited to policy %s", item_id, policy_id)
+    return res(True, f"Unmatched payment #{item_id} credited: policy #{policy_id} is now active.", policy_id=policy_id,
+               warnings=warnings)
+
+
+def credit_unmatched_and_snapshot(item_id, policy_id=None, create=False, confirm=False, note=None, via="owner"):
+    """credit_unmatched in its own transaction, then the same activation baseline snapshot `confirm` takes."""
+    conn = db()
+    try:
+        with conn:
+            r = credit_unmatched(conn, item_id, int(time.time()), policy_id, create, confirm, note, via)
+    finally:
+        conn.close()
+    if r["ok"]:
+        try:
+            snapshot_after_activation([r["policy_id"]])
+        except Exception:
+            log.exception("Activation snapshot failed")
+    return r
+
+
+def _action_unmatched_dashboard(conn, item_id, new_status, note, now):
+    return action_unmatched(conn, item_id, new_status, note, now, "dashboard")
+
+
+def acknowledge_unmatched(conn, upto=None):
+    """t247u: the owner has seen every unmatched payment up to `upto` (default: all so far). Server-side marker, shared by
+    every browser; only an id, never anything about a key. Returns the new marker."""
+    top = conn.execute("SELECT COALESCE(MAX(id), 0) FROM unmatched_payments").fetchone()[0]
+    seen = min(top, max(0, to_int(upto) if to_int(upto) is not None else top))
+    cur = int(get_setting(conn, "unmatched_seen_id", "0") or 0)
+    seen = max(cur, seen)   # never moves backwards
+    conn.execute("INSERT INTO settings (key, value) VALUES ('unmatched_seen_id', ?) "
+                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (str(seen),))
+    return seen
 
 
 def action_refund_policy(conn, policy_id, now):
@@ -5405,7 +5565,7 @@ def admin_list(what):
             flt = parse_admin_filters(request.args, now=now)
         except FilterError as e:
             return err(str(e))
-        if flt["requested"] and what in paged:
+        if (flt["requested"] or (what == "unmatched" and request.args.get("status"))) and what in paged:   # t247u: ?status=all
             which = flt.get("which") or ("open" if what in ("claims", "unmatched") else None)
             if what in ("claims", "unmatched"):
                 return jsonify(paged[what](conn, now, flt, which=which))
@@ -5479,11 +5639,54 @@ def admin_claim_action(claim_id, action):
     return err("Not found", 404)
 
 
+@app.post("/api/admin/unmatched/seen")
+def admin_unmatched_seen():
+    problem = require_owner()
+    if problem:
+        return problem
+    conn = db()
+    try:
+        with conn:
+            seen = acknowledge_unmatched(conn, (json_body() or {}).get("upto"))
+        return jsonify({"success": True, "message": "New unmatched payments marked as seen.", "unmatched_seen_id": seen})
+    finally:
+        conn.close()
+
+
 @app.post("/api/admin/unmatched/<int:item_id>/<action>")
 def admin_unmatched_action(item_id, action):
     if action not in ("refunded", "ignored"):
         return err("Not found", 404)
-    return _admin_action(action_unmatched, item_id, action, (json_body() or {}).get("note"))
+    return _admin_action(_action_unmatched_dashboard, item_id, action, (json_body() or {}).get("note"))
+
+
+@app.get("/api/admin/unmatched/<int:item_id>/credit-options")
+def admin_unmatched_credit_options(item_id):
+    problem = require_owner()
+    if problem:
+        return problem
+    conn = db()
+    try:
+        data, error = credit_options(conn, item_id, int(time.time()))
+    finally:
+        conn.close()
+    if error:
+        return err(error, 404 if "not found" in error.lower() else 409)
+    return jsonify({"success": True, **data})
+
+
+@app.post("/api/admin/unmatched/<int:item_id>/credit")
+def admin_unmatched_credit(item_id):
+    problem = require_owner()
+    if problem:
+        return problem
+    data = json_body() or {}
+    r = credit_unmatched_and_snapshot(item_id, data.get("policy_id"), parse_bool(data.get("create")),
+                                      parse_bool(data.get("confirm")), data.get("note"), "dashboard")
+    if r["ok"]:
+        return jsonify({"success": True, "message": r["message"], "policy_id": r["policy_id"], "warnings": r["warnings"]})
+    code = 404 if "not found" in r["message"].lower() else 409
+    return jsonify({"error": r["message"], "needs_confirm": r["needs_confirm"], "warnings": r["warnings"]}), code
 
 
 @app.post("/api/admin/refunds/<int:policy_id>/refunded")
@@ -5991,7 +6194,8 @@ def cli_owner(args):
             print(f"{len(rows)} unmatched payment(s)")
             for u in rows:
                 print(f"#{u['id']:<5} {u['status']:8} {_ts(u['event_time'])} {u['sender_name']} "
-                      f"[{u['sender_id'] or '?'}] {u['qty'] or '?'}x {u['item']} msg={u['message']!r}: {u['reason']}")
+                      f"[{u['sender_id'] or '?'}] {u['qty'] or '?'}x {u['item']} msg={u['message']!r}: {u['reason']}"
+                      + (f" -> policy #{u['policy_id']}" if u.get("policy_id") else ""))
             return 0
         if cmd == "refunds":
             rows = list_refunds(conn)
@@ -6052,14 +6256,29 @@ def cli_owner(args):
                     continue
                 return False, f"Unknown approve argument {tok!r}."
             return action_approve_claim(conn, to_int(rest[0]), now, drug, payout, odx, tier)
+        if cmd == "credit-unmatched":
+            # credit-unmatched <id> <policy_id|new> [--force] [note...]
+            words = [w for w in rest[2:] if w != "--force"]
+            if len(rest) < 2 or to_int(rest[0]) is None or (rest[1].lower() != "new" and to_int(rest[1]) is None):
+                print(CLI_USAGE)
+                return 2
+            conn.close()
+            r = credit_unmatched_and_snapshot(to_int(rest[0]), None if rest[1].lower() == "new" else to_int(rest[1]),
+                                              create=rest[1].lower() == "new", confirm="--force" in rest[2:],
+                                              note=" ".join(words), via="cli")
+            print(r["message"] + (" Re-run with --force to confirm." if r["needs_confirm"] else ""))
+            for w in r["warnings"]:
+                print("  - " + w)
+            conn = db()
+            return 0 if r["ok"] else 1
         actions = {
             "pay": (1, lambda: action_pay_claim(conn, to_int(rest[0]), now)),
             "price": (2, lambda: action_set_claim_price(conn, to_int(rest[0]), rest[1], now)),
             "reject": (2, lambda: action_reject_claim(conn, to_int(rest[0]), " ".join(rest[1:]), now)),
             "deny": (2, lambda: action_reject_claim(conn, to_int(rest[0]), " ".join(rest[1:]), now)),
             "approve": (1, _approve),
-            "refund-unmatched": (1, lambda: action_unmatched(conn, to_int(rest[0]), "refunded", " ".join(rest[1:]), now)),
-            "ignore-unmatched": (1, lambda: action_unmatched(conn, to_int(rest[0]), "ignored", " ".join(rest[1:]), now)),
+            "refund-unmatched": (1, lambda: action_unmatched(conn, to_int(rest[0]), "refunded", " ".join(rest[1:]), now, "cli")),
+            "ignore-unmatched": (1, lambda: action_unmatched(conn, to_int(rest[0]), "ignored", " ".join(rest[1:]), now, "cli")),
             "refunded": (1, lambda: action_refund_policy(conn, to_int(rest[0]), now)),
         }
         if cmd in actions:
@@ -6095,6 +6314,10 @@ CLI_USAGE = """Usage: python app.py <command>
   unmatched [all]                  Xanax received that matched no policy
   refund-unmatched <id> [note]     mark an unmatched payment refunded
   ignore-unmatched <id> [note]     mark an unmatched payment ignored
+  credit-unmatched <id> <policy_id|new> [--force] [note]
+                                   credit an unmatched payment: activate the sender's pending/unpaid policy (like confirm),
+                                   or `new` to create the policy from the payment (code + amount must be valid; Overdose X
+                                   cannot be detected). --force confirms an amount/code mismatch or a create
   refunds                          rejected paid policies awaiting a refund
   refunded <policy_id>             mark a rejected policy refunded
   overdoses                        recent detected overdoses
@@ -6107,7 +6330,7 @@ CLI_USAGE = """Usage: python app.py <command>
                                    --claim-status --date-field --period"""
 
 OWNER_COMMANDS = {"summary", "stats", "price", "claims", "unmatched", "refunds", "overdoses", "pay", "reject", "deny", "approve",
-                  "refund-unmatched", "ignore-unmatched", "refunded", "reports", "report"}
+                  "refund-unmatched", "ignore-unmatched", "credit-unmatched", "refunded", "reports", "report"}
 
 init_db()
 

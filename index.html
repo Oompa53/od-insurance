@@ -163,6 +163,13 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
     .od-count { min-width: 1.5rem; padding: 0.05rem 0.5rem; border-radius: 9999px; text-align: center; font-size: 0.74rem; font-weight: 800; background: #334155; color: #cbd5e1; font-variant-numeric: tabular-nums; }
     .od-count[data-hot="true"] { background: rgba(251, 191, 36, 0.2); color: #fcd34d; box-shadow: inset 0 0 0 1px rgba(251, 191, 36, 0.5); }
     .od-count:empty { display: none; }
+    /* t247u: new unmatched payments (not yet marked as seen) */
+    .od-new { padding: 0.05rem 0.55rem; border-radius: 9999px; font-size: 0.74rem; font-weight: 800; background: rgba(244, 114, 182, 0.2); color: #f9a8d4; box-shadow: inset 0 0 0 1px rgba(244, 114, 182, 0.55); white-space: nowrap; }
+    .od-new[hidden] { display: none; }
+    .od-btn[hidden] { display: none; }
+    .od-table tbody tr.od-row-new { background: rgba(244, 114, 182, 0.1); box-shadow: inset 3px 0 0 #f472b6; }
+    .od-table tbody tr.od-row-closed td:not(:last-child) { opacity: 0.72; }
+    .od-check { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.78rem; color: #cbd5e1; cursor: pointer; }
     .od-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.5rem 1rem; font-size: 0.75rem; color: #94a3b8; border-top: 1px solid #2b3a52; background: rgba(15, 23, 42, 0.35); }
     .od-pager:empty { display: none; }
     .od-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.85rem; color: #e2e8f0; }
@@ -398,6 +405,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     <div id="unmatched-payments-rules" class="mt-4 mb-4">
       <h3 class="font-semibold text-sky-300 mb-2">Incorrect or Unmatched Payments</h3>
       <ul class="space-y-2 text-sm text-slate-200">
+        <li>• Register your policy on this site before sending payment.</li>
         <li>• Payments must include the correct Xanax amount and required policy message. Incorrect or unmatched payments do not activate insurance coverage.</li>
         <li>• When an incorrect payment can be verified, TCP&amp;C will make reasonable efforts to return the premium or assist the customer in completing the correct purchase.</li>
         <li>• No coverage is provided for an overdose occurring before a valid policy becomes active.</li>
@@ -829,8 +837,8 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       </div>
       <div class="od-card" style="--accent:#fb923c">
         <div class="od-card-head">
-          <svg class="od-ico" aria-hidden="true"><use href="#od-i-inbox"/></svg><h3>Unmatched payments</h3><span id="dash-unmatched-count" class="od-count" title="rows shown"></span>
-          <div class="od-card-tools"><button type="button" onclick="downloadExport('unmatched')" class="od-btn od-btn-ghost od-btn-xs"><svg class="od-ico" aria-hidden="true"><use href="#od-i-download"/></svg>Export CSV</button></div>
+          <svg class="od-ico" aria-hidden="true"><use href="#od-i-inbox"/></svg><h3>Unmatched payments</h3><span id="dash-unmatched-count" class="od-count" title="rows shown"></span><span id="dash-unmatched-new" class="od-new" hidden></span>
+          <div class="od-card-tools"><label class="od-check"><input type="checkbox" id="dash-unmatched-closed" onchange="toggleClosedUnmatched(this.checked)"> Show closed</label><button type="button" id="dash-unmatched-seen" onclick="markUnmatchedSeen()" class="od-btn od-btn-ghost od-btn-xs" hidden>Mark seen</button><button type="button" onclick="downloadExport(showClosedUnmatched ? 'unmatched_payments' : 'unmatched')" class="od-btn od-btn-ghost od-btn-xs"><svg class="od-ico" aria-hidden="true"><use href="#od-i-download"/></svg>Export CSV</button></div>
         </div>
         <div class="od-card-body od-flush">
           <div id="dash-unmatched" class="od-table-wrap"></div>
@@ -1993,6 +2001,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     // The key is sent once to /api/admin/login, verified with Torn by the server and never stored;
     // the server returns a 30-minute signed session token kept only in this page's memory.
     let adminToken = null;
+    let showClosedUnmatched = false;   // t247u: "Show closed" on the Unmatched payments table
 
     function esc(v) {
       return String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -2250,10 +2259,10 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       try {
         const d = await adminFetch("/api/admin/dashboard");
         if (d.error) { document.getElementById("dash-message").textContent = d.error; return; }
-        if (filtersActive() || dashPages.claims || dashPages.policies) {
+        if (filtersActive() || dashPages.claims || dashPages.policies || showClosedUnmatched) {
           const cq = filterQuery({ which: currentFilters().claim_status ? "all" : "open", limit: DASH_PAGE, offset: dashPages.claims || 0 });
           const pq = filterQuery({ limit: DASH_PAGE, offset: dashPages.policies || 0 });
-          const uq = filterQuery({ which: "open", limit: DASH_PAGE, offset: 0 });
+          const uq = filterQuery({ which: showClosedUnmatched ? "all" : "open", limit: DASH_PAGE, offset: 0 });
           const [claims, policies, unmatched, pending] = await Promise.all([
             adminFetch("/api/admin/claims?" + cq),
             adminFetch("/api/admin/policies?" + pq),
@@ -2527,7 +2536,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         tile("Claims to pay", s.claims_to_pay, "", "claim", "amber"),
         tile("Claims needing review", s.claims_needing_review, "", "alert", "orange"),
         tile("Refunds owed", s.refunds_owed, `${s.refunds_owed_xanax} Xanax`, "undo", "red"),
-        tile("Unmatched payments", s.unmatched_open, `${s.unmatched_open_xanax} Xanax`, "inbox", "pink")
+        tile("Unmatched payments", s.unmatched_open, `${s.unmatched_open_xanax} Xanax` + (s.unmatched_new ? ` · ${s.unmatched_new} new` : ""), "inbox", "pink")
       ].join("");
       document.getElementById("dash-status").textContent =
         (s.owner_key_configured ? "" : "No owner key on the server: payments and overdoses are not detected automatically. ") +
@@ -2535,6 +2544,10 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       const setCount = (id, n, hot) => { const el = document.getElementById(id); if (el) { el.textContent = String(n); el.setAttribute("data-hot", hot && n > 0 ? "true" : "false"); } };
       setCount("dash-claims-count", (d.claims || []).length, true);
       setCount("dash-unmatched-count", (d.unmatched || []).length, true);
+      const newBadge = document.getElementById("dash-unmatched-new"), seenBtn = document.getElementById("dash-unmatched-seen");
+      if (newBadge) { newBadge.hidden = !s.unmatched_new; newBadge.textContent = s.unmatched_new ? `${s.unmatched_new} new` : ""; }
+      if (seenBtn) seenBtn.hidden = !s.unmatched_new;
+      const closedBox = document.getElementById("dash-unmatched-closed"); if (closedBox) closedBox.checked = showClosedUnmatched;
       setCount("dash-refunds-count", (d.refunds || []).length, true);
       setCount("dash-pending-count", (d.pending_payments || []).length, false);
       setCount("dash-overdoses-count", (d.overdoses || []).length, false);
@@ -2557,14 +2570,21 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         </tr>`), "No claims to pay or review.");
 
       document.getElementById("dash-unmatched").innerHTML = dashTable(
-        ["Received", "From", { label: "Amount", right: true }, "Message", "Reason", ""],
-        (d.unmatched || []).map(u => `<tr>
+        ["Received", "From", { label: "Amount", right: true }, "Message", "Reason", showClosedUnmatched ? "Status" : ""],
+        (d.unmatched || []).map(u => u.status && u.status !== "open" ? `<tr class="od-row-closed">
           <td class="od-nowrap">${fmtTime(u.event_time)}</td>
           <td>${playerLink(u.sender_id, u.sender_name)}</td>
           <td class="od-r od-num od-strong od-nowrap">${esc(u.qty ?? "?")}x ${esc(u.item)}</td>
           <td class="od-mono" title="${esc(u.raw_text)}">${esc(u.message || "(none)")}</td>
           <td class="od-note">${esc(u.reason)}</td>
-          <td><div class="od-actions">${actBtn("Refunded", `unmatchedAction(${u.id}, 'refunded')`, "bg-green-700 hover:bg-green-600")}${actBtn("Ignore", `unmatchedAction(${u.id}, 'ignored')`, "bg-slate-600 hover:bg-slate-500")}</div></td>
+          <td>${odBadge(u.status.charAt(0).toUpperCase() + u.status.slice(1), { credited: "ok", refunded: "info", ignored: "mute" }[u.status] || "mute")}<div class="od-sub">${u.resolved_at ? "Closed " + esc(fmtTime(u.resolved_at)) : ""}${u.resolved_via ? " · " + esc(u.resolved_via) : ""}</div>${u.note ? `<div class="od-sub">${esc(u.note)}</div>` : ""}</td>
+        </tr>` : `<tr${u.id > (s.unmatched_seen_id || 0) ? ' class="od-row-new"' : ""}>
+          <td class="od-nowrap">${fmtTime(u.event_time)}</td>
+          <td>${playerLink(u.sender_id, u.sender_name)}</td>
+          <td class="od-r od-num od-strong od-nowrap">${esc(u.qty ?? "?")}x ${esc(u.item)}</td>
+          <td class="od-mono" title="${esc(u.raw_text)}">${esc(u.message || "(none)")}</td>
+          <td class="od-note">${esc(u.reason)}</td>
+          <td><div class="od-actions">${u.item && u.item.toLowerCase() === "xanax" && u.qty ? actBtn("Credit", `creditUnmatched(${u.id})`, "bg-sky-600 hover:bg-sky-500") : ""}${actBtn("Refunded", `unmatchedAction(${u.id}, 'refunded')`, "bg-green-700 hover:bg-green-600")}${actBtn("Ignore", `unmatchedAction(${u.id}, 'ignored')`, "bg-slate-600 hover:bg-slate-500")}</div></td>
         </tr>`), "No unmatched payments.");
 
       document.getElementById("dash-refunds").innerHTML = dashTable(
@@ -2652,6 +2672,43 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       if (note === null) return;
       await dashAct(`/api/admin/unmatched/${id}/${action}`, { note });
     }
+
+    // t245u: credit an open unmatched payment to one of the sender's pending policies, or create the policy from the payment.
+    async function creditUnmatched(id) {
+      let o;
+      try { o = await adminFetch(`/api/admin/unmatched/${id}/credit-options`); }
+      catch (e) { document.getElementById("dash-message").textContent = "Could not reach the server."; return; }
+      if (!o || o.error) { document.getElementById("dash-message").textContent = (o && o.error) || "Could not load the options."; return; }
+      const choices = [];
+      const lines = [`Credit unmatched payment #${id}: ${o.qty}x ${o.item} from ${o.sender_name || "?"}${o.sender_id ? " [" + o.sender_id + "]" : ""}, message ${o.message || "(none)"}.`, ""];
+      (o.policies || []).forEach(p => {
+        if (p.blocked) { lines.push(`   Policy #${p.policy_id} ${p.label || p.policy_type} (${p.premium} Xanax): cannot be activated - ${p.blocked}`); return; }
+        choices.push({ policy_id: p.policy_id, warnings: p.warnings || [] });
+        lines.push(`${choices.length}) Activate policy #${p.policy_id} ${p.label || p.policy_type}, ${p.premium} Xanax (${p.status})`);
+      });
+      if (o.create) {
+        choices.push({ create: true, warnings: o.create.warnings || [] });
+        lines.push(`${choices.length}) Create a ${o.create.label || o.create.policy_type} policy for ${o.create.premium} Xanax from this payment`);
+      } else if (o.create_unavailable) {
+        lines.push(`   New policy: not available - ${o.create_unavailable}`);
+      }
+      if (!choices.length) { alert(lines.join("\n") + "\n\nNothing to credit this payment to yet. Ask the player to register the policy, or use Refunded / Ignore."); return; }
+      lines.push("", "Enter the number to credit (Cancel to stop):");
+      const pick = prompt(lines.join("\n"), "1");
+      if (pick === null) return;
+      const ch = choices[parseInt(pick, 10) - 1];
+      if (!ch) { document.getElementById("dash-message").textContent = "No such option."; return; }
+      const warn = (ch.warnings || []).map(w => "- " + w).join("\n");
+      if (ch.create || warn) {
+        if (!confirm((ch.create ? "Create the policy and credit this payment?" : "Credit this payment?") + (warn ? "\n\n" + warn : "") + "\n\nThe policy becomes active now.")) return;
+      }
+      const note = prompt("Note (optional):", "");
+      if (note === null) return;
+      await dashAct(`/api/admin/unmatched/${id}/credit`, ch.create ? { create: true, confirm: true, note } : { policy_id: ch.policy_id, confirm: true, note });
+    }
+
+    function toggleClosedUnmatched(on) { showClosedUnmatched = !!on; loadDashboard(); }
+    async function markUnmatchedSeen() { await dashAct("/api/admin/unmatched/seen", {}); }
 
     async function refundAction(policyId) {
       if (!confirm(`Mark policy #${policyId} as refunded?`)) return;
