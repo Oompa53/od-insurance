@@ -497,6 +497,7 @@ def init_db():
         ensure_snapshot_guards(conn)
         expire_due_policies(conn, int(time.time()))   # t202u: persist anything that lapsed while the app was down
         expire_unpaid(conn, int(time.time()))        # t204u: sunset registrations left unpaid for 24h while down
+        recheck_unmatched_payments(conn, int(time.time()))   # t236u: re-read open unmatched rows with the current parser
         conn.execute("ANALYZE")
     conn.close()
 
@@ -1599,6 +1600,9 @@ _RX_YOU_WERE_SENT = re.compile(
 _RX_SENT_TO_YOU = re.compile(
     r"^(?P<sender>.+?) sent (?P<qty>[\d,]+\s*x|an?|some|one) (?P<item>.+?) to you"
     r"(?:\s+with the message:?\s*(?P<msg>.*))?$", re.I | re.S)
+_RX_SENT_YOU = re.compile(   # t236u: "Name sent you 2x Xanax with the message: OD XANAX1"
+    r"^(?P<sender>.+?) sent you (?P<qty>[\d,]+\s*x|an?|some|one) (?P<item>.+?)"
+    r"(?:\s+with the message:?\s*(?P<msg>.*))?$", re.I | re.S)
 
 
 def normalize_message(msg):
@@ -1611,17 +1615,22 @@ def parse_receive_event(raw):
     """Parse a Torn 'item received' event. Returns dict(sender_id, sender_name, item, qty, message) or None.
 
     Handles e.g. 'You were sent 4x Xanax from <a href=...XID=123>Name</a> with the message: OD STACK'
-    and 'Name sent 4x Xanax to you with the message: OD STACK'. qty is None for 'some'.
+    and 'Name sent 4x Xanax to you with the message: OD STACK' (also 'Name sent you 4x Xanax ...', t236u).
+    t236u: 'some' counts as 1 (Torn shows 'some' for a single item), so qty is never None for a parsed event.
+    t236u: escaped link markup (&lt;a href=...XID=123&gt;Name&lt;/a&gt;) is unescaped first, so the sender name is clean.
     """
     if not raw:
         return None
+    raw = str(raw)
+    if "&lt;" in raw.lower():
+        raw = html.unescape(raw)
     xid = re.search(r"XID=(\d+)", raw)
     text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", raw))).strip()
-    m = _RX_YOU_WERE_SENT.match(text) or _RX_SENT_TO_YOU.match(text)
+    m = _RX_YOU_WERE_SENT.match(text) or _RX_SENT_TO_YOU.match(text) or _RX_SENT_YOU.match(text)
     if not m:
         return None
     q = m.group("qty").lower().replace(",", "").replace(" ", "")
-    qty = int(q[:-1]) if q.endswith("x") else (1 if q in ("a", "an", "one") else None)
+    qty = int(q[:-1]) if q.endswith("x") else 1   # 'a', 'an', 'one', 'some' = 1
     sender = m.group("sender").strip()
     item = m.group("item").strip()
     msg = m.group("msg")
@@ -1939,6 +1948,55 @@ def process_events(conn, events, now):
                       reason, now))
         done.add(eid)
         log.info("Unmatched payment recorded (event %s): %s", eid, reason)
+    return activated
+
+
+def recheck_unmatched_payments(conn, now):
+    """t236u: open unmatched payments are never re-read by process_events (their event id is already recorded), so on
+    startup re-parse each open row's stored event text with the current parser. A row whose quantity, sender or message
+    was misread before (e.g. 'some Xanax' stored as unknown quantity, escaped link markup in the sender name) is updated,
+    and if it now matches a pending/unpaid policy exactly like a fresh payment would, that policy is activated and the
+    row is closed as 'ignored' (note says which policy). Rates, payouts and already resolved rows are not touched.
+    Returns the list of activated policy ids."""
+    activated = []
+    rows = conn.execute("SELECT * FROM unmatched_payments WHERE status = 'open' ORDER BY event_time, id").fetchall()
+    for u in rows:
+        p = parse_receive_event(u["raw_text"] or "")
+        if not p:
+            continue
+        if (p["qty"], p["sender_name"], p["sender_id"] if p["sender_id"] else u["sender_id"], p["message"], p["item"]) == \
+                (u["qty"], u["sender_name"], u["sender_id"], u["message"], u["item"]):
+            continue
+        sid = p["sender_id"] if p["sender_id"] else u["sender_id"]
+        p = dict(p, sender_id=sid)
+        ts = int(u["event_time"] or 0)
+        is_xanax = p["item"].lower() == "xanax"
+        ptype = MESSAGE_TO_TYPE.get(p["message"]) if p["message"] else None
+        matched = None
+        if is_xanax and p["qty"] and ptype:
+            who, arg = _sender_clause(p)
+            matched = conn.execute(
+                f"""SELECT * FROM policies WHERE status IN ('pending', 'unpaid') AND policy_type = ? AND premium = ?
+                    AND created_at <= ? AND created_at >= ? AND {who} ORDER BY id LIMIT 1""",
+                (ptype, p["qty"], ts + EVENT_SLACK, ts - PENDING_TTL, arg)).fetchone()
+        if matched is not None:
+            ok, _ = activate(conn, matched, ts, now)
+            conn.execute("INSERT OR IGNORE INTO processed_events (event_id, policy_id, event_time, event_text, processed_at) "
+                         "VALUES (?, ?, ?, ?, ?)", (u["event_id"], matched["id"], ts, (u["raw_text"] or "")[:1000], now))
+            conn.execute("UPDATE unmatched_payments SET qty = ?, sender_id = ?, sender_name = ?, item = ?, message = ?, "
+                         "status = 'ignored', resolved_at = ?, note = ? WHERE id = ?",
+                         (p["qty"], sid, p["sender_name"], p["item"], p["message"], now,
+                          f"Matched to policy #{matched['id']} on re-check" + ("" if ok else " (policy rejected by the rules)"),
+                          u["id"]))
+            if ok:
+                activated.append(matched["id"])
+            log.info("Unmatched payment %s re-checked: matched policy %s", u["id"], matched["id"])
+            continue
+        reason = explain_unmatched(conn, p, ptype, ts)
+        conn.execute("UPDATE unmatched_payments SET qty = ?, sender_id = ?, sender_name = ?, item = ?, message = ?, "
+                     "reason = ? WHERE id = ?",
+                     (p["qty"], sid, p["sender_name"], p["item"], p["message"], reason, u["id"]))
+        log.info("Unmatched payment %s re-checked: %s", u["id"], reason)
     return activated
 
 
