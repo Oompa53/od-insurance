@@ -300,7 +300,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         <span class="inline-block text-xs font-semibold px-2 py-0.5 rounded-full border border-sky-600 bg-sky-900/50 text-sky-200">Loyalty tier: <span id="account-status-tier" class="text-yellow-400"></span></span>
       </div>
     </div>
-    <p id="loyalty-text" class="mt-2 text-orange-400 font-medium"><span id="loyalty-head">Your Loyalty Bonus:</span><br><span id="loyalty-body">Validate your API key to check your status.</span></p>
+    <p id="loyalty-text" class="mt-2 text-orange-400 font-medium"><span id="loyalty-head">Your Loyalty Bonus:</span><br><span id="loyalty-body">Validate your Custom API Key to check your status.</span></p>
   </section>
 
   <section id="policy-history-section" class="quicknav-target collapsible-card card rounded-xl p-6 mb-8">
@@ -312,7 +312,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     </div>
     <div id="policy-history-section-body" class="collapse-body" hidden>
     <div id="policy-history">
-      <p class="text-slate-400">Validate your API key to load history.</p>
+      <p class="text-slate-400">Validate your Custom API Key to load history.</p>
     </div>
     </div>
   </section>
@@ -323,9 +323,9 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       <div class="flex gap-4">
         <div class="flex-shrink-0 w-10 h-10 rounded-full bg-sky-600 flex items-center justify-center font-bold text-white">1</div>
         <div>
-          <h3 class="font-semibold text-sky-300">Validate your API key</h3>
+          <h3 class="font-semibold text-sky-300">Validate your Custom API Key</h3>
           <p class="text-sm text-slate-300 mt-1">
-            Enter your Public Torn API key so we can verify your account, insurance eligibility and loyalty benefits.
+            Enter your Custom API Key so we can verify your account, insurance eligibility and loyalty benefits.
           </p>
         </div>
       </div>
@@ -667,8 +667,13 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     </div>
   </div>
 
+  <div id="privacy-note-claimbot" class="mb-2 mx-auto w-full max-w-xl rounded-lg border border-slate-600/70 bg-slate-900/50 px-4 py-2 text-center text-xs text-slate-400">
+    <p class="font-semibold text-slate-200">Your Privacy Matters.</p>
+    <p class="mt-1">TCP&amp;C only requests the API permissions necessary to administer your insurance coverage.  (Basic, Profile, Perks)  Your private messages, battle stats, cash balances, bank investments and stock holdings remain private.</p>
+    <p class="mt-1 italic">Your training. Your finances. Your business.</p>
+  </div>
   <div id="claimbot-api-box" class="mb-6 flex flex-col sm:flex-row gap-2 justify-center items-center">
-    <input id="api-key-claimbot" type="password" placeholder="Enter your Public API key" aria-label="Enter your Public API key" class="px-4 py-2 rounded bg-slate-800 border border-slate-600 text-sm w-64 text-slate-100">
+    <input id="api-key-claimbot" type="password" placeholder="Enter your Custom API Key" aria-label="Enter your Custom API Key" class="px-4 py-2 rounded bg-slate-800 border border-slate-600 text-sm w-64 text-slate-100">
     <button onclick="validateApi('api-key-claimbot')" class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-2 px-4 rounded btn">Validate API</button>
     <a id="create-key-claimbot" href="https://www.torn.com/preferences.php#tab=api?step=addNewKey&amp;title=ODInsurance&amp;user=basic,profile,perks" target="_blank" rel="noopener noreferrer" class="px-4 py-2 rounded border border-sky-400 text-sky-200 hover:bg-slate-700 text-sm font-bold btn whitespace-nowrap">Create a key for OD Insurance</a>
   </div>
@@ -678,7 +683,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     <p class="mb-4 text-sm text-slate-200">File a claim manually if auto-claim did not trigger. Paste your overdose event log below.<br>
     <strong>Please wait at least 15 minutes from the time of your OD to submit a claim manually.</strong></p>
     <select id="claim-policy" class="w-full bg-slate-800 border border-slate-600 rounded p-3 text-sm mb-4 text-slate-100">
-      <option value="">Validate your API key to load your active policies</option>
+      <option value="">Validate your Custom API Key to load your active policies</option>
     </select>
     <textarea id="claim-log" rows="5" class="w-full bg-slate-800 border border-slate-600 rounded p-3 text-sm mb-4 text-slate-100" placeholder="Paste overdose log here..."></textarea>
     <button id="submit-claim" class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-2 px-6 rounded btn">Submit Manual Claim</button>
@@ -1411,7 +1416,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
                 <p class="text-lg font-bold text-amber-300 font-mono">${p.message}</p>
               </div>
               <button onclick="sendPremium('${p.id}')" ${buyDisabled ? "disabled" : ""} class="w-full mt-2 ${buyDisabled ? 'bg-slate-600 text-slate-300 cursor-not-allowed opacity-60' : 'bg-sky-600 hover:bg-sky-500 text-white btn'} font-bold py-2 rounded">${buttonText}</button>
-              ${currentPlayerId ? "" : `<p class="text-xs text-slate-400 text-center">Must validate API key to send Xanax</p>`}
+              ${currentPlayerId ? "" : `<p class="text-xs text-slate-400 text-center">Must validate Custom API Key to send Xanax</p>`}
             </div>
           </div>`;
 
@@ -1629,7 +1634,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       if (source) syncApiKeyInputs(source);
       const key = source?.value?.trim();
       if (!key || key.length < 10) {
-        alert("Please enter a valid Public Torn API key.");
+        alert("Please enter a valid Custom API Key.");
         hideAccountStatus();
         return;
       }
@@ -1643,7 +1648,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         const data = await res.json();
         if (!data.success) {
           const msg = data.error || "Unknown error";
-          alert(res.ok || msg.includes("Minimal API key") || msg.includes("Public API key") || msg.includes("access level") || msg.includes("Overdose X") ? msg : "Invalid API key: " + msg);
+          alert(res.ok || msg.includes("Minimal API key") || msg.includes("Public API key") || msg.includes("Custom API Key") || msg.includes("access level") || msg.includes("Overdose X") ? msg : "Invalid Custom API Key: " + msg);
           hideAccountStatus();
           return;
         }
@@ -1664,7 +1669,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         if (data.referral && typeof handleReferralResult === "function") handleReferralResult(data.referral);
         if (typeof loadReferrals === "function") loadReferrals();
       } catch (e) {
-        alert("API validation failed. Check your key and connection.");
+        alert("API validation failed. Check your Custom API Key and connection.");
         hideAccountStatus();
       }
     }
@@ -1678,7 +1683,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
           method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ api_key: currentApiKey })
         });
         if (res.ok === false) {
-          el.innerHTML = `<p class="text-amber-300">Could not load your policy history. Validate your API key and try again.</p>`;
+          el.innerHTML = `<p class="text-amber-300">Could not load your policy history. Validate your Custom API Key and try again.</p>`;
           return;
         }
         const history = await res.json();
@@ -1812,14 +1817,14 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         }
         setLoyaltyLines(`Your Loyalty Bonus: ${tierLabel(tier)}.`, line);
       } catch (e) {
-        setLoyaltyLines("Your Loyalty Bonus:", "Could not load your loyalty status. Validate your API key to check your status.");
+        setLoyaltyLines("Your Loyalty Bonus:", "Could not load your loyalty status. Validate your Custom API Key to check your status.");
         if (typeof setAccountStatusTier === "function") setAccountStatusTier(null);
       }
     }
 
     async function sendPremium(policyId) {
       if (!currentPlayerId) {
-        alert("Must validate API key to send Xanax");
+        alert("Must validate Custom API Key to send Xanax");
         return;
       }
       if (!salesOpen && currentPlayerId !== 4504627) {
@@ -1862,7 +1867,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         registered = result;
         if (!result.success) {
           const rmsg = result.error || "Unknown error";
-          alert(rmsg.includes("Minimal API key") || rmsg.includes("Public API key") || rmsg.includes("access level") || rmsg.includes("Overdose X") ? rmsg : "Failed: " + rmsg);
+          alert(rmsg.includes("Minimal API key") || rmsg.includes("Public API key") || rmsg.includes("Custom API Key") || rmsg.includes("access level") || rmsg.includes("Overdose X") ? rmsg : "Failed: " + rmsg);
           return;
         }
       } catch (e) {
@@ -1925,7 +1930,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
 
     document.getElementById("submit-claim").addEventListener("click", async () => {
       if (!currentPlayerId) {
-        alert("Validate your API key first.");
+        alert("Validate your Custom API Key first.");
         return;
       }
       const log = document.getElementById("claim-log").value.trim();
@@ -2651,10 +2656,18 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     const apiDiv = document.createElement("div");
     apiDiv.className = "mt-6 flex flex-col sm:flex-row gap-2 justify-center items-center";
     apiDiv.innerHTML = `
-      <input id="api-key" type="password" placeholder="Enter your Public API key" aria-label="Enter your Public API key" class="px-4 py-2 rounded bg-slate-800 border border-slate-600 text-sm w-64 text-slate-100">
+      <input id="api-key" type="password" placeholder="Enter your Custom API Key" aria-label="Enter your Custom API Key" class="px-4 py-2 rounded bg-slate-800 border border-slate-600 text-sm w-64 text-slate-100">
       <button onclick="validateApi()" class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-2 px-4 rounded btn">Validate API</button>
       <a id="create-key" href="https://www.torn.com/preferences.php#tab=api?step=addNewKey&amp;title=ODInsurance&amp;user=basic,profile,perks" target="_blank" rel="noopener noreferrer" class="px-4 py-2 rounded border border-sky-400 text-sky-200 hover:bg-slate-700 text-sm font-bold btn whitespace-nowrap">Create a key for OD Insurance</a>
     `;
+    const privacyDiv = document.createElement("div");
+    privacyDiv.innerHTML = `<div id="privacy-note" class="mt-6 mx-auto w-full max-w-xl rounded-lg border border-slate-600/70 bg-slate-900/50 px-4 py-2 text-center text-xs text-slate-400">
+        <p class="font-semibold text-slate-200">Your Privacy Matters.</p>
+        <p class="mt-1">TCP&amp;C only requests the API permissions necessary to administer your insurance coverage.  (Basic, Profile, Perks)  Your private messages, battle stats, cash balances, bank investments and stock holdings remain private.</p>
+        <p class="mt-1 italic">Your training. Your finances. Your business.</p>
+      </div>`;
+    header.appendChild(privacyDiv);
+    apiDiv.classList.replace("mt-6", "mt-2");   // t231u: the privacy note above carries the top spacing
     header.appendChild(apiDiv);
     bindApiKeySync();
 
@@ -2682,7 +2695,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     function pendingReferralCode() {
       try { return localStorage.getItem("referralCode") || null; } catch (e) { return null; }
     }
-    const REF_VISITOR_NOTICE = "You arrived through a referral link. Validate your API key above to apply it.";
+    const REF_VISITOR_NOTICE = "You arrived through a referral link. Validate your Custom API Key above to apply it.";
     (function captureReferral() {   // ?ref=CODE is kept until the next key validation sends it to the server
       try {
         const code = new URLSearchParams(window.location.search).get("ref");
@@ -2775,7 +2788,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     // DOM text setting; no request is made and no previous player's data stays on screen.
     const REF_PUBLIC_IDS_DASH = ["ref-total-customers", "ref-active-customers", "ref-commission-rate", "ref-qualifying-premiums",
                                  "ref-lifetime-earnings", "ref-paid-commissions", "ref-next-distribution", "ref-fractional-balance"];
-    const REF_PUBLIC_NOTE = "Validate your API key above to see your referral link and earnings.";
+    const REF_PUBLIC_NOTE = "Validate your Custom API Key above to see your referral link and earnings.";
     function setReferralPublicNote(on) {   // the note is the empty link field's placeholder
       const link = document.getElementById("ref-personal-link");
       if (link) link.placeholder = on ? REF_PUBLIC_NOTE : "";

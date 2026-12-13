@@ -1070,7 +1070,7 @@ def torn_request(url, params, key, owner_budget=False, budget_timeout=0.0):
     Calls made with the owner key share a 30/minute budget."""
     key = str(key or "").strip()
     if not key.isalnum() or len(key) != 16:
-        raise TornError("API key must be 16 letters/numbers.")
+        raise TornError("Custom API Key must be 16 letters/numbers.")
     if owner_budget or key == (load_owner_key() or ""):
         if not OWNER_LIMITER.acquire(budget_timeout):
             raise TornError("Owner key rate budget reached; will retry shortly.")
@@ -1149,10 +1149,10 @@ def parse_faction(data):
 # t222u: customers may use a Public key (Overdose X is then declared, not detected). Owner access still needs a Minimal+ key.
 OWNER_PUBLIC_KEY_MESSAGE = ("Owner access needs a Minimal API key. A Public key is not enough to open the owner dashboard. "
                             "Please use a Minimal key in Torn (Settings → API Keys) and try again.")
-CUSTOM_KEY_MESSAGE = ("This custom key cannot read the data OD Insurance needs (it must allow at least basic and profile). "
-                      "Please use a Public API key (Torn Settings → API Keys) and try again.")
+CUSTOM_KEY_MESSAGE = ("This Custom API Key cannot read the data OD Insurance needs (it must allow at least basic and profile). "
+                      "Please use a Custom API Key (Torn Settings → API Keys) and try again.")
 ODX_DECLARE_REFUSED_MESSAGE = "Your key shows no Overdose X perk, so Standard payouts apply."
-KEY_CHECK_FAILED_MESSAGE = ("Could not verify your API key's access level with Torn right now. "
+KEY_CHECK_FAILED_MESSAGE = ("Could not verify your Custom API Key's access level with Torn right now. "
                             "Please try again in a moment.")
 # Player keys are only used for v1 user selections basic, perks and profile. basic and profile are Public; perks is Minimal.
 # t222u: Public keys are accepted (identity + faction only). They cannot read perks, so Overdose X cannot be detected from them and
@@ -1210,7 +1210,7 @@ def _key_access(api_key):
     except TornError as e:
         msg = str(e)
         low = msg.lower()
-        if low.startswith("api key must be") or "incorrect key" in low:
+        if low.startswith("api key must be") or low.startswith("custom api key must be") or "incorrect key" in low:
             raise KeyAccessError(msg, 400)  # Torn rejected the key itself (same wording as before)
         # Network error, timeout, Torn outage/maintenance, rate limit, unreadable response:
         # fail safely. The key is not let through unchecked.
@@ -1280,7 +1280,7 @@ def torn_user(api_key):
     try:
         data = torn_get("basic,perks,profile" if perks_ok else "basic,profile", api_key)
     except TornError as e:
-        if not perks_ok or "incorrect key" in str(e).lower() or str(e).lower().startswith("api key must be"):
+        if not perks_ok or "incorrect key" in str(e).lower() or str(e).lower().startswith("api key must be") or str(e).lower().startswith("custom api key must be"):
             raise
         log.warning("Torn perks read failed (%s); falling back to basic + profile", type(e).__name__)
         perks_ok = False
@@ -5445,9 +5445,9 @@ def admin_check_now():
 
 
 # t198u: customer data endpoints (policy history, loyalty status) require authentication inside the handler.
-AUTH_REQUIRED_MESSAGE = "Authentication required. Validate your API key and try again."
+AUTH_REQUIRED_MESSAGE = "Authentication required. Validate your Custom API Key and try again."
 AUTH_FORBIDDEN_MESSAGE = "You can only view your own policies."
-AUTH_UNAVAILABLE_MESSAGE = "Could not verify your API key right now. Please try again shortly."
+AUTH_UNAVAILABLE_MESSAGE = "Could not verify your Custom API Key right now. Please try again shortly."
 
 
 def authorize_player_request(requested_pid):
@@ -5674,7 +5674,7 @@ def register():
     except TornError as e:
         return err(str(e), torn_error_status(e))
     if key_player != player_id:
-        return err("API key does not belong to this player.", 403)
+        return err("Custom API Key does not belong to this player.", 403)
     access, perks_read = user_access(ku)
     if test_mode and access == "public":  # t222u: the owner's instant-active Test Purchase needs a Minimal+ key like every owner action
         return err(OWNER_PUBLIC_KEY_MESSAGE, 403)
