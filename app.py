@@ -6147,21 +6147,32 @@ def manual_claim():
     data = json_body()
     if data is None:
         return err("Request body must be JSON.")
-    policy_id = to_int(data.get("policy_id"))
-    if policy_id is None:
-        return err("Please select an active policy.")
+    raw_policy = data.get("policy_id")
+    has_policy = raw_policy is not None and str(raw_policy).strip() != ""
+    policy_id = to_int(raw_policy) if has_policy else None
+    if has_policy and (policy_id is None or policy_id <= 0):
+        return err("Please enter a valid policy ID.")
     event_text = str(data.get("event_text") or "").strip()
     if not event_text:
         return err("Please paste your overdose event.")
     keyless = not str(data.get("api_key") or "").strip()   # t258u: Claim Bot without a key (player ID + policy ID)
+    # t266u: without a key, EITHER the Torn player ID OR the policy ID is enough.
+    raw_player = data.get("player_id")
+    has_player = raw_player is not None and str(raw_player).strip() != ""
+    picked_note = None   # t266u: set when a player-ID-only claim had several eligible policies
     if keyless:
-        player_id = to_int(data.get("player_id"))
-        if player_id is None or player_id <= 0:
+        player_id = to_int(raw_player) if has_player else None
+        if has_player and (player_id is None or player_id <= 0):
             return err("Please enter your Torn player ID.")
-        limited = rate_limit_player("claim", player_id)
-        if limited:
-            return limited
+        if not has_player and not has_policy:
+            return err("Please enter your Torn player ID or your policy ID.")
+        if player_id is not None:
+            limited = rate_limit_player("claim", player_id)
+            if limited:
+                return limited
     else:
+        if policy_id is None:
+            return err("Please select an active policy.")
         try:
             player_id, _, *_ = torn_user(data.get("api_key"))
         except TornError as e:
@@ -6173,9 +6184,33 @@ def manual_claim():
     now = int(time.time())
     conn = db()
     try:
-        row = conn.execute("SELECT * FROM policies WHERE id = ?", (policy_id,)).fetchone()
-        if row is None or row["player_id"] != player_id:
-            return err("Policy not found for this player.", 404)
+        if keyless and policy_id is None:
+            # t266u: player ID only -> that player's eligible paid policies (active, or ended within the 24h grace).
+            # Several eligible: the most recently bought one; the response says which policy was used.
+            rows = conn.execute(
+                """SELECT * FROM policies WHERE player_id = ? AND paid_at IS NOT NULL
+                          AND status IN ('active', 'expired', 'claimed')
+                          AND (end_time IS NULL OR end_time = 0 OR end_time + ? >= ?)
+                   ORDER BY paid_at DESC, id DESC""", (player_id, CLAIM_GRACE, now)).fetchall()
+            if not rows:
+                return err("No paid policy found for this player that is active or ended within the last 24 hours.", 404)
+            row = rows[0]
+            policy_id = row["id"]
+            if len(rows) > 1:
+                picked_note = (f" You have {len(rows)} eligible policies; this claim was filed on policy #{policy_id}, "
+                               "the most recent one.")
+        else:
+            row = conn.execute("SELECT * FROM policies WHERE id = ?", (policy_id,)).fetchone()
+            if keyless and player_id is None:
+                # t266u: policy ID only -> the policy holder is resolved from the policy.
+                if row is None:
+                    return err("Policy not found for this player.", 404)
+                player_id = row["player_id"]
+                limited = rate_limit_player("claim", player_id)
+                if limited:
+                    return limited
+            if row is None or row["player_id"] != player_id:
+                return err("Policy not found for this player.", 404)
         if keyless:
             # t258u: a keyless claim is only for that player's own policy that is (or recently was) covered, and never
             # creates a second open review for the same policy.
@@ -6196,9 +6231,13 @@ def manual_claim():
         conn.close()
     if kind == "error":
         return err(a, b)
+    extra = {"policy_id": policy_id} if keyless else {}
+    if picked_note:
+        b = b + picked_note
+        extra["eligible_policies"] = len(rows)
     if kind == "already":
-        return jsonify({"success": True, "claim_id": a, "already_filed": True, "message": b})
-    return jsonify({"success": True, "claim_id": a, "message": b})
+        return jsonify({"success": True, "claim_id": a, "already_filed": True, "message": b, **extra})
+    return jsonify({"success": True, "claim_id": a, "message": b, **extra})
 
 
 # ----------------------------------------------------------------------------- CLI
