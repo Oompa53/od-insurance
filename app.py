@@ -4743,7 +4743,7 @@ PLAYER_RATE_LIMITS = {
 RATE_LIMIT_PATHS = (
     ("/api/validate-key", "auth"), ("/api/admin/login", "auth"),
     ("/api/referral/me", "auth"), ("/api/referral/dashboard", "auth"),
-    ("/api/history", "player"), ("/api/loyalty", "player"),
+    ("/api/history", "player"), ("/api/loyalty", "player"), ("/api/loyalty/progress", "player"),
     ("/api/register", "register"), ("/api/claim/manual", "claim"),
 )
 
@@ -5774,15 +5774,29 @@ def loyalty(player_id=None):
     pid, problem = authorize_player_request(pid)
     if problem:
         return problem
+    return jsonify(loyalty_payload(pid))
+
+
+def loyalty_payload(pid):
     conn = db()
     qualifying, bonus = loyalty_at(conn, pid, int(time.time()))
     conn.close()
     nxt = loyalty_next_tier(qualifying)
-    return jsonify({"qualifying_premium_90d": qualifying, "tier": loyalty_tier_for(qualifying)[0], "bonus_xanax": bonus,
-                    "next_tier": nxt[0] if nxt else None, "next_tier_needs": nxt[1] if nxt else None,
-                    "window_days": LOYALTY_WINDOW_DAYS,
-                    "tiers": [{"name": LOYALTY_BASE_NAME, "min_premium": 0, "bonus_xanax": 0}] +
-                             [{"name": n, "min_premium": need, "bonus_xanax": b} for need, b, n in reversed(LOYALTY_TIERS)]})
+    return {"qualifying_premium_90d": qualifying, "tier": loyalty_tier_for(qualifying)[0], "bonus_xanax": bonus,
+            "next_tier": nxt[0] if nxt else None, "next_tier_needs": nxt[1] if nxt else None,
+            "window_days": LOYALTY_WINDOW_DAYS,
+            "tiers": [{"name": LOYALTY_BASE_NAME, "min_premium": 0, "bonus_xanax": 0}] +
+                     [{"name": n, "min_premium": need, "bonus_xanax": b} for need, b, n in reversed(LOYALTY_TIERS)]}
+
+
+@app.post("/api/loyalty/progress")
+def loyalty_progress():
+    """t258u: bonus progress for a keyless customer. Body: {player_id}. Returns only the loyalty tier progress of that
+    player ID (computed from its paid policies), never policy details, names or keys. Rate limited per IP."""
+    pid = to_int((json_body() or {}).get("player_id"))
+    if pid is None or pid <= 0:
+        return err("Invalid player_id.", 400)
+    return jsonify(loyalty_payload(pid))
 
 
 @app.route("/api/history", methods=["POST"])
@@ -5900,6 +5914,41 @@ def referral_dashboard():
     return jsonify(out)
 
 
+# ----------------------------------------------------------------------------- keyless customers (t258u)
+KEYLESS_NEEDS_KEY_MESSAGE = ("A Custom API Key is needed for the Overdose X benefit and the referral program. "
+                            "Validate your Custom API Key, or buy without one.")
+KEYLESS_LOOKUP_FAILED = "Could not check that player ID with Torn right now. Please try again shortly."
+KEYLESS_UNKNOWN_PLAYER = "That Torn player ID was not found. Check the ID and try again."
+
+
+def lookup_player_public(player_id):
+    """t258u: public name + faction of a player id, read with the owner key (v2 /user/{id}/profile, v1 profile fallback).
+    Returns (name, (faction_id, faction_name)). Raises TornError. No customer key is involved."""
+    key = load_owner_key()
+    if not key:
+        raise TornError(KEYLESS_LOOKUP_FAILED)
+    data = None
+    try:
+        data = torn_request(f"{TORN_V2}/user/{int(player_id)}/profile", {}, key, owner_budget=True, budget_timeout=3)
+    except TornError as e:
+        if "incorrect id" in str(e).lower() or "not found" in str(e).lower():
+            raise TornError(KEYLESS_UNKNOWN_PLAYER)
+        try:
+            data = torn_request(f"{TORN_V1}/user/{int(player_id)}", {"selections": "profile"}, key,
+                                owner_budget=True, budget_timeout=3)
+        except TornError as e2:
+            if "incorrect id" in str(e2).lower() or "not found" in str(e2).lower():
+                raise TornError(KEYLESS_UNKNOWN_PLAYER)
+            raise TornError(KEYLESS_LOOKUP_FAILED) from e
+    prof = data.get("profile") if isinstance(data, dict) and isinstance(data.get("profile"), dict) else data
+    name = (prof or {}).get("name") if isinstance(prof, dict) else None
+    pid = to_int((prof or {}).get("id") or (prof or {}).get("player_id")) if isinstance(prof, dict) else None
+    if not name or (pid is not None and pid != int(player_id)):
+        raise TornError(KEYLESS_UNKNOWN_PLAYER)
+    fid, fname = parse_faction(data)
+    return str(name)[:60], (fid, fname)
+
+
 @app.post("/api/register")
 def register():
     """Create a policy. Normal players: status 'pending' until the Xanax payment is seen.
@@ -5924,21 +5973,40 @@ def register():
     if player_id is None or player_id <= 0:
         return err("Invalid player_id.")
     test_mode = bool(data.get("test_mode")) and player_id == OWNER_ID
+    # t258u: per-player limit before any owner-key lookup (the later check below stays for the keyed path)
+    if not str(data.get("api_key") or "").strip():
+        limited = rate_limit_player("register", player_id)
+        if limited:
+            return limited
     conn = db()
     sales_open, pause_message = get_sales(conn)
     conn.close()
     if not sales_open and not test_mode:  # owner's Test Purchase still works while paused
         return err(pause_message, 503)
-    try:
-        ku = torn_user(data.get("api_key"))  # raw key is never stored
-        key_player, name, odx_detected, faction = ku
-    except TornError as e:
-        return err(str(e), torn_error_status(e))
-    if key_player != player_id:
-        return err("Custom API Key does not belong to this player.", 403)
-    access, perks_read = user_access(ku)
-    if test_mode and access == "public":  # t222u: the owner's instant-active Test Purchase needs a Minimal+ key like every owner action
-        return err(OWNER_PUBLIC_KEY_MESSAGE, 403)
+    keyless = not str(data.get("api_key") or "").strip()   # t258u: buy with the player ID alone (Standard payouts)
+    if keyless:
+        if parse_bool(data.get("odx_declared")) or data.get("ref") or test_mode:
+            return err(KEYLESS_NEEDS_KEY_MESSAGE, 400)
+        try:
+            name, faction = lookup_player_public(player_id)
+        except TornError as e:
+            msg = str(e)
+            return err(msg if msg in (KEYLESS_UNKNOWN_PLAYER, KEYLESS_LOOKUP_FAILED) else KEYLESS_LOOKUP_FAILED,
+                       404 if msg == KEYLESS_UNKNOWN_PLAYER else 503)
+        ku = None
+        odx_detected = False
+        access, perks_read = "keyless", False
+    else:
+        try:
+            ku = torn_user(data.get("api_key"))  # raw key is never stored
+            key_player, name, odx_detected, faction = ku
+        except TornError as e:
+            return err(str(e), torn_error_status(e))
+        if key_player != player_id:
+            return err("Custom API Key does not belong to this player.", 403)
+        access, perks_read = user_access(ku)
+        if test_mode and access == "public":  # t222u: the owner's instant-active Test Purchase needs a Minimal+ key like every owner action
+            return err(OWNER_PUBLIC_KEY_MESSAGE, 403)
     # t222u: effective Overdose X = detected from the key's perks OR declared by the buyer. A declaration is only accepted when the
     # key could not show perks (Public / Custom without perks / perks read skipped). When perks were read, they decide: a
     # declaration is ignored if the perk was detected anyway, and refused if the key shows no perk.
@@ -5948,9 +6016,10 @@ def register():
     declared = bool(declared and not perks_read)
     odx = bool(odx_detected or declared)
     odx_source = "detected" if odx_detected else ("declared" if declared else "none")
-    limited = rate_limit_player("register", player_id)  # t203u: before the owner-key purchase snapshot
-    if limited:
-        return limited
+    if not keyless:
+        limited = rate_limit_player("register", player_id)  # t203u: before the owner-key purchase snapshot
+        if limited:
+            return limited
     fac_id, fac_name = faction if faction else (None, None)
 
     now = int(time.time())
@@ -6084,13 +6153,22 @@ def manual_claim():
     event_text = str(data.get("event_text") or "").strip()
     if not event_text:
         return err("Please paste your overdose event.")
-    try:
-        player_id, _, *_ = torn_user(data.get("api_key"))
-    except TornError as e:
-        return err(str(e), torn_error_status(e))
-    limited = rate_limit_player("claim", player_id)  # t203u: before the owner-key counter fetch
-    if limited:
-        return limited
+    keyless = not str(data.get("api_key") or "").strip()   # t258u: Claim Bot without a key (player ID + policy ID)
+    if keyless:
+        player_id = to_int(data.get("player_id"))
+        if player_id is None or player_id <= 0:
+            return err("Please enter your Torn player ID.")
+        limited = rate_limit_player("claim", player_id)
+        if limited:
+            return limited
+    else:
+        try:
+            player_id, _, *_ = torn_user(data.get("api_key"))
+        except TornError as e:
+            return err(str(e), torn_error_status(e))
+        limited = rate_limit_player("claim", player_id)  # t203u: before the owner-key counter fetch
+        if limited:
+            return limited
 
     now = int(time.time())
     conn = db()
@@ -6098,6 +6176,16 @@ def manual_claim():
         row = conn.execute("SELECT * FROM policies WHERE id = ?", (policy_id,)).fetchone()
         if row is None or row["player_id"] != player_id:
             return err("Policy not found for this player.", 404)
+        if keyless:
+            # t258u: a keyless claim is only for that player's own policy that is (or recently was) covered, and never
+            # creates a second open review for the same policy.
+            if row["paid_at"] is None or row["status"] not in ("active", "expired", "claimed"):
+                return err("This policy is not active for this player.", 409)
+            if row["end_time"] and now > row["end_time"] + CLAIM_GRACE:
+                return err("Manual claims must be filed within 24 hours of coverage ending.", 409)
+            if conn.execute("SELECT 1 FROM claims WHERE policy_id = ? AND status = 'needs_review' LIMIT 1",
+                            (policy_id,)).fetchone():
+                return err("A claim on this policy is already waiting for review.", 409)
         # Fetch counters (and faction, if needed) before the write transaction so a slow Torn
         # call doesn't hold the DB lock.
         stats, fetch_error = read_fresh_stats(player_id, now)

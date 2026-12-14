@@ -354,9 +354,9 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       <div class="flex gap-4">
         <div class="flex-shrink-0 w-10 h-10 rounded-full bg-sky-600 flex items-center justify-center font-bold text-white">1</div>
         <div>
-          <h3 class="font-semibold text-sky-300">Validate your Custom API Key</h3>
+          <h3 class="font-semibold text-sky-300">Enter your Torn player ID</h3>
           <p class="text-sm text-slate-300 mt-1">
-            Enter your Custom API Key so we can verify your account, insurance eligibility and loyalty benefits.
+            Enter your Torn player ID to buy a policy. Validate your Custom API Key only if you want the Overdose X benefit or the referral program.
           </p>
         </div>
       </div>
@@ -400,6 +400,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     <div id="key-rules-body" class="collapse-body" hidden>
     <ul class="space-y-2 text-sm text-slate-200">
       <li>• You must purchase the policy <strong>before</strong> taking the drug. Coverage starts when the Xanax is received.</li>
+      <li>• A Custom API Key is only needed for the Overdose X benefit or the referral program. Otherwise you can buy with your Torn player ID.</li>
       <li>• You must send the exact number of Xanax shown on the card and use the exact message. Wrong amount or wrong message = no coverage.</li>
     </ul>
     <div id="unmatched-payments-rules" class="mt-4 mb-4">
@@ -716,6 +717,10 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     <h2 class="text-2xl font-bold text-sky-400 mb-4">Claim Bot</h2>
     <p class="mb-4 text-sm text-slate-200">File a claim manually if auto-claim did not trigger. Paste your overdose event log below.<br>
     <strong>Please wait at least 15 minutes from the time of your OD to submit a claim manually.</strong></p>
+    <div id="claim-keyless" class="grid grid-cols-1 md:grid-cols-2 gap-2 mb-4">
+      <input id="claim-player-id" type="text" inputmode="numeric" placeholder="Your Torn player ID (if you did not validate a key)" aria-label="Your Torn player ID" class="w-full bg-slate-800 border border-slate-600 rounded p-3 text-sm text-slate-100">
+      <input id="claim-policy-id" type="text" inputmode="numeric" placeholder="Your policy ID (shown after purchase)" aria-label="Your policy ID" class="w-full bg-slate-800 border border-slate-600 rounded p-3 text-sm text-slate-100">
+    </div>
     <select id="claim-policy" class="w-full bg-slate-800 border border-slate-600 rounded p-3 text-sm mb-4 text-slate-100">
       <option value="">Validate your Custom API Key to load your active policies</option>
     </select>
@@ -1156,6 +1161,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         <button type="button" id="payment-panel-close" class="px-3 py-1 rounded border border-sky-400 text-sky-200 hover:bg-slate-700 text-sm font-bold">Close</button>
       </div>
       <p class="mt-3"><span id="payment-status" class="inline-block text-xs font-semibold px-2 py-0.5 rounded-full bg-orange-900/50 border border-orange-500 text-orange-300">Awaiting payment</span></p>
+      <p id="payment-policy-id" class="mt-2 text-xs text-slate-400"></p>
       <p id="payment-policy" class="text-lg font-semibold text-white mt-3"></p>
       <dl class="mt-3 space-y-3">
         <div class="bg-slate-800/50 rounded p-3">
@@ -1260,6 +1266,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     const SALES_PAUSED_DEFAULT = "New policy sales are temporarily paused. Existing policies, payment checks, and claims continue to work normally.";
     let selectedMultipliers = JSON.parse(localStorage.getItem("selectedMultipliers") || "{}");
     let currentApiKey = null;
+    let keylessSession = false;   // t258u: identified by player ID only (no Custom API Key)
 
     function getDurationHours(p) {
       if (p.id === "ecstasy" || p.id === "vicodin") return 2;
@@ -1450,7 +1457,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
                 <p class="text-lg font-bold text-amber-300 font-mono">${p.message}</p>
               </div>
               <button onclick="sendPremium('${p.id}')" ${buyDisabled ? "disabled" : ""} class="w-full mt-2 ${buyDisabled ? 'bg-slate-600 text-slate-300 cursor-not-allowed opacity-60' : 'bg-sky-600 hover:bg-sky-500 text-white btn'} font-bold py-2 rounded">${buttonText}</button>
-              ${currentPlayerId ? "" : `<p class="text-xs text-slate-400 text-center">Must validate Custom API Key to send Xanax</p>`}
+              ${currentPlayerId ? ((typeof keylessSession !== "undefined" && keylessSession) ? `<p class="text-xs text-slate-400 text-center">Buying with player ID ${esc(currentPlayerId)} (Standard payouts). Validate your Custom API Key for Overdose X or referrals.</p>` : "") : `<p class="text-xs text-slate-400 text-center">Enter your Torn player ID or validate your Custom API Key to buy a policy.</p>`}
             </div>
           </div>`;
 
@@ -1663,6 +1670,29 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         wrap.classList.add(...(isOn ? on : off));
       }
     }
+    // t258u: keyless identification. The player ID is checked by the server when the policy is registered.
+    function usePlayerId() {
+      const inp = document.getElementById("player-id-input");
+      const raw = String(inp && inp.value || "").trim();
+      if (!/^\d{1,10}$/.test(raw) || parseInt(raw, 10) <= 0) { alert("Please enter your Torn player ID (numbers only)."); return; }
+      currentPlayerId = parseInt(raw, 10);
+      currentApiKey = null;
+      keylessSession = true;
+      hasOdx = false;
+      odxMode = null;
+      odxDeclared = false;
+      showAccountStatus("Player", currentPlayerId, false);
+      const odxEl = document.getElementById("account-status-odx"); if (odxEl) odxEl.textContent = "Not checked (no key)";
+      document.getElementById("owner-controls").classList.add("hidden");
+      hideDashboard();
+      renderPolicies();
+      loadSalesStatus();
+      const h = document.getElementById("policy-history");
+      if (h) h.innerHTML = `<p class="text-slate-400">Validate your Custom API Key to load history.</p>`;
+      fillClaimPolicies([]);
+      loadLoyalty();
+    }
+
     async function validateApi(inputId) {
       const source = (typeof inputId === "string" && document.getElementById(inputId)) || document.getElementById("api-key");
       if (source) syncApiKeyInputs(source);
@@ -1688,6 +1718,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         }
         currentPlayerId = data.player_id;
         currentApiKey = key;
+        keylessSession = false;
         hasOdx = !!data.has_overdose_x;
         odxMode = odxModeFrom(data);
         odxDeclared = false;
@@ -1709,7 +1740,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     }
 
     async function loadHistory() {
-      if (!currentPlayerId) return;
+      if (!currentPlayerId || (typeof keylessSession !== "undefined" && keylessSession)) return;
       const el = document.getElementById("policy-history");
       try {
         // t198u: the server requires the validated key (POST body, never the URL) to return this player's policies.
@@ -1828,8 +1859,9 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     async function loadLoyalty() {
       if (!currentPlayerId) return;
       try {
-        const res = await fetch(`${API_BASE}/api/loyalty/${currentPlayerId}`, {
-          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ api_key: currentApiKey })
+        const keylessNow = typeof keylessSession !== "undefined" && keylessSession;
+        const res = await fetch(keylessNow ? `${API_BASE}/api/loyalty/progress` : `${API_BASE}/api/loyalty/${currentPlayerId}`, {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(keylessNow ? { player_id: currentPlayerId } : { api_key: currentApiKey })
         });
         if (res.ok === false) throw new Error("loyalty " + res.status);
         const data = await res.json();
@@ -1858,7 +1890,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
 
     async function sendPremium(policyId) {
       if (!currentPlayerId) {
-        alert("Must validate Custom API Key to send Xanax");
+        alert("Enter your Torn player ID or validate your Custom API Key to buy a policy.");
         return;
       }
       if (!salesOpen && currentPlayerId !== 4504627) {
@@ -1887,7 +1919,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
             player_id: currentPlayerId,
             message: p.message,
             xanax_sent: cost,
-            api_key: currentApiKey,
+            api_key: (typeof keylessSession !== "undefined" && keylessSession) ? undefined : currentApiKey,
             policy_type: p.id,
             premium: cost,
             duration_hours: getDurationHours(p),
@@ -1924,7 +1956,8 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         mult,
         recipient: r.send_to || "OompaX [4504627]",
         amount: r.premium_xanax ?? cost,
-        message: r.required_message || p.message
+        message: r.required_message || p.message,
+        policyId: r.policy_id
       });
     }
 
@@ -1942,6 +1975,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       set("payment-amount", String(info.amount));
       set("payment-message", info.message);
       set("payment-status", "Awaiting payment");
+      set("payment-policy-id", info.policyId ? `Policy ID: ${info.policyId} (keep it for a manual claim)` : "");   // t258u
       ["recipient", "amount", "message"].forEach(k => { const b = document.getElementById("payment-copy-" + k); if (b) b.textContent = "Copy"; });
       if (panel.classList) panel.classList.remove("hidden");
       if (typeof panel.scrollIntoView === "function") panel.scrollIntoView({ block: "start" });
@@ -1963,8 +1997,11 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     })();
 
     document.getElementById("submit-claim").addEventListener("click", async () => {
-      if (!currentPlayerId) {
-        alert("Validate your Custom API Key first.");
+      const klPlayer = String((document.getElementById("claim-player-id") || {}).value || "").trim();
+      const klPolicy = String((document.getElementById("claim-policy-id") || {}).value || "").trim();
+      const keylessClaim = (!currentPlayerId || (typeof keylessSession !== "undefined" && keylessSession)) && (klPlayer || klPolicy);
+      if (!currentPlayerId && !keylessClaim) {
+        alert("Validate your Custom API Key, or enter your Torn player ID and policy ID.");
         return;
       }
       const log = document.getElementById("claim-log").value.trim();
@@ -1973,16 +2010,17 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         return;
       }
       const msgEl = document.getElementById("claim-message");
-      const policyId = document.getElementById("claim-policy").value;
-      if (!policyId) {
-        msgEl.textContent = "Please select an active policy.";
+      const policyId = keylessClaim ? klPolicy : document.getElementById("claim-policy").value;
+      if (!policyId || (keylessClaim && (!/^\d+$/.test(klPlayer) || !/^\d+$/.test(klPolicy)))) {
+        msgEl.textContent = keylessClaim ? "Please enter your Torn player ID and policy ID." : "Please select an active policy.";
         return;
       }
       try {
         const res = await fetch(`${API_BASE}/api/claim/manual`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ api_key: currentApiKey, policy_id: parseInt(policyId, 10), event_text: log })
+          body: JSON.stringify(keylessClaim ? { player_id: parseInt(klPlayer, 10), policy_id: parseInt(policyId, 10), event_text: log }
+            : { api_key: currentApiKey, policy_id: parseInt(policyId, 10), event_text: log })
         });
         const data = await res.json();
         if (data.success) {
@@ -2754,6 +2792,15 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     header.appendChild(privacyDiv);
     apiDiv.classList.remove("mt-6");   // t231u: the privacy note above carries the top spacing; t234u: no gap, the note and the key row form one unit
     header.appendChild(apiDiv);
+    // t258u: buy without a Custom API Key by entering the Torn player ID
+    const idDiv = document.createElement("div");
+    idDiv.id = "player-id-row";
+    idDiv.className = "od-keyrow mt-3 flex flex-col md:flex-row gap-2 justify-center items-stretch md:items-center";
+    idDiv.innerHTML = `
+      <input id="player-id-input" type="text" inputmode="numeric" placeholder="Or enter your Torn player ID" aria-label="Or enter your Torn player ID" class="od-keyinput px-4 py-2 rounded-lg bg-slate-800 border border-slate-600 text-sm w-full md:w-64 text-slate-100">
+      <button type="button" onclick="usePlayerId()" class="od-keybtn od-keybtn-secondary px-4 py-2 rounded-lg border border-sky-400 text-sky-200 hover:bg-sky-900/40 font-bold btn whitespace-nowrap">Continue without a key</button>
+    `;
+    header.appendChild(idDiv);
     bindApiKeySync();
 
     const ownerDiv = document.createElement("div");
