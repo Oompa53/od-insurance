@@ -385,7 +385,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         <div>
           <h3 class="font-semibold text-sky-300">Receive your payout if you overdose</h3>
           <p class="text-sm text-slate-300 mt-1">
-            If you validated your Public or Custom API Key, we automatically monitor for covered overdoses and file claims on your behalf. If you bought with only your Torn player ID, you must file your claim yourself in the Claim Bot using your player ID and policy ID. All approved payouts are made in Xanax within eight hours, frequently within two.
+            If you validated your Public or Custom API Key, we automatically monitor for covered overdoses and file claims on your behalf. If you bought with only your Torn player ID, forward your overdose event to claim: Go to your Torn <a href="https://www.torn.com/page.php?sid=events" target="_blank" rel="noopener" class="text-sky-400 underline">Events</a> page, click the paper plane (Send Event) icon on your overdose event (Desktop: right side of the event • Mobile: tap the event, then tap the paper plane), and forward it to <a href="https://www.torn.com/profiles.php?XID=4504627" target="_blank" rel="noopener" class="text-sky-400 underline">OompaX [4504627]</a>. If you cannot forward it, use the Claim Bot below as a backup with your player ID, policy ID and Events paste. All approved payouts are made in Xanax within eight hours, frequently within two.
           </p>
         </div>
       </div>
@@ -418,7 +418,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       <li>• All claim payouts are made in Xanax.</li>
       <li>• <strong>Standard vs ODX:</strong> every card shows two payouts per claim. <strong>Standard</strong> is the payout for players without the Overdose X perk. <strong>ODX</strong> is the higher payout for players with the verified Overdose X faction perk. Both amounts are in Xanax, and the loyalty bonus (where it applies) is added on top.</li>
       <li>• Payouts are sent within 8 hours (frequently within 2 hours).</li>
-      <li>• If you validated your Public or Custom API Key, we automatically detect overdoses through the Torn API and file claims for you. If you bought with only your Torn player ID, you must file your claim yourself in the Claim Bot below (within 24 hours) using your player ID and policy ID.</li>
+      <li>• If you validated your Public or Custom API Key, we automatically detect overdoses through the Torn API and file claims for you. If you bought with only your Torn player ID, forward your overdose event to claim (within 24 hours): Go to your Torn <a href="https://www.torn.com/page.php?sid=events" target="_blank" rel="noopener" class="text-sky-400 underline">Events</a> page, click the paper plane (Send Event) icon on your overdose event (Desktop: right side of the event • Mobile: tap the event, then tap the paper plane), and forward it to <a href="https://www.torn.com/profiles.php?XID=4504627" target="_blank" rel="noopener" class="text-sky-400 underline">OompaX [4504627]</a>. If you cannot forward it, use the Claim Bot below as a backup with your player ID, policy ID and Events paste.</li>
     </ul>
     </div>
   </section>
@@ -717,9 +717,9 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
 
   <section id="claim-bot" class="quicknav-target card rounded-xl p-6 mb-8">
     <h2 class="text-2xl font-bold text-sky-400 mb-4">Claim Bot</h2>
-    <p class="mb-4 text-sm text-slate-200">Bought with only your player ID? File your claim here. Key holders can also file here if auto-claim did not trigger. Paste your time-stamped overdose event log below, and send OompaX [4504627] the event in Torn.<br>
+    <p class="mb-4 text-sm text-slate-200">Bought with only your player ID? Forward your overdose event to claim: Go to your Torn <a href="https://www.torn.com/page.php?sid=events" target="_blank" rel="noopener" class="text-sky-400 underline">Events</a> page, click the paper plane (Send Event) icon on your overdose event (Desktop: right side of the event • Mobile: tap the event, then tap the paper plane), and forward it to <a href="https://www.torn.com/profiles.php?XID=4504627" target="_blank" rel="noopener" class="text-sky-400 underline">OompaX [4504627]</a>. The Claim Bot below is the backup. Key holders can also file here if auto-claim did not trigger. Paste your time-stamped overdose event log below, and send OompaX [4504627] the event in Torn.<br>
     <strong>Please wait at least 15 minutes from the time of your OD to submit a claim manually.</strong></p>
-    <p id="claim-keyless-note" class="mb-2 text-xs text-slate-400">No Public or Custom API Key? Enter both your Torn player ID and your policy ID.</p>
+    <p id="claim-keyless-note" class="mb-2 text-xs text-slate-400">Backup if you did not forward your event: No Public or Custom API Key? Enter both your Torn player ID and your policy ID.</p>
     <div id="claim-keyless" class="grid grid-cols-1 md:grid-cols-2 gap-2 mb-4">
       <input id="claim-player-id" type="text" inputmode="numeric" placeholder="Your Torn player ID (if you did not validate a key)" aria-label="Your Torn player ID" class="w-full bg-slate-800 border border-slate-600 rounded p-3 text-sm text-slate-100">
       <input id="claim-policy-id" type="text" inputmode="numeric" placeholder="Your policy ID (shown after purchase)" aria-label="Your policy ID" class="w-full bg-slate-800 border border-slate-600 rounded p-3 text-sm text-slate-100">
@@ -850,6 +850,15 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         </div>
         <div class="od-card-body od-flush">
           <div id="dash-unmatched" class="od-table-wrap"></div>
+        </div>
+      </div>
+      <!-- t276u: forwarded overdose events that did not become a claim -->
+      <div class="od-card" style="--accent:#a78bfa">
+        <div class="od-card-head">
+          <svg class="od-ico" aria-hidden="true"><use href="#od-i-inbox"/></svg><h3>Forwarded events needing attention</h3><span id="dash-forwards-count" class="od-count" title="rows shown"></span>
+        </div>
+        <div class="od-card-body od-flush">
+          <div id="dash-forwards" class="od-table-wrap"></div>
         </div>
       </div>
       <div class="od-card" style="--accent:#f87171">
@@ -2623,6 +2632,21 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
           <td class="od-note">${esc(c.note || "")}${c.manual_text || c.source === "manual" ? `<div class="od-sub">${esc((c.manual_text || c.event_text || "").slice(0, 200))}</div>` : ""}</td>
           <td><div class="od-actions">${c.status === "needs_review" ? actBtn("Approve", `claimAction(${c.id}, 'approve', '${esc(c.policy_type)}')`, "bg-green-700 hover:bg-green-600") : ""}${c.status === "pending" ? `<button data-confirm="${esc(c.confirm_paid || "")}" onclick="claimAction(${c.id}, 'paid', this)" class="od-btn od-btn-xs od-btn-ok">Mark paid</button>` : ""}${actBtn("Deny", `claimAction(${c.id}, 'deny')`, "bg-red-800 hover:bg-red-700")}</div></td>
         </tr>`), "No claims to pay or review.");
+
+      const fw = document.getElementById("dash-forwards");
+      if (fw) {
+        setCount("dash-forwards-count", (d.forwards || []).length, true);
+        fw.innerHTML = dashTable(
+          ["Forwarded", "From", "Overdose", "Drug", "Result", "Reason"],
+          (d.forwards || []).map(r => `<tr>
+          <td class="od-nowrap">${fmtTime(r.event_time)}</td>
+          <td>${r.sender_id ? playerLink(r.sender_id, r.sender_name) : esc(r.sender_name || "?")}</td>
+          <td class="od-nowrap">${r.od_time ? fmtTime(r.od_time) : "—"}</td>
+          <td>${esc(r.drug || "—")}</td>
+          <td>${odBadge(esc(r.outcome), r.outcome === "needs_review" ? "warn" : "mute")}${r.policy_id ? `<div class="od-sub">policy #${esc(r.policy_id)}</div>` : ""}</td>
+          <td class="od-note" title="${esc(r.raw_text || "")}">${esc(r.reason || "")}</td>
+        </tr>`), "No forwarded events need attention.");
+      }
 
       document.getElementById("dash-unmatched").innerHTML = dashTable(
         ["Received", "From", { label: "Amount", right: true }, "Message", "Reason", showClosedUnmatched ? "Status" : ""],

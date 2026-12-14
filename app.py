@@ -6,7 +6,7 @@ Production (Railway):    gunicorn -c gunicorn.conf.py app:app   (one worker + th
 Confirm a payment:       python app.py confirm <policy_id>
 Check payments + ODs:    python app.py poll       |  python app.py odcheck
 Sales switch:            python app.py sales on | off | status
-Owner lists/actions:     python app.py summary | claims [all] | unmatched [all] | refunds | overdoses
+Owner lists/actions:     python app.py summary | claims [all] | unmatched [all] | forwards [all] | refunds | overdoses
                          python app.py pay <claim_id> | reject|deny <claim_id> <reason>
                          python app.py approve <claim_id> [drug] [payout] [odx=on|off] [tier=N]
                          python app.py refund-unmatched <id> [note] | ignore-unmatched <id> [note] | refunded <policy_id>
@@ -199,25 +199,50 @@ DRUG_ALIASES = {
 }
 DRUG_DISPLAY = {"xanax": "Xanax", "ecstasy": "Ecstasy", "lsd": "LSD", "vicodin": "Vicodin"}
 NOT_AN_OD_EVENT = ("That doesn't look like a Torn overdose event. Paste the event from your Events page "
-                   "(for example: 'You overdosed on some Xanax going to the hospital...').")
+                   "(for example: 'You overdosed on some Xanax going to the hospital...' or "
+                   "'You took some Xanax and downed a glass of water. ... You overdosed.').")
 # t269u: manual claims must paste the overdose entry from the Events page. Real samples from the owner:
 #   Events: "02:29:32 - 07/12/26 You overdosed on some Xanax from The $yndicate's armory going to the hospital for 83h 20m and losing 505 energy, 0 nerve and 3,800 happiness"
 #   Log:    "02:29:32 - 07/12/26 You took some Xanax and downed a glass of water. A headache was followed by nausea and vomiting. You overdosed."
-LOG_NOT_EVENTS = "Please paste the overdose notification from your Events page, not your Log."
+# t276u: the second wording is also how a forwarded overdose event reads in Events (owner's forwarded sample, ecstasy),
+# so both wordings are accepted now. Text with no overdose sentence is still rejected.
+LOG_NOT_EVENTS = "Please paste the overdose notification from your Events page, not your Log."   # no longer returned (t276u)
 _RX_EVENTS_OD = re.compile(
     r"you overdosed on\s+(?:(?:[\d,]+\s*x|an?|some|one)\s+)?\S.*?\s+going to the hospital\s+for\s+\d", re.I)
 _RX_LOG_OD = re.compile(r"\byou (?:have |had )?overdosed\b(?!\s+on\b)", re.I)
+# t276u wording (b): "<taking the drug> ... You overdosed." Known taking sentences: Xanax and ecstasy (real samples).
+_RX_B_TAKEN = re.compile(
+    r"\byou\s+(?:took|popped|smoked|injected|snorted|dropped|ate|used|swallowed)\s+(?:(?:[\d,]+\s*x|an?|some|one|the)\s+)*"
+    r"(?P<drug>[a-z]+(?:\s+[a-z]+)?)\b", re.I)
+
+
+def _b_drug(text):
+    """Drug named in a wording (b) overdose ("You took some Xanax ...", "You popped the ecstasy pill ..."), or None."""
+    for m in _RX_B_TAKEN.finditer(text):
+        words = m.group("drug").lower().split()
+        for w in (words[0], words[-1]):
+            w = w[:-1] if w.endswith("s") and w[:-1] in DRUG_ALIASES else w   # "ecstasy pills"
+            if w in DRUG_ALIASES:
+                return DRUG_ALIASES[w], w
+    return None
+
+
+def is_b_overdose(text):
+    """True if text holds a wording (b) overdose: a drug-taking sentence and a later "You overdosed." (not "overdosed on")."""
+    m = _RX_LOG_OD.search(text)
+    return bool(m and _b_drug(text[:m.start()]))
 
 
 def check_events_format(event_text):
-    """t269u: None if the paste holds an Events-page overdose entry
-    ("You overdosed on <qty> <drug> [from <source>] going to the hospital for <time> ..."),
-    else the error message to return: LOG_NOT_EVENTS for Log-style text, NOT_AN_OD_EVENT otherwise."""
+    """None if the paste holds an Events overdose entry, in either wording:
+      (a) "You overdosed on <qty> <drug> [from <source>] going to the hospital for <time> ..."
+      (b) "You took some Xanax and downed a glass of water. ... You overdosed." / "You popped the ecstasy pill ..." (t276u)
+    else NOT_AN_OD_EVENT."""
     text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", str(event_text or "")))).strip()
     if _RX_EVENTS_OD.search(text):
         return None
-    if _RX_LOG_OD.search(text):
-        return LOG_NOT_EVENTS
+    if is_b_overdose(text):
+        return None
     return NOT_AN_OD_EVENT
 
 OWNER_ID = 4504627            # OompaX: receives premiums; may use Test Purchase mode
@@ -447,6 +472,24 @@ def init_db():
         """)
         # t245u: the policy a payment was credited to; t247u: how the row was closed (dashboard / cli / auto re-check)
         _add_columns(conn, "unmatched_payments", [("policy_id", "INTEGER"), ("resolved_via", "TEXT")])
+        # t276u: events forwarded to OompaX ("<name> sent you an event: ..."), one row per forwarded event id
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS forwarded_events (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_id    TEXT NOT NULL UNIQUE,
+                sender_id   INTEGER,
+                sender_name TEXT,
+                event_time  INTEGER NOT NULL,      -- when it was forwarded
+                od_time     INTEGER,               -- the inner (overdose) timestamp
+                drug        TEXT,
+                raw_text    TEXT,
+                outcome     TEXT NOT NULL,         -- filed / merged / not_overdose / unmatched / needs_review / rejected / error
+                reason      TEXT,
+                claim_id    INTEGER,
+                policy_id   INTEGER,
+                created_at  INTEGER NOT NULL
+            )""")
+        conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('forwards_since', ?)", (str(int(time.time())),))
         _add_columns(conn, "policies", [
             ("status", "TEXT"), ("paid_at", "INTEGER"), ("duration_hours", "INTEGER"), ("note", "TEXT"),
             ("has_overdose_x", "INTEGER NOT NULL DEFAULT 0"), ("test_mode", "INTEGER NOT NULL DEFAULT 0"),
@@ -1755,6 +1798,10 @@ def parse_overdose_events(raw):
     if not raw:
         return []
     text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", str(raw)))).strip()
+    if not _RX_OD_START.search(text):
+        b = _parse_b_overdoses(text)   # t276u: wording (b) "You took some Xanax ... You overdosed."
+        if b:
+            return b
     starts = [m.start() for m in _RX_OD_START.finditer(text)]
     out = []
     for i, start in enumerate(starts):
@@ -1789,6 +1836,31 @@ def parse_overdose_events(raw):
             "energy": losses.get("energy"), "nerve": losses.get("nerve"), "happiness": losses.get("happiness"),
             "raw": (before[-40:] + body)[:300],
         })
+    return out
+
+
+def _parse_b_overdoses(text):
+    """t276u: parse wording (b) overdoses ("You took some Xanax and downed a glass of water. A headache was followed by
+    nausea and vomiting. You overdosed." / "You popped the ecstasy pill into your mouth ... You overdosed.").
+    Same dict shape as parse_overdose_events; drug from the taking sentence (None if no known drug is named)."""
+    out = []
+    ends = list(_RX_LOG_OD.finditer(text))
+    prev_end = 0
+    for m in ends:
+        seg_start = prev_end
+        prev_end = m.end()
+        seg = text[seg_start:m.end()]
+        tm = None
+        for tm in _RX_TCT.finditer(seg):
+            pass
+        body_start = seg_start + (tm.end() if tm else 0)
+        body = text[body_start:m.end()].strip()
+        d = _b_drug(body)
+        if not d:
+            continue
+        od_time = parse_tct_timestamp(text[seg_start + tm.start():seg_start + tm.end()]) if tm else None
+        out.append({"od_time": od_time, "drug": d[0], "item": d[1], "qty": None, "hospital_seconds": None,
+                    "energy": None, "nerve": None, "happiness": None, "raw": body[:300], "wording": "b"})
     return out
 
 
@@ -2298,7 +2370,7 @@ def _file_claim(conn, policy, status, drug, od_count, t0, t1, now, note, stats=N
     Runs the purchase-baseline counter check; never marks a claim paid."""
     payout, breakdown = calc_payout(conn, policy, drug or next(iter(sorted(POLICY_DRUGS[policy["policy_type"]]))), now)
     manual = conn.execute(
-        """SELECT * FROM claims WHERE policy_id = ? AND source = 'manual' AND od_count IS NULL
+        """SELECT * FROM claims WHERE policy_id = ? AND source IN ('manual', 'forward') AND od_count IS NULL
            AND status IN ('needs_review', 'pending') ORDER BY id LIMIT 1""", (policy["id"],)).fetchone()
     text = f"Automatic: overdose #{od_count} detected between {t0} and {t1} (unix time)"
     exclude = manual["id"] if manual else None
@@ -2310,10 +2382,11 @@ def _file_claim(conn, policy, status, drug, od_count, t0, t1, now, note, stats=N
     status, note, breakdown = apply_odx_check(status, note, breakdown, policy, faction=fac, fetch_error=ferr)
     vjson = json.dumps(info)
     if manual:  # the player already filed this overdose by hand: verify that claim instead of adding one
-        conn.execute("""UPDATE claims SET source = 'manual+auto', status = ?, drug = ?, od_count = ?, window_start = ?,
+        merged = "forward+auto" if manual["source"] == "forward" else "manual+auto"
+        conn.execute("""UPDATE claims SET source = ?, status = ?, drug = ?, od_count = ?, window_start = ?,
                                od_time = ?, payout = ?, payout_json = ?, note = ?, manual_ack = 1,
                                verify_verdict = ?, verify_json = ? WHERE id = ?""",
-                     (status, drug, od_count, t0, t1, payout, json.dumps(breakdown), note, verdict, vjson, manual["id"]))
+                     (merged, status, drug, od_count, t0, t1, payout, json.dumps(breakdown), note, verdict, vjson, manual["id"]))
         stamp_claim(conn, manual["id"])
         return manual["id"]
     cur = conn.execute(
@@ -2334,7 +2407,7 @@ def _manual_claim_for_window(conn, player_id, policy_ids, t0, t1):
         return None
     return conn.execute(
         f"""SELECT * FROM claims WHERE player_id = ? AND policy_id IN ({','.join('?' * len(policy_ids))})
-            AND source = 'manual' AND od_count IS NULL AND status IN ('pending', 'needs_review', 'paid')
+            AND source IN ('manual', 'forward') AND od_count IS NULL AND status IN ('pending', 'needs_review', 'paid')
             AND (od_time IS NULL OR (od_time >= ? AND od_time <= ?)) ORDER BY id LIMIT 1""",
         (player_id, *policy_ids, t0 - CLAIM_CLOCK_SLACK, t1 + CLAIM_CLOCK_SLACK)).fetchone()
 
@@ -2368,8 +2441,9 @@ def classify_overdose(conn, player_id, od_count, drug, candidates, t0, t1, now, 
     if manual is not None:
         mp = next(p for p in pols if p["id"] == manual["policy_id"])
         if manual["status"] == "paid":
-            conn.execute("""UPDATE claims SET source = 'manual+auto', od_count = ?, window_start = ?, manual_ack = 1
-                            WHERE id = ?""", (od_count, t0, manual["id"]))
+            conn.execute("""UPDATE claims SET source = ?, od_count = ?, window_start = ?, manual_ack = 1
+                            WHERE id = ?""", ("forward+auto" if manual["source"] == "forward" else "manual+auto",
+                                              od_count, t0, manual["id"]))
             return ("claim_filed", manual["id"], mp["id"],
                     f"Already claimed by hand and paid (claim #{manual['id']} on {_policy_label(mp)}); not filed again.")
         st = "pending" if mp in full else "needs_review"
@@ -2582,6 +2656,11 @@ def poll_once(blocking=True, overdoses=True):
                     events = fetch_owner_events(key)
                     with conn:
                         activated = process_events(conn, events, now)
+                    try:
+                        with conn:
+                            process_forwarded_events(conn, events, now)   # t276u: forwarded overdose events -> claims
+                    except Exception:
+                        log.exception("Forwarded event check failed")
                 except TornError as e:
                     log.warning("Payment check failed: %s", e)
             while _RECHECK_ACTIVATED:   # t245u: baseline snapshot for policies the startup re-check activated
@@ -2806,6 +2885,7 @@ def dashboard(conn, now):
     return {"summary": summary(conn, now), "stats": owner_stats(conn, now), "claims": list_claims(conn, "open"),
             "recent_claims": [c for c in list_claims(conn, "all", 30) if c["status"] in ("paid", "rejected")],
             "unmatched": list_unmatched(conn, "open"), "refunds": list_refunds(conn),
+            "forwards": list_forwarded(conn, "open"), "forwards_recent": list_forwarded(conn, "all", 30),   # t276u
             "pending_payments": list_pending_payments(conn, now), "overdoses": list_overdoses(conn, 30),
             "generated_at": now}
 
@@ -5586,7 +5666,8 @@ def admin_referral_reconciliation():
 def admin_list(what):
     lists = {"claims": lambda c, n: list_claims(c, request.args.get("which", "open")),
              "unmatched": lambda c, n: list_unmatched(c, request.args.get("which", "open")),
-             "refunds": lambda c, n: list_refunds(c), "overdoses": lambda c, n: list_overdoses(c, 200),
+             "refunds": lambda c, n: list_refunds(c), "forwards": lambda c, n: list_forwarded(c, request.args.get("which", "open")),
+             "overdoses": lambda c, n: list_overdoses(c, 200),
              "pending": list_pending_payments, "summary": summary}
     paged = {"claims": query_claims, "unmatched": query_unmatched, "policies": query_policies,
              "payments": query_payments, "pending": query_payments}
@@ -6103,7 +6184,8 @@ def register():
                     "dose_cap": cfg.get("dose_cap")})
 
 
-def file_manual_claim(conn, policy, event_text, now, stats=None, fetch_error=None, faction=None, faction_error=None):
+def file_manual_claim(conn, policy, event_text, now, stats=None, fetch_error=None, faction=None, faction_error=None,
+                      source="manual", assess_at=None):
     """Core of POST /api/claim/manual. Call inside a transaction. Returns
     ('already', claim_id, message) | ('ok', claim_id, message) | ('error', message, http_status).
 
@@ -6116,6 +6198,10 @@ def file_manual_claim(conn, policy, event_text, now, stats=None, fetch_error=Non
     if not events:
         return "error", NOT_AN_OD_EVENT, 400
     parsed = choose_overdose_event(events, policy, now)
+    if source == "forward":   # t276u: the same overdose already filed by hand (paste or earlier forward) is not filed twice
+        prior = find_filed_same_overdose(conn, policy, parsed)
+        if prior:
+            return ("already", prior["id"], f"Claim #{prior['id']} for this overdose was already filed.")
     auto = find_matching_auto_claim(conn, policy["id"], parsed, now)
     if auto:  # this overdose was already filed automatically: link, don't count it twice
         updates = ["manual_ack = 1", "manual_text = ?"]
@@ -6135,17 +6221,18 @@ def file_manual_claim(conn, policy, event_text, now, stats=None, fetch_error=Non
     if other:
         return ("error", f"This overdose already has claim #{other['id']} on another of your policies "
                 "(one overdose is only paid once).", 409)
-    ok, problem = assess_manual_claim(policy, parsed, now)
+    ok, problem = assess_manual_claim(policy, parsed, assess_at or now)   # t276u: forwards are judged at the forward time
     if not ok:
         return "error", problem, 409
     if not claimable(policy, now):
         return "error", "This policy is not active or has no claims left.", 409
     drug = parsed.get("drug") or ("xanax" if policy["policy_type"] in XANAX_TYPES else policy["policy_type"])
     display = DRUG_DISPLAY.get(drug, parsed.get("item") or drug)
+    label = "Forwarded claim" if source == "forward" else "Manual claim"
     if parsed.get("od_time"):
-        note = f"Manual claim: overdose on {display} at {format_tct(parsed['od_time'])} TCT."
+        note = f"{label}: overdose on {display} at {format_tct(parsed['od_time'])} TCT."
     else:
-        note = f"Manual claim: overdose on {display} (no time in the pasted event)."
+        note = f"{label}: overdose on {display} (no time in the pasted event)."
         if policy["end_time"] and policy["end_time"] <= now:
             note += " Filed after coverage ended."
     at = parsed.get("od_time") or now
@@ -6176,8 +6263,8 @@ def file_manual_claim(conn, policy, event_text, now, stats=None, fetch_error=Non
     cur = conn.execute(
         """INSERT INTO claims (policy_id, player_id, event_text, status, created_at, source, drug,
                                od_time, payout, payout_json, note, verify_verdict, verify_json)
-           VALUES (?, ?, ?, ?, ?, 'manual', ?, ?, ?, ?, ?, ?, ?)""",
-        (policy["id"], policy["player_id"], event_text[:5000], status, now, drug, parsed.get("od_time"),
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (policy["id"], policy["player_id"], event_text[:5000], status, now, source, drug, parsed.get("od_time"),
          payout, json.dumps(breakdown), note, verdict, json.dumps(info)))
     conn.execute("UPDATE policies SET claims_used = claims_used + 1 WHERE id = ?", (policy["id"],))
     stamp_claim(conn, cur.lastrowid)
@@ -6244,6 +6331,173 @@ def manual_claim():
     if kind == "already":
         return jsonify({"success": True, "claim_id": a, "already_filed": True, "message": b})
     return jsonify({"success": True, "claim_id": a, "message": b})
+
+
+# ----------------------------------------------------------------------------- forwarded events (t276u)
+# A customer can forward their overdose event to OompaX from the Torn Events page. It arrives in OompaX's events as:
+#   "22:10:19 - 14/12/26 <a ...XID=..>MrThikkums</a> sent you an event: 18:46:30 - 20/10/26 You popped the ecstasy pill ..."
+# (owner's plain-text copy: "22:10:19 - 14/12/26 MrThikkums sent you an event: 18:46:30 - 20/10/26 You popped the ecstasy pill
+#  into your mouth and downed a glass of water. You felt no pleasure, but instead a huge headache, followed by nausea and
+#  vomiting. You overdosed.")
+_RX_FORWARD = re.compile(r"^(?P<sender>.+?)\s+sent you an event:\s*(?P<inner>.*)$", re.I | re.S)
+
+
+def parse_forwarded_event(raw):
+    """Parse "<name> sent you an event: <inner timestamp> <inner text>". Returns
+    dict(sender_id, sender_name, inner, od_time, overdose, drug) or None if it is not a forwarded event.
+    sender_id comes from the sender's profile link (XID=...), as for payment events; None if there is no link.
+    overdose: dict from parse_overdose_events for the inner text (wording (a) or (b)), or None."""
+    if not raw or "sent you an event" not in str(raw).lower():
+        return None
+    raw = str(raw)
+    if "&lt;" in raw.lower():
+        raw = html.unescape(raw)
+    text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", raw))).strip()
+    lead = _RX_TCT.match(text)
+    if lead:
+        text = text[lead.end():].strip()
+    m = _RX_FORWARD.match(text)
+    if not m:
+        return None
+    sender_html = raw[:max(0, raw.lower().find("sent you an event"))]
+    xid = re.search(r"XID=(\d+)", sender_html, re.I)
+    inner = m.group("inner").strip()
+    tm = _RX_TCT.match(inner)
+    od_time = parse_tct_timestamp(inner[:tm.end()]) if tm else None
+    evs = parse_overdose_events(inner)
+    od = None
+    if evs and check_events_format(inner) is None:
+        od = dict(evs[0])
+        if od.get("od_time") is None:
+            od["od_time"] = od_time
+    return {"sender_id": int(xid.group(1)) if xid else None, "sender_name": m.group("sender").strip(),
+            "inner": inner, "od_time": od_time, "overdose": od, "drug": od.get("drug") if od else None}
+
+
+def find_filed_same_overdose(conn, policy, parsed):
+    """A hand-filed claim (manual paste or earlier forward) on this policy for the same overdose time, if any."""
+    t = parsed.get("od_time") if parsed else None
+    if not t:
+        return None
+    return conn.execute("""SELECT * FROM claims WHERE policy_id = ? AND source IN ('manual', 'forward', 'manual+auto', 'forward+auto')
+                           AND status != 'rejected' AND od_time IS NOT NULL AND ABS(od_time - ?) <= ?
+                           ORDER BY id DESC LIMIT 1""", (policy["id"], t, CLAIM_CLOCK_SLACK)).fetchone()
+
+
+def _record_forward(conn, eid, f, ts, raw, outcome, reason, now, claim_id=None, policy_id=None):
+    od = (f or {}).get("overdose") or {}
+    conn.execute("""INSERT OR IGNORE INTO forwarded_events (event_id, sender_id, sender_name, event_time, od_time, drug,
+                            raw_text, outcome, reason, claim_id, policy_id, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                 (eid, (f or {}).get("sender_id"), (f or {}).get("sender_name"), ts,
+                  od.get("od_time") or (f or {}).get("od_time"), od.get("drug"), raw[:2000], outcome, reason,
+                  claim_id, policy_id, now))
+
+
+def _forward_policies(conn, player_id, drug, od_time):
+    """The sender's paid policies that covered od_time (and the drug, if known), best first."""
+    rows = conn.execute("""SELECT * FROM policies WHERE player_id = ? AND paid_at IS NOT NULL
+                           AND status IN ('active', 'expired', 'claimed') ORDER BY end_time, id""", (player_id,)).fetchall()
+    cov = [r for r in rows if in_coverage(r, od_time)]
+    if drug:
+        cov_drug = [r for r in cov if drug in POLICY_DRUGS.get(r["policy_type"], set())]
+    else:
+        cov_drug = cov
+    return rows, cov, cov_drug
+
+
+def process_forwarded_events(conn, events, now):
+    """t276u: file claims for overdose events forwarded to OompaX. Each forwarded event id is handled once.
+    Returns list of filed claim ids."""
+    filed = []
+    since = int(get_setting(conn, "forwards_since", "0") or 0)
+    done = {r[0] for r in conn.execute("SELECT event_id FROM forwarded_events")}
+    for eid, ev in sorted(events.items(), key=lambda kv: int((kv[1] or {}).get("timestamp") or 0)):
+        eid = str(eid)
+        if eid in done or not isinstance(ev, dict):
+            continue
+        raw = str(ev.get("event", ""))
+        f = parse_forwarded_event(raw)
+        if not f:
+            continue
+        ts = int(ev.get("timestamp") or 0)
+        if ts < since:
+            continue   # forwards from before this feature was installed are not filed late
+        done.add(eid)
+        try:
+            _handle_forward(conn, eid, f, ts, raw, now, filed)
+        except Exception as e:   # never break the payment poll
+            log.exception("Forwarded event %s failed", eid)
+            _record_forward(conn, eid, f, ts, raw, "error", f"Could not process this forward: {type(e).__name__}", now)
+    return filed
+
+
+def _handle_forward(conn, eid, f, ts, raw, now, filed):
+    who = f"{f['sender_name']}" + (f" [{f['sender_id']}]" if f["sender_id"] else "")
+    od = f["overdose"]
+    if not od:
+        _record_forward(conn, eid, f, ts, raw, "not_overdose", "Forwarded event is not an overdose event; no claim.", now)
+        return
+    if not f["sender_id"]:
+        _record_forward(conn, eid, f, ts, raw, "needs_review",
+                        f"No profile link (XID) for the sender {who} in the event, so the sender could not be identified. "
+                        "Check who sent it and file the claim by hand if it is covered.", now)
+        return
+    pid = f["sender_id"]
+    t = od.get("od_time")
+    if t is None:
+        _record_forward(conn, eid, f, ts, raw, "needs_review", "No timestamp on the forwarded overdose event.", now)
+        return
+    rows, cov, cov_drug = _forward_policies(conn, pid, od.get("drug"), t)
+    if not rows:
+        _record_forward(conn, eid, f, ts, raw, "unmatched", f"No paid policy for {who}.", now)
+        return
+    if not cov:
+        _record_forward(conn, eid, f, ts, raw, "rejected",
+                        f"No policy of {who} covered the overdose at {format_tct(t)} TCT.", now)
+        return
+    if not cov_drug:
+        name = DRUG_DISPLAY.get(od.get("drug"), od.get("item") or od.get("drug"))
+        _record_forward(conn, eid, f, ts, raw, "rejected",
+                        f"Overdose on {name}, which {who}'s policy covering {format_tct(t)} TCT does not cover.", now,
+                        policy_id=cov[0]["id"])
+        return
+    if ts - t > CLAIM_GRACE + CLAIM_CLOCK_SLACK:
+        _record_forward(conn, eid, f, ts, raw, "rejected",
+                        f"Forwarded at {format_tct(ts)} TCT, more than 24 hours after the overdose at {format_tct(t)} TCT.",
+                        now, policy_id=cov_drug[0]["id"])
+        return
+    # prefer a policy that still has claims left and is within the filing window
+    usable = [p for p in cov_drug if claimable(p, ts)] or cov_drug
+    last = None
+    for policy in usable:
+        if conn.execute("SELECT 1 FROM claims WHERE policy_id = ? AND status = 'needs_review' LIMIT 1",
+                        (policy["id"],)).fetchone() and not find_filed_same_overdose(conn, policy, od) \
+                and not find_matching_auto_claim(conn, policy["id"], od, now):
+            last = ("needs_review", f"Policy #{policy['id']} already has a claim waiting for review.", policy["id"])
+            continue
+        stats, fetch_error = read_fresh_stats(pid, now)
+        prefetch_player_faction(pid, now)
+        kind, a, b = file_manual_claim(conn, policy, f["inner"], now, stats=stats, fetch_error=fetch_error,
+                                       source="forward", assess_at=ts)
+        if kind == "ok":
+            _record_forward(conn, eid, f, ts, raw, "filed", f"Claim #{a} filed on policy #{policy['id']}.", now, a, policy["id"])
+            filed.append(a)
+            log.info("Forwarded event %s: claim %s filed on policy %s", eid, a, policy["id"])
+            return
+        if kind == "already":
+            _record_forward(conn, eid, f, ts, raw, "merged", b, now, a, policy["id"])
+            return
+        last = ("rejected", b, policy["id"])
+    outcome, reason, pol = last
+    _record_forward(conn, eid, f, ts, raw, outcome, reason, now, policy_id=pol)
+
+
+def list_forwarded(conn, which="open", limit=200):
+    where = "1=1" if which == "all" else "outcome NOT IN ('filed', 'merged', 'not_overdose')"
+    rows = conn.execute(f"SELECT * FROM forwarded_events WHERE {where} ORDER BY event_time DESC, id DESC LIMIT ?",
+                        (limit,)).fetchall()
+    return [{**dict(r), "profile_url": _profile(r["sender_id"]) if r["sender_id"] else None} for r in rows]
 
 
 # ----------------------------------------------------------------------------- CLI
@@ -6329,6 +6583,16 @@ def cli_owner(args):
                 print(f"#{u['id']:<5} {u['status']:8} {_ts(u['event_time'])} {u['sender_name']} "
                       f"[{u['sender_id'] or '?'}] {u['qty'] or '?'}x {u['item']} msg={u['message']!r}: {u['reason']}"
                       + (f" -> policy #{u['policy_id']}" if u.get("policy_id") else ""))
+            return 0
+        if cmd == "forwards":   # t276u
+            rows = list_forwarded(conn, "all" if rest[:1] == ["all"] else "open")
+            print(f"{len(rows)} forwarded event(s)" + ("" if rest[:1] == ["all"] else " needing attention"))
+            for r in rows:
+                print(f"#{r['id']:<5} {r['outcome']:12} forwarded {_ts(r['event_time'])} by {r['sender_name']} "
+                      f"[{r['sender_id'] or '?'}] OD {_ts(r['od_time']) if r['od_time'] else '?'} drug={r['drug'] or '?'}"
+                      + (f" claim #{r['claim_id']}" if r["claim_id"] else "")
+                      + (f" policy #{r['policy_id']}" if r["policy_id"] else ""))
+                print(f"       {r['reason']}")
             return 0
         if cmd == "refunds":
             rows = list_refunds(conn)
@@ -6462,7 +6726,7 @@ CLI_USAGE = """Usage: python app.py <command>
                                    print (or save) a report; also --q --type --status
                                    --claim-status --date-field --period"""
 
-OWNER_COMMANDS = {"summary", "stats", "price", "claims", "unmatched", "refunds", "overdoses", "pay", "reject", "deny", "approve",
+OWNER_COMMANDS = {"summary", "stats", "price", "claims", "unmatched", "forwards", "refunds", "overdoses", "pay", "reject", "deny", "approve",
                   "refund-unmatched", "ignore-unmatched", "credit-unmatched", "refunded", "reports", "report"}
 
 init_db()
