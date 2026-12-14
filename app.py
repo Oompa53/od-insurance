@@ -1279,11 +1279,13 @@ def torn_error_status(e, default=400):
 class KeyUser(tuple):
     """(player_id, name, has_overdose_x, (faction_id, faction_name)) for a validated player key, plus .access (public / minimal /
     limited / full / custom) and .perks_read (True when Overdose X could be read from the key's perks, False for Public keys,
-    Custom keys without perks, or when the perks read failed and was skipped). Unpacks as the plain 4-tuple."""
-    def __new__(cls, player_id, name, odx, faction, access="minimal", perks_read=True):
+    Custom keys without perks, or when the perks read failed and was skipped). Unpacks as the plain 4-tuple.
+    t273u: .perks_refused is True when Torn itself refused the perks read (error 16, access level not high enough)."""
+    def __new__(cls, player_id, name, odx, faction, access="minimal", perks_read=True, perks_refused=False):
         self = super().__new__(cls, (player_id, name, odx, faction))
         self.access = access
         self.perks_read = perks_read
+        self.perks_refused = perks_refused
         return self
 
 
@@ -1297,20 +1299,34 @@ def torn_user(api_key):
     The key's access level is checked first (t222u: Public keys are accepted). `perks` is only requested when the key can read
     it; has_overdose_x is then detected from the perks, otherwise False (the buyer declares it, see register). If the perks
     read fails unexpectedly the lookup falls back to basic + profile instead of failing the validation."""
-    kind = check_player_key_access(api_key)
+    kind = check_player_key_access(api_key)   # t273u: any key level; the owner comes from basic/profile
     perks_ok = key_can_read_perks(kind, getattr(kind, "selections", None))
+    perks_refused = False
     try:
         data = torn_get("basic,perks,profile" if perks_ok else "basic,profile", api_key)
     except TornError as e:
-        if not perks_ok or "incorrect key" in str(e).lower() or str(e).lower().startswith("api key must be") or str(e).lower().startswith("custom api key must be"):
+        low = str(e).lower()
+        if not perks_ok or "incorrect key" in low or low.startswith("api key must be") or low.startswith("custom api key must be"):
             raise
-        log.warning("Torn perks read failed (%s); falling back to basic + profile", type(e).__name__)
+        # t273u: Torn error 16 "Access level of this key is not high enough" (perks needs Minimal): perks unavailable, no crash.
+        perks_refused = "access level" in low and "not high enough" in low
+        log.warning("Torn perks read failed (%s%s); falling back to basic + profile", type(e).__name__,
+                    ", access level too low" if perks_refused else "")
         perks_ok = False
         data = torn_get("basic,profile", api_key)
     if "player_id" not in data:
         raise TornError("Unexpected response from the Torn API.")
     odx = has_overdose_x(data) if perks_ok else False
-    return KeyUser(int(data["player_id"]), data.get("name"), odx, parse_faction(data), str(kind), perks_ok)
+    return KeyUser(int(data["player_id"]), data.get("name"), odx, parse_faction(data), str(kind), perks_ok, perks_refused)
+
+
+def odx_declarable_for(ku):
+    """t273u: the "I have Overdose X" declaration is only for Custom API Keys (and Minimal/Limited/Full keys) that could not
+    show perks. A Public API Key can never declare Overdose X. A plain tuple (test doubles) keeps the older rule."""
+    access, perks_read = user_access(ku)
+    if perks_read or access in ("public", "keyless"):
+        return False
+    return True
 
 
 # Best page to start a one-sided item transfer or a trade with a chosen player.
@@ -5878,7 +5894,9 @@ def validate_key():
         return err(str(e), torn_error_status(e))
     access, perks_read = user_access(ku)
     out = {"success": True, "player_id": player_id, "name": name, "has_overdose_x": bool(odx),
-           "key_access": access, "odx_auto_detect": perks_read, "odx_declarable": not perks_read}
+           "key_access": access, "odx_auto_detect": perks_read, "odx_declarable": odx_declarable_for(ku),
+           # t273u: "public" = Public API Key; anything higher (custom / minimal / limited / full) is shown as a Custom API Key
+           "key_kind": "public" if access == "public" else "custom"}
     ref = data.get("ref")
     if ref:  # t172u: referral link, recorded against the VERIFIED player id above (never a client-sent id)
         conn = db()
@@ -5936,8 +5954,9 @@ def referral_dashboard():
 
 
 # ----------------------------------------------------------------------------- keyless customers (t258u)
-KEYLESS_NEEDS_KEY_MESSAGE = ("A Custom API Key is needed for the Overdose X benefit and the referral program. "
-                            "Validate your Custom API Key, or buy without one.")
+KEYLESS_NEEDS_KEY_MESSAGE = ("A Custom API Key is needed for the Overdose X benefit, and the referral program needs a "
+                            "Public or Custom API Key. Validate your API Key, or buy without one.")
+PUBLIC_ODX_DECLARE_MESSAGE = "Overdose X requires a Custom API Key. Standard payouts apply with a Public API Key."
 KEYLESS_LOOKUP_FAILED = "Could not check that player ID with Torn right now. Please try again shortly."
 KEYLESS_UNKNOWN_PLAYER = "That Torn player ID was not found. Check the ID and try again."
 
@@ -6026,6 +6045,8 @@ def register():
         if key_player != player_id:
             return err("Custom API Key does not belong to this player.", 403)
         access, perks_read = user_access(ku)
+        if parse_bool(data.get("odx_declared")) and access == "public":   # t273u: Overdose X can only be declared with a Custom key
+            return err(PUBLIC_ODX_DECLARE_MESSAGE, 400)
         if test_mode and access == "public":  # t222u: the owner's instant-active Test Purchase needs a Minimal+ key like every owner action
             return err(OWNER_PUBLIC_KEY_MESSAGE, 403)
     # t222u: effective Overdose X = detected from the key's perks OR declared by the buyer. A declaration is only accepted when the
@@ -6034,7 +6055,7 @@ def register():
     declared = parse_bool(data.get("odx_declared"))
     if declared and perks_read and not odx_detected:
         return err(ODX_DECLARE_REFUSED_MESSAGE, 400)
-    declared = bool(declared and not perks_read)
+    declared = bool(declared and not perks_read and odx_declarable_for(ku))   # t273u: never declared from a Public key
     odx = bool(odx_detected or declared)
     odx_source = "detected" if odx_detected else ("declared" if declared else "none")
     if not keyless:

@@ -330,8 +330,10 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         <span class="inline-block text-xs font-semibold px-2 py-0.5 rounded-full border">ODX: <span id="account-status-odx"></span></span>
         <span class="inline-block text-xs font-semibold px-2 py-0.5 rounded-full border border-sky-600 bg-sky-900/50 text-sky-200">Loyalty tier: <span id="account-status-tier" class="text-yellow-400"></span></span>
       </div>
+      <!-- t273u: which kind of key was validated (Public or Custom) -->
+      <p id="account-status-key" class="text-sm text-slate-300 mt-2 hidden"></p>
     </div>
-    <p id="loyalty-text" class="mt-2 text-orange-400 font-medium"><span id="loyalty-head">Your Loyalty Bonus:</span><br><span id="loyalty-body">Enter your Torn player ID or validate your Custom API Key to check your status.</span></p>
+    <p id="loyalty-text" class="mt-2 text-orange-400 font-medium"><span id="loyalty-head">Your Loyalty Bonus:</span><br><span id="loyalty-body">Enter your Torn player ID or validate your Public or Custom API Key to check your status.</span></p>
   </section>
 
   <section id="policy-history-section" class="quicknav-target collapsible-card card rounded-xl p-6 mb-8">
@@ -343,7 +345,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     </div>
     <div id="policy-history-section-body" class="collapse-body" hidden>
     <div id="policy-history">
-      <p class="text-slate-400">Validate your Custom API Key to load history.</p>
+      <p class="text-slate-400">Validate your Public or Custom API Key to load history.</p>
     </div>
     </div>
   </section>
@@ -356,7 +358,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         <div>
           <h3 class="font-semibold text-sky-300">Enter your Torn player ID</h3>
           <p class="text-sm text-slate-300 mt-1">
-            Enter your Torn player ID to buy a policy. Validate your Custom API Key only if you want the Overdose X benefit or the referral program.
+            Enter your Torn player ID or validate your Public API Key to buy a policy. Validate your Custom API Key only if you want the Overdose X benefit. The referral program needs a Public or Custom API Key.
           </p>
         </div>
       </div>
@@ -383,7 +385,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         <div>
           <h3 class="font-semibold text-sky-300">Receive your payout if you overdose</h3>
           <p class="text-sm text-slate-300 mt-1">
-            If you validated your Custom API Key, we automatically monitor for covered overdoses and file claims on your behalf. If you bought with only your Torn player ID, you must file your claim yourself in the Claim Bot using your player ID and policy ID. All approved payouts are made in Xanax within eight hours, frequently within two.
+            If you validated your Public or Custom API Key, we automatically monitor for covered overdoses and file claims on your behalf. If you bought with only your Torn player ID, you must file your claim yourself in the Claim Bot using your player ID and policy ID. All approved payouts are made in Xanax within eight hours, frequently within two.
           </p>
         </div>
       </div>
@@ -400,7 +402,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     <div id="key-rules-body" class="collapse-body" hidden>
     <ul class="space-y-2 text-sm text-slate-200">
       <li>• You must purchase the policy <strong>before</strong> taking the drug. Coverage starts when the Xanax is received.</li>
-      <li>• A Custom API Key is only needed for the Overdose X benefit or the referral program. Otherwise you can buy with your Torn player ID.</li>
+      <li>• A Custom API Key is only needed for the Overdose X benefit. The referral program needs a Public or Custom API Key. Otherwise you can buy with your Torn player ID or a Public API Key.</li>
       <li>• You must send the exact number of Xanax shown on the card and use the exact message. Wrong amount or wrong message = no coverage.</li>
     </ul>
     <div id="unmatched-payments-rules" class="mt-4 mb-4">
@@ -416,7 +418,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       <li>• All claim payouts are made in Xanax.</li>
       <li>• <strong>Standard vs ODX:</strong> every card shows two payouts per claim. <strong>Standard</strong> is the payout for players without the Overdose X perk. <strong>ODX</strong> is the higher payout for players with the verified Overdose X faction perk. Both amounts are in Xanax, and the loyalty bonus (where it applies) is added on top.</li>
       <li>• Payouts are sent within 8 hours (frequently within 2 hours).</li>
-      <li>• If you validated your Custom API Key, we automatically detect overdoses through the Torn API and file claims for you. If you bought with only your Torn player ID, you must file your claim yourself in the Claim Bot below (within 24 hours) using your player ID and policy ID.</li>
+      <li>• If you validated your Public or Custom API Key, we automatically detect overdoses through the Torn API and file claims for you. If you bought with only your Torn player ID, you must file your claim yourself in the Claim Bot below (within 24 hours) using your player ID and policy ID.</li>
     </ul>
     </div>
   </section>
@@ -703,12 +705,12 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
   <div id="privacy-note-claimbot" class="od-privacy">
     <svg class="od-privacy-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3l7 3v5c0 4.6-3 8.3-7 10-4-1.7-7-5.4-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>
     <div class="od-privacy-text">
-    <p>A Custom API Key is only needed for the referral program or the Overdose X perk bonus. Otherwise, no key is required. TCP&amp;C only requests the API permissions necessary to administer your insurance coverage. (Basic, Profile, Perks)  No other data is used or accessible through your key.  Your Custom API key is not saved from session to session.</p>
+    <p>A Custom API Key (Basic, Profile, Perks) is only needed for the Overdose X perk bonus. A Public API Key is needed for the referral program. Otherwise, you can use a Public API Key or just your player ID. TCP&amp;C only requests the API permissions necessary to administer your insurance coverage.  No other data is used or accessible through your key.  Your API key is not saved from session to session.</p>
     <p class="od-privacy-tag italic">Your training. Your finances. Your business.</p>
     </div>
   </div>
   <div id="claimbot-api-box" class="od-keyrow mb-6 flex flex-col md:flex-row gap-2 justify-center items-stretch md:items-center">
-    <input id="api-key-claimbot" type="password" placeholder="Enter your Custom API Key" aria-label="Enter your Custom API Key" class="od-keyinput px-4 py-2 rounded-lg bg-slate-800 border border-slate-600 text-sm w-full md:w-64 text-slate-100">
+    <input id="api-key-claimbot" type="password" placeholder="Enter your Public or Custom API Key" aria-label="Enter your Public or Custom API Key" class="od-keyinput px-4 py-2 rounded-lg bg-slate-800 border border-slate-600 text-sm w-full md:w-64 text-slate-100">
     <button onclick="validateApi('api-key-claimbot')" class="od-keybtn bg-sky-600 hover:bg-sky-500 text-white font-bold py-2 px-5 rounded-lg btn whitespace-nowrap">Validate API</button>
     <a id="create-key-claimbot" href="https://www.torn.com/preferences.php#tab=api?step=addNewKey&amp;title=Torn%20OD%20Insurance&amp;user=basic,profile,perks" target="_blank" rel="noopener noreferrer" class="od-keybtn od-keybtn-secondary px-4 py-2 rounded-lg border border-sky-400 text-sky-200 hover:bg-slate-700 text-sm font-bold btn whitespace-nowrap">Create a key for OD Insurance</a>
   </div>
@@ -717,13 +719,13 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     <h2 class="text-2xl font-bold text-sky-400 mb-4">Claim Bot</h2>
     <p class="mb-4 text-sm text-slate-200">Bought with only your player ID? File your claim here. Key holders can also file here if auto-claim did not trigger. Paste your time-stamped overdose event log below, and send OompaX [4504627] the event in Torn.<br>
     <strong>Please wait at least 15 minutes from the time of your OD to submit a claim manually.</strong></p>
-    <p id="claim-keyless-note" class="mb-2 text-xs text-slate-400">No Custom API Key? Enter both your Torn player ID and your policy ID.</p>
+    <p id="claim-keyless-note" class="mb-2 text-xs text-slate-400">No Public or Custom API Key? Enter both your Torn player ID and your policy ID.</p>
     <div id="claim-keyless" class="grid grid-cols-1 md:grid-cols-2 gap-2 mb-4">
       <input id="claim-player-id" type="text" inputmode="numeric" placeholder="Your Torn player ID (if you did not validate a key)" aria-label="Your Torn player ID" class="w-full bg-slate-800 border border-slate-600 rounded p-3 text-sm text-slate-100">
       <input id="claim-policy-id" type="text" inputmode="numeric" placeholder="Your policy ID (shown after purchase)" aria-label="Your policy ID" class="w-full bg-slate-800 border border-slate-600 rounded p-3 text-sm text-slate-100">
     </div>
     <select id="claim-policy" class="w-full bg-slate-800 border border-slate-600 rounded p-3 text-sm mb-4 text-slate-100">
-      <option value="">Validate your Custom API Key to load your active policies</option>
+      <option value="">Validate your Public or Custom API Key to load your active policies</option>
     </select>
     <textarea id="claim-log" rows="5" class="w-full bg-slate-800 border border-slate-600 rounded p-3 text-sm mb-4 text-slate-100" placeholder="Paste your overdose event from Events here..."></textarea>
     <button id="submit-claim" class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-2 px-6 rounded btn">Submit Manual Claim</button>
@@ -1395,6 +1397,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       const checked = odxMode === "detected" || (odxMode === "declare" && odxDeclared);
       const note = odxMode === "detected" ? "Detected automatically from your key."
         : odxMode === "none" ? "No Overdose X perk found on your key, so Standard payouts apply."
+        : odxMode === "public" ? "Overdose X requires a Custom API Key, so Standard payouts apply."
         : "Tick this if you have Overdose X. A declared Overdose X is checked when you claim.";
       return `
               <div id="odx-declare" class="rounded border border-slate-600 bg-slate-800/50 p-2 text-left" data-odx-mode="${odxMode}">
@@ -1458,7 +1461,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
                 <p class="text-lg font-bold text-amber-300 font-mono">${p.message}</p>
               </div>
               <button onclick="sendPremium('${p.id}')" ${buyDisabled ? "disabled" : ""} class="w-full mt-2 ${buyDisabled ? 'bg-slate-600 text-slate-300 cursor-not-allowed opacity-60' : 'bg-sky-600 hover:bg-sky-500 text-white btn'} font-bold py-2 rounded">${buttonText}</button>
-              ${currentPlayerId ? ((typeof keylessSession !== "undefined" && keylessSession) ? `<p class="text-xs text-slate-400 text-center">Buying with player ID ${esc(currentPlayerId)} (Standard payouts). Validate your Custom API Key for Overdose X or referrals.</p>` : "") : `<p class="text-xs text-slate-400 text-center">Enter your Torn player ID or validate your Custom API Key to buy a policy.</p>`}
+              ${currentPlayerId ? ((typeof keylessSession !== "undefined" && keylessSession) ? `<p class="text-xs text-slate-400 text-center">Buying with player ID ${esc(currentPlayerId)} (Standard payouts). Validate your Custom API Key for Overdose X. Referrals need a Public or Custom API Key.</p>` : "") : `<p class="text-xs text-slate-400 text-center">Enter your Torn player ID or validate your Public or Custom API Key to buy a policy.</p>`}
             </div>
           </div>`;
 
@@ -1631,9 +1634,18 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       set("account-status-tier", "Checking\u2026");
       if (box.classList) box.classList.remove("hidden");
     }
+    // t273u: show which kind of key was validated. kind: "public" | "custom" | null (player ID only / hidden)
+    function setAccountStatusKey(kind) {
+      const el = document.getElementById("account-status-key");
+      if (!el) return;
+      el.textContent = kind === "public" ? "Public API Key verified. Overdose X requires a Custom API Key."
+        : kind === "custom" ? "Custom API Key verified." : "";
+      if (el.classList) el.classList.toggle("hidden", !kind);
+    }
     function hideAccountStatus() {
       const box = document.getElementById("account-status");
       if (box && box.classList) box.classList.add("hidden");
+      if (typeof setAccountStatusKey === "function") setAccountStatusKey(null);
       // t180u: the referral section stays visible for everyone; a failed validation / cleared key only returns it to the public state
       if (typeof showReferralPublicState === "function") showReferralPublicState();
     }
@@ -1652,17 +1664,19 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     let odxMode = null;
     let odxDeclared = false;
     function odxModeFrom(data) {
-      if (data.odx_auto_detect === false) return "declare";            // Public / no perks selection / perks read skipped
+      // t273u: a Public API Key can never declare Overdose X (Custom only): Standard payouts, box locked.
+      if (data.key_kind === "public" || data.key_access === "public") return "public";
+      if (data.odx_auto_detect === false) return "declare";            // Custom key without perks / perks read skipped
       return data.has_overdose_x ? "detected" : "none";               // perks were read (or an older response without the field)
     }
     function setOdxDeclared(v) {
-      odxDeclared = odxMode === "declare" && !!v;
+      odxDeclared = odxMode === "declare" && !!v;   // t273u: never from a Public API Key (odxMode "public")
       refreshOdxBadge();
     }
     function refreshOdxBadge() {
       const el = document.getElementById("account-status-odx");
       if (!el || odxMode === null) return;
-      el.textContent = odxMode === "detected" ? "Eligible" : odxMode === "none" ? "Not eligible" : (odxDeclared ? "Declared" : "Not checked");
+      el.textContent = odxMode === "detected" ? "Eligible" : (odxMode === "none" || odxMode === "public") ? "Not eligible" : (odxDeclared ? "Declared" : "Not checked");
       const wrap = el.parentElement;
       if (wrap && wrap.classList) {
         const on = ["border-orange-500", "bg-orange-900/50", "text-orange-300"], off = ["border-slate-600", "bg-slate-800/60", "text-slate-300"];
@@ -1683,13 +1697,14 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       odxMode = null;
       odxDeclared = false;
       showAccountStatus("Player", currentPlayerId, false);
+      setAccountStatusKey(null);
       const odxEl = document.getElementById("account-status-odx"); if (odxEl) odxEl.textContent = "Not checked (no key)";
       document.getElementById("owner-controls").classList.add("hidden");
       hideDashboard();
       renderPolicies();
       loadSalesStatus();
       const h = document.getElementById("policy-history");
-      if (h) h.innerHTML = `<p class="text-slate-400">Validate your Custom API Key to load history.</p>`;
+      if (h) h.innerHTML = `<p class="text-slate-400">Validate your Public or Custom API Key to load history.</p>`;
       fillClaimPolicies([]);
       loadLoyalty();
     }
@@ -1699,7 +1714,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       if (source) syncApiKeyInputs(source);
       const key = source?.value?.trim();
       if (!key || key.length < 10) {
-        alert("Please enter a valid Custom API Key.");
+        alert("Please enter a valid Public or Custom API Key.");
         hideAccountStatus();
         return;
       }
@@ -1713,7 +1728,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         const data = await res.json();
         if (!data.success) {
           const msg = data.error || "Unknown error";
-          alert(res.ok || msg.includes("Minimal API key") || msg.includes("Public API key") || msg.includes("Custom API Key") || msg.includes("access level") || msg.includes("Overdose X") ? msg : "Invalid Custom API Key: " + msg);
+          alert(res.ok || msg.includes("Minimal API key") || msg.includes("Public API key") || msg.includes("Custom API Key") || msg.includes("access level") || msg.includes("Overdose X") ? msg : "Invalid API Key: " + msg);
           hideAccountStatus();
           return;
         }
@@ -1725,6 +1740,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         odxDeclared = false;
         // t156u: on-page account status indicator instead of the validation success alert
         showAccountStatus(data.name, currentPlayerId, hasOdx);
+        setAccountStatusKey(data.key_kind || (data.key_access === "public" ? "public" : "custom"));   // t273u
         refreshOdxBadge();
         document.getElementById("owner-controls").classList.toggle("hidden", currentPlayerId !== 4504627);
         if (currentPlayerId === 4504627) ownerLogin(); else hideDashboard();
@@ -1735,7 +1751,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         if (data.referral && typeof handleReferralResult === "function") handleReferralResult(data.referral);
         if (typeof loadReferrals === "function") loadReferrals();
       } catch (e) {
-        alert("API validation failed. Check your Custom API Key and connection.");
+        alert("API validation failed. Check your Public or Custom API Key and connection.");
         hideAccountStatus();
       }
     }
@@ -1749,7 +1765,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
           method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ api_key: currentApiKey })
         });
         if (res.ok === false) {
-          el.innerHTML = `<p class="text-amber-300">Could not load your policy history. Validate your Custom API Key and try again.</p>`;
+          el.innerHTML = `<p class="text-amber-300">Could not load your policy history. Validate your Public or Custom API Key and try again.</p>`;
           return;
         }
         const history = await res.json();
@@ -1884,14 +1900,14 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         }
         setLoyaltyLines(`Your Loyalty Bonus: ${tierLabel(tier)}.`, line);
       } catch (e) {
-        setLoyaltyLines("Your Loyalty Bonus:", "Could not load your loyalty status. Enter your Torn player ID or validate your Custom API Key to check your status.");
+        setLoyaltyLines("Your Loyalty Bonus:", "Could not load your loyalty status. Enter your Torn player ID or validate your Public or Custom API Key to check your status.");
         if (typeof setAccountStatusTier === "function") setAccountStatusTier(null);
       }
     }
 
     async function sendPremium(policyId) {
       if (!currentPlayerId) {
-        alert("Enter your Torn player ID or validate your Custom API Key to buy a policy.");
+        alert("Enter your Torn player ID or validate your Public or Custom API Key to buy a policy.");
         return;
       }
       if (!salesOpen && currentPlayerId !== 4504627) {
@@ -2002,7 +2018,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       const klPolicy = String((document.getElementById("claim-policy-id") || {}).value || "").trim();
       const keylessClaim = (!currentPlayerId || (typeof keylessSession !== "undefined" && keylessSession)) && (klPlayer || klPolicy);
       if (!currentPlayerId && !keylessClaim) {
-        alert("Validate your Custom API Key, or enter your Torn player ID and policy ID.");
+        alert("Validate your Public or Custom API Key, or enter your Torn player ID and policy ID.");
         return;
       }
       const log = document.getElementById("claim-log").value.trim();
@@ -2778,7 +2794,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     const apiDiv = document.createElement("div");
     apiDiv.className = "od-keyrow mt-6 flex flex-col md:flex-row gap-2 justify-center items-stretch md:items-center";
     apiDiv.innerHTML = `
-      <input id="api-key" type="password" placeholder="Enter your Custom API Key" aria-label="Enter your Custom API Key" class="od-keyinput px-4 py-2 rounded-lg bg-slate-800 border border-slate-600 text-sm w-full md:w-64 text-slate-100">
+      <input id="api-key" type="password" placeholder="Enter your Public or Custom API Key" aria-label="Enter your Public or Custom API Key" class="od-keyinput px-4 py-2 rounded-lg bg-slate-800 border border-slate-600 text-sm w-full md:w-64 text-slate-100">
       <button onclick="validateApi()" class="od-keybtn bg-sky-600 hover:bg-sky-500 text-white font-bold py-2 px-5 rounded-lg btn whitespace-nowrap">Validate API</button>
       <a id="create-key" href="https://www.torn.com/preferences.php#tab=api?step=addNewKey&amp;title=Torn%20OD%20Insurance&amp;user=basic,profile,perks" target="_blank" rel="noopener noreferrer" class="od-keybtn od-keybtn-secondary px-4 py-2 rounded-lg border border-sky-400 text-sky-200 hover:bg-slate-700 text-sm font-bold btn whitespace-nowrap">Create a key for OD Insurance</a>
     `;
@@ -2786,7 +2802,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     privacyDiv.innerHTML = `<div id="privacy-note" class="od-privacy od-privacy-header">
         <svg class="od-privacy-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3l7 3v5c0 4.6-3 8.3-7 10-4-1.7-7-5.4-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>
         <div class="od-privacy-text">
-        <p>A Custom API Key is only needed for the referral program or the Overdose X perk bonus. Otherwise, no key is required. TCP&amp;C only requests the API permissions necessary to administer your insurance coverage. (Basic, Profile, Perks)  No other data is used or accessible through your key.  Your Custom API key is not saved from session to session.</p>
+        <p>A Custom API Key (Basic, Profile, Perks) is only needed for the Overdose X perk bonus. A Public API Key is needed for the referral program. Otherwise, you can use a Public API Key or just your player ID. TCP&amp;C only requests the API permissions necessary to administer your insurance coverage.  No other data is used or accessible through your key.  Your API key is not saved from session to session.</p>
         <p class="od-privacy-tag italic">Your training. Your finances. Your business.</p>
         </div>
       </div>`;
@@ -2828,7 +2844,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     function pendingReferralCode() {
       try { return localStorage.getItem("referralCode") || null; } catch (e) { return null; }
     }
-    const REF_VISITOR_NOTICE = "You arrived through a referral link. Validate your Custom API Key above to apply it.";
+    const REF_VISITOR_NOTICE = "You arrived through a referral link. The referral program needs a Public or Custom API Key. Validate your Public or Custom API Key above to apply it.";
     (function captureReferral() {   // ?ref=CODE is kept until the next key validation sends it to the server
       try {
         const code = new URLSearchParams(window.location.search).get("ref");
@@ -2921,7 +2937,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     // DOM text setting; no request is made and no previous player's data stays on screen.
     const REF_PUBLIC_IDS_DASH = ["ref-total-customers", "ref-active-customers", "ref-commission-rate", "ref-qualifying-premiums",
                                  "ref-lifetime-earnings", "ref-paid-commissions", "ref-next-distribution", "ref-fractional-balance"];
-    const REF_PUBLIC_NOTE = "Validate your Custom API Key above to see your referral link and earnings.";
+    const REF_PUBLIC_NOTE = "The referral program needs a Public or Custom API Key. Validate your Public or Custom API Key above to see your referral link and earnings.";
     function setReferralPublicNote(on) {   // the note is the empty link field's placeholder
       const link = document.getElementById("ref-personal-link");
       if (link) link.placeholder = on ? REF_PUBLIC_NOTE : "";
