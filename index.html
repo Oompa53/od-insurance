@@ -715,7 +715,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
 
   <section id="claim-bot" class="quicknav-target card rounded-xl p-6 mb-8">
     <h2 class="text-2xl font-bold text-sky-400 mb-4">Claim Bot</h2>
-    <p class="mb-4 text-sm text-slate-200">Bought with only your player ID? File your claim here. Key holders can also file here if auto-claim did not trigger. Paste your overdose event log below.<br>
+    <p class="mb-4 text-sm text-slate-200">Bought with only your player ID? File your claim here. Key holders can also file here if auto-claim did not trigger. Paste your time-stamped overdose event log below, and send OompaX [4504627] the event in Torn.<br>
     <strong>Please wait at least 15 minutes from the time of your OD to submit a claim manually.</strong></p>
     <p id="claim-keyless-note" class="mb-2 text-xs text-slate-400">No Custom API Key? Enter both your Torn player ID and your policy ID.</p>
     <div id="claim-keyless" class="grid grid-cols-1 md:grid-cols-2 gap-2 mb-4">
@@ -725,7 +725,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     <select id="claim-policy" class="w-full bg-slate-800 border border-slate-600 rounded p-3 text-sm mb-4 text-slate-100">
       <option value="">Validate your Custom API Key to load your active policies</option>
     </select>
-    <textarea id="claim-log" rows="5" class="w-full bg-slate-800 border border-slate-600 rounded p-3 text-sm mb-4 text-slate-100" placeholder="Paste overdose log here..."></textarea>
+    <textarea id="claim-log" rows="5" class="w-full bg-slate-800 border border-slate-600 rounded p-3 text-sm mb-4 text-slate-100" placeholder="Paste your overdose event from Events here..."></textarea>
     <button id="submit-claim" class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-2 px-6 rounded btn">Submit Manual Claim</button>
     <p id="claim-message" class="mt-3 text-sm text-sky-200"></p>
   </section>
@@ -2007,7 +2007,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       }
       const log = document.getElementById("claim-log").value.trim();
       if (!log) {
-        alert("Please paste your overdose log.");
+        alert("Please paste your overdose event from your Events page.");
         return;
       }
       const msgEl = document.getElementById("claim-message");

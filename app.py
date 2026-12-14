@@ -200,6 +200,25 @@ DRUG_ALIASES = {
 DRUG_DISPLAY = {"xanax": "Xanax", "ecstasy": "Ecstasy", "lsd": "LSD", "vicodin": "Vicodin"}
 NOT_AN_OD_EVENT = ("That doesn't look like a Torn overdose event. Paste the event from your Events page "
                    "(for example: 'You overdosed on some Xanax going to the hospital...').")
+# t269u: manual claims must paste the overdose entry from the Events page. Real samples from the owner:
+#   Events: "02:29:32 - 07/12/26 You overdosed on some Xanax from The $yndicate's armory going to the hospital for 83h 20m and losing 505 energy, 0 nerve and 3,800 happiness"
+#   Log:    "02:29:32 - 07/12/26 You took some Xanax and downed a glass of water. A headache was followed by nausea and vomiting. You overdosed."
+LOG_NOT_EVENTS = "Please paste the overdose notification from your Events page, not your Log."
+_RX_EVENTS_OD = re.compile(
+    r"you overdosed on\s+(?:(?:[\d,]+\s*x|an?|some|one)\s+)?\S.*?\s+going to the hospital\s+for\s+\d", re.I)
+_RX_LOG_OD = re.compile(r"\byou (?:have |had )?overdosed\b(?!\s+on\b)", re.I)
+
+
+def check_events_format(event_text):
+    """t269u: None if the paste holds an Events-page overdose entry
+    ("You overdosed on <qty> <drug> [from <source>] going to the hospital for <time> ..."),
+    else the error message to return: LOG_NOT_EVENTS for Log-style text, NOT_AN_OD_EVENT otherwise."""
+    text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", str(event_text or "")))).strip()
+    if _RX_EVENTS_OD.search(text):
+        return None
+    if _RX_LOG_OD.search(text):
+        return LOG_NOT_EVENTS
+    return NOT_AN_OD_EVENT
 
 OWNER_ID = 4504627            # OompaX: receives premiums; may use Test Purchase mode
 PENDING_TTL = 24 * 3600       # unpaid pending policies lapse after 24h
@@ -1739,6 +1758,8 @@ def parse_overdose_events(raw):
         cut = min((m.start() for m in (hm, lm) if m), default=None)
         if cut is not None:
             rest = rest[:cut]
+        # t269u: Events entries can name where the drug came from, e.g. "some Xanax from The $yndicate's armory"
+        rest = re.sub(r"\s+from\s+\S.*$", "", rest, flags=re.I)
         drug, item = _normalize_od_item(rest)
         if not item:
             continue
@@ -6067,6 +6088,9 @@ def file_manual_claim(conn, policy, event_text, now, stats=None, fetch_error=Non
 
     `now` and `stats` are injectable so tests can use the real November 2026 event strings.
     """
+    fmt_problem = check_events_format(event_text)   # t269u: Events-page entry only, not the Log
+    if fmt_problem:
+        return "error", fmt_problem, 400
     events = parse_overdose_events(event_text)
     if not events:
         return "error", NOT_AN_OD_EVENT, 400
