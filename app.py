@@ -5907,14 +5907,23 @@ def loyalty_payload(pid):
                      [{"name": n, "min_premium": need, "bonus_xanax": b} for need, b, n in reversed(LOYALTY_TIERS)]}
 
 
+LOYALTY_NEEDS_KEY_MESSAGE = "Validate your Public or Custom API Key to check your loyalty status."
+
+
 @app.post("/api/loyalty/progress")
 def loyalty_progress():
-    """t258u: bonus progress for a keyless customer. Body: {player_id}. Returns only the loyalty tier progress of that
-    player ID (computed from its paid policies), never policy details, names or keys. Rate limited per IP."""
-    pid = to_int((json_body() or {}).get("player_id"))
-    if pid is None or pid <= 0:
-        return err("Invalid player_id.", 400)
-    return jsonify(loyalty_payload(pid))
+    """t281u: loyalty status needs a validated API key. Body: {api_key} (Public or Custom, or any accepted level).
+    The player is the key's owner as returned by Torn. A player ID alone is rejected. The key is never stored or logged.
+    (Was t258u: bonus progress by player ID for keyless customers.)"""
+    data = json_body() or {}
+    key = data.get("api_key")
+    if not isinstance(key, str) or not key.strip():
+        return err(LOYALTY_NEEDS_KEY_MESSAGE, 401)
+    try:
+        ku = torn_user(key.strip())
+    except TornError as e:
+        return err(str(e), torn_error_status(e))
+    return jsonify(loyalty_payload(ku[0]))
 
 
 @app.route("/api/history", methods=["POST"])

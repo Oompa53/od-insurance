@@ -333,7 +333,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       <!-- t273u: which kind of key was validated (Public or Custom) -->
       <p id="account-status-key" class="text-sm text-slate-300 mt-2 hidden"></p>
     </div>
-    <p id="loyalty-text" class="mt-2 text-orange-400 font-medium"><span id="loyalty-head">Your Loyalty Bonus:</span><br><span id="loyalty-body">Enter your Torn player ID or validate your Public or Custom API Key to check your status.</span></p>
+    <p id="loyalty-text" class="mt-2 text-orange-400 font-medium"><span id="loyalty-head">Your Loyalty Bonus:</span><br><span id="loyalty-body">Validate your Public or Custom API Key to check your status.</span></p>
   </section>
 
   <section id="policy-history-section" class="quicknav-target collapsible-card card rounded-xl p-6 mb-8">
@@ -1708,6 +1708,9 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       showAccountStatus("Player", currentPlayerId, false);
       setAccountStatusKey(null);
       const odxEl = document.getElementById("account-status-odx"); if (odxEl) odxEl.textContent = "Not checked (no key)";
+      // t281u: no loyalty tier for a player-ID-only session
+      const tierPill = document.getElementById("account-status-tier");
+      if (tierPill && tierPill.parentElement && tierPill.parentElement.classList) tierPill.parentElement.classList.add("hidden");
       document.getElementById("owner-controls").classList.add("hidden");
       hideDashboard();
       renderPolicies();
@@ -1749,6 +1752,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         odxDeclared = false;
         // t156u: on-page account status indicator instead of the validation success alert
         showAccountStatus(data.name, currentPlayerId, hasOdx);
+        { const tp = document.getElementById("account-status-tier"); if (tp && tp.parentElement && tp.parentElement.classList) tp.parentElement.classList.remove("hidden"); }   // t281u
         setAccountStatusKey(data.key_kind || (data.key_access === "public" ? "public" : "custom"));   // t273u
         refreshOdxBadge();
         document.getElementById("owner-controls").classList.toggle("hidden", currentPlayerId !== 4504627);
@@ -1884,10 +1888,15 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     }
     async function loadLoyalty() {
       if (!currentPlayerId) return;
+      // t281u: loyalty status is only shown with a validated Public or Custom API Key. A player-ID-only session
+      // does not call the server and keeps the default text.
+      if (typeof keylessSession !== "undefined" && keylessSession) {
+        setLoyaltyLines("Your Loyalty Bonus:", "Validate your Public or Custom API Key to check your status.");
+        return;
+      }
       try {
-        const keylessNow = typeof keylessSession !== "undefined" && keylessSession;
-        const res = await fetch(keylessNow ? `${API_BASE}/api/loyalty/progress` : `${API_BASE}/api/loyalty/${currentPlayerId}`, {
-          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(keylessNow ? { player_id: currentPlayerId } : { api_key: currentApiKey })
+        const res = await fetch(`${API_BASE}/api/loyalty/${currentPlayerId}`, {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ api_key: currentApiKey })
         });
         if (res.ok === false) throw new Error("loyalty " + res.status);
         const data = await res.json();
@@ -1909,7 +1918,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         }
         setLoyaltyLines(`Your Loyalty Bonus: ${tierLabel(tier)}.`, line);
       } catch (e) {
-        setLoyaltyLines("Your Loyalty Bonus:", "Could not load your loyalty status. Enter your Torn player ID or validate your Public or Custom API Key to check your status.");
+        setLoyaltyLines("Your Loyalty Bonus:", "Could not load your loyalty status. Validate your Public or Custom API Key to check your status.");
         if (typeof setAccountStatusTier === "function") setAccountStatusTier(null);
       }
     }
