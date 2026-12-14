@@ -383,7 +383,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         <div>
           <h3 class="font-semibold text-sky-300">Receive your payout if you overdose</h3>
           <p class="text-sm text-slate-300 mt-1">
-            If you validated your Custom API Key, we automatically monitor for covered overdoses and file claims on your behalf. If you bought with only your Torn player ID, you must file your claim yourself in the Claim Bot using your player ID or policy ID. All approved payouts are made in Xanax within eight hours, frequently within two.
+            If you validated your Custom API Key, we automatically monitor for covered overdoses and file claims on your behalf. If you bought with only your Torn player ID, you must file your claim yourself in the Claim Bot using your player ID and policy ID. All approved payouts are made in Xanax within eight hours, frequently within two.
           </p>
         </div>
       </div>
@@ -416,7 +416,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       <li>• All claim payouts are made in Xanax.</li>
       <li>• <strong>Standard vs ODX:</strong> every card shows two payouts per claim. <strong>Standard</strong> is the payout for players without the Overdose X perk. <strong>ODX</strong> is the higher payout for players with the verified Overdose X faction perk. Both amounts are in Xanax, and the loyalty bonus (where it applies) is added on top.</li>
       <li>• Payouts are sent within 8 hours (frequently within 2 hours).</li>
-      <li>• If you validated your Custom API Key, we automatically detect overdoses through the Torn API and file claims for you. If you bought with only your Torn player ID, you must file your claim yourself in the Claim Bot below (within 24 hours) using your player ID or policy ID.</li>
+      <li>• If you validated your Custom API Key, we automatically detect overdoses through the Torn API and file claims for you. If you bought with only your Torn player ID, you must file your claim yourself in the Claim Bot below (within 24 hours) using your player ID and policy ID.</li>
     </ul>
     </div>
   </section>
@@ -717,10 +717,10 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     <h2 class="text-2xl font-bold text-sky-400 mb-4">Claim Bot</h2>
     <p class="mb-4 text-sm text-slate-200">Bought with only your player ID? File your claim here. Key holders can also file here if auto-claim did not trigger. Paste your overdose event log below.<br>
     <strong>Please wait at least 15 minutes from the time of your OD to submit a claim manually.</strong></p>
-    <p id="claim-keyless-note" class="mb-2 text-xs text-slate-400">No Custom API Key? Enter either your Torn player ID or your policy ID. One is enough.</p>
+    <p id="claim-keyless-note" class="mb-2 text-xs text-slate-400">No Custom API Key? Enter both your Torn player ID and your policy ID.</p>
     <div id="claim-keyless" class="grid grid-cols-1 md:grid-cols-2 gap-2 mb-4">
-      <input id="claim-player-id" type="text" inputmode="numeric" placeholder="Your Torn player ID (optional if you enter your policy ID)" aria-label="Your Torn player ID" class="w-full bg-slate-800 border border-slate-600 rounded p-3 text-sm text-slate-100">
-      <input id="claim-policy-id" type="text" inputmode="numeric" placeholder="Your policy ID, shown after purchase (optional if you enter your player ID)" aria-label="Your policy ID" class="w-full bg-slate-800 border border-slate-600 rounded p-3 text-sm text-slate-100">
+      <input id="claim-player-id" type="text" inputmode="numeric" placeholder="Your Torn player ID (if you did not validate a key)" aria-label="Your Torn player ID" class="w-full bg-slate-800 border border-slate-600 rounded p-3 text-sm text-slate-100">
+      <input id="claim-policy-id" type="text" inputmode="numeric" placeholder="Your policy ID (shown after purchase)" aria-label="Your policy ID" class="w-full bg-slate-800 border border-slate-600 rounded p-3 text-sm text-slate-100">
     </div>
     <select id="claim-policy" class="w-full bg-slate-800 border border-slate-600 rounded p-3 text-sm mb-4 text-slate-100">
       <option value="">Validate your Custom API Key to load your active policies</option>
@@ -1998,13 +1998,11 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     })();
 
     document.getElementById("submit-claim").addEventListener("click", async () => {
-      let klPlayer = String((document.getElementById("claim-player-id") || {}).value || "").trim();
+      const klPlayer = String((document.getElementById("claim-player-id") || {}).value || "").trim();
       const klPolicy = String((document.getElementById("claim-policy-id") || {}).value || "").trim();
-      const keylessSess = typeof keylessSession !== "undefined" && keylessSession;
-      // t266u: without a key, either the player ID or the policy ID is enough.
-      const keylessClaim = (!currentPlayerId || keylessSess) && (klPlayer || klPolicy || keylessSess);
+      const keylessClaim = (!currentPlayerId || (typeof keylessSession !== "undefined" && keylessSession)) && (klPlayer || klPolicy);
       if (!currentPlayerId && !keylessClaim) {
-        alert("Validate your Custom API Key, or enter your Torn player ID or policy ID.");
+        alert("Validate your Custom API Key, or enter your Torn player ID and policy ID.");
         return;
       }
       const log = document.getElementById("claim-log").value.trim();
@@ -2014,16 +2012,15 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       }
       const msgEl = document.getElementById("claim-message");
       const policyId = keylessClaim ? klPolicy : document.getElementById("claim-policy").value;
-      if (keylessClaim && !klPlayer && !klPolicy && keylessSess && currentPlayerId) klPlayer = String(currentPlayerId);   // t266u: player ID entered at the top
-      if (keylessClaim ? ((!klPlayer && !klPolicy) || (klPlayer && !/^\d+$/.test(klPlayer)) || (klPolicy && !/^\d+$/.test(klPolicy))) : !policyId) {
-        msgEl.textContent = keylessClaim ? "Please enter your Torn player ID or your policy ID." : "Please select an active policy.";
+      if (!policyId || (keylessClaim && (!/^\d+$/.test(klPlayer) || !/^\d+$/.test(klPolicy)))) {
+        msgEl.textContent = keylessClaim ? "Please enter your Torn player ID and policy ID." : "Please select an active policy.";
         return;
       }
       try {
         const res = await fetch(`${API_BASE}/api/claim/manual`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(keylessClaim ? { ...(klPlayer ? { player_id: parseInt(klPlayer, 10) } : {}), ...(klPolicy ? { policy_id: parseInt(klPolicy, 10) } : {}), event_text: log }
+          body: JSON.stringify(keylessClaim ? { player_id: parseInt(klPlayer, 10), policy_id: parseInt(policyId, 10), event_text: log }
             : { api_key: currentApiKey, policy_id: parseInt(policyId, 10), event_text: log })
         });
         const data = await res.json();
