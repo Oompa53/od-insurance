@@ -846,11 +846,14 @@ def check_rules(conn, player_id, policy_type, now, exclude_id=None):
 def activate(conn, row, paid_at, now):
     """Turn a pending policy into an active one (rules applied now). Returns (ok, message)."""
     problem = check_rules(conn, row["player_id"], row["policy_type"], now, exclude_id=row["id"])
+    was_paid = row["paid_at"] is not None   # t293u: re-confirming an already paid (rejected) policy is not a new sale
     if problem:
         # The Xanax was received, so record when: the policy shows up in the owner's refund list.
         conn.execute("UPDATE policies SET status = 'rejected', note = ?, paid_at = ? WHERE id = ?",
                      (problem, paid_at, row["id"]))
         log.warning("Policy %s paid but rejected: %s", row["id"], problem)
+        if not was_paid:
+            notify_refund_owed(conn, row["id"])   # t293u: sent after commit
         return False, problem
     conn.execute("""UPDATE policies SET status = 'replaced', replaced = 1
                     WHERE player_id = ? AND policy_type = ? AND status = 'active' AND id != ? AND end_time > ?""",
@@ -862,6 +865,8 @@ def activate(conn, row, paid_at, now):
     qualifying, _ = loyalty_at(conn, row["player_id"], paid_at, exclude_policy=row["id"])
     conn.execute("UPDATE policies SET loyalty_tier_at_purchase = ?, qualifying_premium_at_purchase = ? WHERE id = ?",
                  (loyalty_tier_for(qualifying)[0], qualifying, row["id"]))
+    if not was_paid:
+        notify_policy_paid(conn, row["id"])   # t293u: policy purchased (paid); sent after commit
     return True, "activated"
 
 
@@ -2683,9 +2688,12 @@ def poll_once(blocking=True, overdoses=True):
         activated = []
         try:
             key = load_owner_key()
+            if not key:
+                notify_poller(conn, "owner_key_missing", "No owner key is configured (TORN_OWNER_KEY or owner_key.txt).")
             if key:
                 try:
                     events = fetch_owner_events(key)
+                    notify_poller(conn, None)
                     with conn:
                         activated = process_events(conn, events, now)
                     try:
@@ -2695,6 +2703,11 @@ def poll_once(blocking=True, overdoses=True):
                         log.exception("Forwarded event check failed")
                 except TornError as e:
                     log.warning("Payment check failed: %s", e)
+                    etype = _poll_error_type(e)
+                    if etype != "torn_error" or _poll_health["torn_failures"] + 1 >= POLL_ERROR_REPEATS:
+                        notify_poller(conn, etype, str(e))
+                    else:
+                        _poll_health["torn_failures"] += 1
             while _RECHECK_ACTIVATED:   # t245u: baseline snapshot for policies the startup re-check activated
                 activated.append(_RECHECK_ACTIVATED.pop())
             with conn:
@@ -5067,8 +5080,11 @@ def admin_sales():
         return problem
     conn = db()
     with conn:
+        was_open, _ = get_sales(conn)
         set_sales(conn, data["sales_open"], data.get("message"))
         sales_open, message = get_sales(conn)
+        if was_open != sales_open:
+            notify_sales(conn, sales_open, "dashboard")   # t293u
     conn.close()
     log.info("Sales turned %s from the page", "ON" if sales_open else "OFF")
     return jsonify({"success": True, "sales_open": sales_open, "message": "" if sales_open else message})
@@ -6310,7 +6326,10 @@ def file_manual_claim(conn, policy, event_text, now, stats=None, fetch_error=Non
          payout, json.dumps(breakdown), note, verdict, json.dumps(info)))
     conn.execute("UPDATE policies SET claims_used = claims_used + 1 WHERE id = ?", (policy["id"],))
     stamp_claim(conn, cur.lastrowid)
-    notify_claim(conn, cur.lastrowid)   # t290u: sent after commit
+    if source != "forward":
+        notify_claim(conn, cur.lastrowid)   # t290u: sent after commit
+    else:   # t293u: a forwarded event files this claim; one combined alert is sent when the forward is recorded
+        conn.__dict__.setdefault("_notify_defer_claims", set()).add(cur.lastrowid)
     return "ok", cur.lastrowid, f"Claim #{cur.lastrowid} submitted. Payouts are sent within 8 hours."
 
 
@@ -6504,7 +6523,7 @@ def _record_forward(conn, eid, f, ts, raw, outcome, reason, now, claim_id=None, 
                   od.get("od_time") or (f or {}).get("od_time"), od.get("drug"), raw[:2000], outcome, reason,
                   claim_id, policy_id, now))
     if conn.execute("SELECT changes()").fetchone()[0]:
-        notify_forward(conn, eid, outcome)   # t290u: new row only, needs_review / unmatched; sent after commit
+        notify_forward(conn, eid, outcome, claim_id)   # t293u: every new forward; sent after commit
 
 
 def _forward_policies(conn, player_id, drug, od_time):
@@ -6681,9 +6700,33 @@ def _notify_clean(text, limit=120):
     return text if len(text) <= limit else text[:limit - 1] + "…"
 
 
+NOTIFY_KINDS = ("policy", "claim", "forward", "unmatched", "refund", "poller", "sales")   # t293u
+
+
+def notify_disabled_kinds():
+    """t293u: kinds switched off with NOTIFY_DISABLE (comma list). Unknown names are ignored."""
+    raw = os.environ.get("NOTIFY_DISABLE", "")
+    return {k.strip().lower() for k in raw.split(",") if k.strip().lower() in NOTIFY_KINDS}
+
+
+def notify_kind_enabled(kind):
+    return kind not in notify_disabled_kinds()
+
+
+def notify_high_claim_xanax():
+    """t293u: payout (Xanax) at or above which a new-claim alert is marked HIGH VALUE (env NOTIFY_HIGH_CLAIM_XANAX)."""
+    try:
+        v = int(str(os.environ.get("NOTIFY_HIGH_CLAIM_XANAX", "50")).strip())
+        return v if v > 0 else 50
+    except ValueError:
+        return 50
+
+
 def _notify_queue(conn, kind, ident, content):
     try:
         if not discord_webhook()[0]:
+            return
+        if not notify_kind_enabled(kind):   # t293u: per-type opt-out
             return
         key = (kind, ident)
         with _notify_lock:
@@ -6691,9 +6734,9 @@ def _notify_queue(conn, kind, ident, content):
                 return
             _notify_sent.add(key)
         if conn.in_transaction or getattr(conn, "_notify_depth", 0) > 0:
-            conn.__dict__.setdefault("_notify_pending", []).append(content)
+            conn.__dict__.setdefault("_notify_pending", []).append((kind, content))
         else:
-            _notify_dispatch([content])
+            _notify_dispatch([(kind, content)])
     except Exception as e:
         log.warning("Discord notification not queued: %s", type(e).__name__)
 
@@ -6713,7 +6756,9 @@ def _notify_dispatch(contents):
     if not url:
         return
     def run():
-        for content in contents:
+        for kind, content in contents:
+            if not notify_kind_enabled(kind):
+                continue
             try:
                 ok, detail = _discord_post(url, content)
                 if not ok:
@@ -6738,30 +6783,64 @@ _NOTIFY_SOURCE = {"auto": "automatic check", "manual": "Claim Bot (manual)", "fo
                   "manual+auto": "Claim Bot + automatic check", "forward+auto": "forwarded event + automatic check"}
 
 
+def _claim_alert_text(conn, claim_id, forward=None):
+    """(text, claim row) for a new-claim alert, or (None, None). forward: forwarded_events row when the claim came from one."""
+    c = conn.execute("""SELECT c.id, c.policy_id, c.player_id, c.status, c.source, c.drug, c.payout, c.payout_json, p.player_name
+                        FROM claims c LEFT JOIN policies p ON p.id = c.policy_id WHERE c.id = ?""", (claim_id,)).fetchone()
+    if c is None:
+        return None, None
+    who = f"{_notify_clean(c['player_name'] or '?', 60)} [{c['player_id']}]"
+    status = {"pending": "pending (to pay)", "needs_review": "needs_review"}.get(c["status"], c["status"])
+    payout = "?" if c["payout"] is None else f"{c['payout']} Xanax"
+    flags = []
+    try:
+        if c["payout"] is not None and int(c["payout"]) >= notify_high_claim_xanax():
+            flags.append(f"HIGH VALUE (payout >= {notify_high_claim_xanax()} Xanax)")
+    except (TypeError, ValueError):
+        pass
+    try:
+        chk = (json.loads(c["payout_json"] or "{}") or {}).get("odx_check") or {}
+        if c["status"] == "needs_review" and chk.get("odx_check") not in (None, "not_applicable", "same_faction"):
+            flags.append("OVERDOSE X REVIEW")
+    except (ValueError, TypeError, AttributeError):
+        pass
+    prefix = ("[" + "] [".join(flags) + "] ") if flags else ""
+    src = _NOTIFY_SOURCE.get(c["source"], c["source"] or "?")
+    if forward is not None:
+        src = f"forwarded event #{forward['id']} ({_notify_clean(forward['event_id'], 40)})"
+    content = (f"{prefix}New claim #{c['id']}: {who}, policy #{c['policy_id']}, drug {c['drug'] or '?'}, status {status}, "
+               f"payout {payout}, source {src}.\n"
+               "Review: venv/bin/python app.py claims")
+    return content, c
+
+
 def notify_claim(conn, claim_id):
     try:
-        c = conn.execute("""SELECT c.id, c.policy_id, c.player_id, c.status, c.source, c.drug, c.payout, p.player_name
-                            FROM claims c LEFT JOIN policies p ON p.id = c.policy_id WHERE c.id = ?""", (claim_id,)).fetchone()
+        content, c = _claim_alert_text(conn, claim_id)
         if c is None:
             return
-        who = f"{_notify_clean(c['player_name'] or '?', 60)} [{c['player_id']}]"
-        status = {"pending": "pending (to pay)", "needs_review": "needs_review"}.get(c["status"], c["status"])
-        payout = "?" if c["payout"] is None else f"{c['payout']} Xanax"
-        content = (f"New claim #{c['id']}: {who}, policy #{c['policy_id']}, drug {c['drug'] or '?'}, status {status}, "
-                   f"payout {payout}, source {_NOTIFY_SOURCE.get(c['source'], c['source'] or '?')}.\n"
-                   "Review: venv/bin/python app.py claims")
         _notify_queue(conn, "claim", c["id"], content)
     except Exception as e:
         log.warning("Discord claim notification skipped: %s", type(e).__name__)
 
 
-def notify_forward(conn, eid, outcome):
+def notify_forward(conn, eid, outcome, claim_id=None):
+    """t293u: every newly recorded forward. When the forward filed a NEW claim, one combined message is sent instead of
+    two: the new-claim alert (kind 'claim') naming the forward; if claim alerts are switched off, the forward alert
+    (kind 'forward') names the claim."""
     try:
-        if outcome not in ("needs_review", "unmatched"):
-            return
+        deferred = conn.__dict__.get("_notify_defer_claims") or set()
+        new_claim = outcome == "filed" and claim_id is not None and claim_id in deferred
+        if new_claim:
+            deferred.discard(claim_id)
         r = conn.execute("SELECT * FROM forwarded_events WHERE event_id = ?", (str(eid),)).fetchone()
         if r is None:
             return
+        if new_claim and notify_kind_enabled("claim"):
+            content, c = _claim_alert_text(conn, claim_id, forward=r)
+            if c is not None:
+                _notify_queue(conn, "claim", c["id"], content)
+                return
         who = f"{_notify_clean(r['sender_name'] or '?', 60)}" + (f" [{r['sender_id']}]" if r["sender_id"] else "")
         content = (f"Forwarded event #{r['id']} ({_notify_clean(r['event_id'], 40)}) from {who}: {outcome}. "
                    f"Reason: {_notify_clean(r['reason'] or '-', 400)}\n"
@@ -6786,6 +6865,112 @@ def notify_unmatched(conn, event_id):
         log.warning("Discord unmatched notification skipped: %s", type(e).__name__)
 
 
+def _policy_alert_who(p):
+    return f"{_notify_clean(p['player_name'] or '?', 60)} [{p['player_id']}]"
+
+
+def notify_policy_paid(conn, policy_id):
+    """t293u: a policy became paid (payment matched, credited from unmatched, confirmed by the owner, test mode)."""
+    try:
+        p = conn.execute("SELECT * FROM policies WHERE id = ?", (policy_id,)).fetchone()
+        if p is None:
+            return
+        ref = conn.execute("SELECT code FROM referrals WHERE referred_id = ?", (p["player_id"],)).fetchone()
+        window = (f"{format_tct(p['paid_at'])} to {format_tct(p['end_time'])} TCT" if p["paid_at"] and p["end_time"] else "?")
+        content = (f"New policy purchased: policy #{p['id']}, {_policy_alert_who(p)}, "
+                   f"{_notify_clean(policy_display_name(p['policy_type']), 80)}, premium {p['premium']} Xanax, "
+                   f"coverage {window}" + (f", referral code {_notify_clean(ref['code'], 20)}" if ref and ref["code"] else "")
+                   + ".\nReview: venv/bin/python app.py summary")
+        _notify_queue(conn, "policy", p["id"], content)
+    except Exception as e:
+        log.warning("Discord policy notification skipped: %s", type(e).__name__)
+
+
+def notify_refund_owed(conn, policy_id):
+    """t293u: a paid policy was rejected by the rules, so a refund is owed."""
+    try:
+        p = conn.execute("SELECT * FROM policies WHERE id = ?", (policy_id,)).fetchone()
+        if p is None or p["status"] != "rejected":
+            return
+        content = (f"Refund owed: policy #{p['id']}, {_policy_alert_who(p)}, "
+                   f"{_notify_clean(policy_display_name(p['policy_type']), 80)}, paid {p['premium']} Xanax, was rejected. "
+                   f"Reason: {_notify_clean(p['note'] or '-', 300)}\n"
+                   "Review: venv/bin/python app.py refunds")
+        _notify_queue(conn, "refund", p["id"], content)
+    except Exception as e:
+        log.warning("Discord refund notification skipped: %s", type(e).__name__)
+
+
+def notify_sales(conn, sales_open, via):
+    """t293u: sales paused/resumed from the dashboard or the CLI."""
+    try:
+        state = "RESUMED (sales ON)" if sales_open else "PAUSED (sales OFF)"
+        _notify_queue(conn, "sales", f"{int(time.time() * 1000)}-{via}",
+                      f"Sales {state}, changed from the {via}.\nCheck: venv/bin/python app.py sales status")
+    except Exception as e:
+        log.warning("Discord sales notification skipped: %s", type(e).__name__)
+
+
+# t293u: poller / owner key health. In-process state: at most one alert per hour per error type, one "recovered" after.
+POLL_ERROR_REPEATS = 3            # Torn/network errors must repeat this many polls in a row before alerting
+POLL_ALERT_INTERVAL = 3600
+_poll_health = {"problem": None, "torn_failures": 0, "alerted": set(), "last_alert": {}}
+_POLL_PROBLEM_TEXT = {
+    "owner_key_missing": "owner key missing",
+    "owner_key_invalid": "owner key invalid",
+    "owner_key_access": "owner key access too low",
+    "torn_error": "Torn API errors",
+}
+
+
+def _poll_error_type(e):
+    msg = str(e).lower()
+    if "incorrect key" in msg or "invalid key" in msg or "key is invalid" in msg:
+        return "owner_key_invalid"
+    if "access level" in msg or "not high enough" in msg:
+        return "owner_key_access"
+    return "torn_error"
+
+
+def _notify_now(kind, content):
+    """Send outside any request transaction (health alerts); never raises."""
+    try:
+        if discord_webhook()[0] and notify_kind_enabled(kind):
+            _notify_dispatch([(kind, content)])
+    except Exception as e:
+        log.warning("Discord notification not sent: %s", type(e).__name__)
+
+
+def notify_poller(conn, problem, detail=None):
+    """t293u: problem is an error type, or None when the payment poll succeeded. Never includes the key."""
+    try:
+        now = time.time()
+        h = _poll_health
+        if problem is None:
+            h["torn_failures"] = 0
+            if h["alerted"]:
+                _notify_now("poller", "Payment/OD poller recovered: Torn payment checks are working again.\n"
+                                      "Check: venv/bin/python app.py notify-status")
+            h["alerted"].clear()
+            h["problem"] = None
+            return
+        h["problem"] = problem
+        if problem == "torn_error":
+            h["torn_failures"] += 1
+        last = h["last_alert"].get(problem)
+        if last is not None and now - last < POLL_ALERT_INTERVAL:
+            return
+        h["last_alert"][problem] = now
+        h["alerted"].add(problem)
+        what = _POLL_PROBLEM_TEXT.get(problem, problem)
+        extra = f" Last error: {_notify_clean(detail, 200).rstrip('.')}." if detail and problem != "owner_key_missing" else ""
+        rep = " Payments and forwarded events are not being checked until this is fixed." 
+        _notify_now("poller", f"Payment/OD poller problem: {what}.{extra}{rep}\n"
+                              "Check: venv/bin/python app.py notify-status (owner key: owner_key.txt or TORN_OWNER_KEY)")
+    except Exception as e:
+        log.warning("Discord poller notification skipped: %s", type(e).__name__)
+
+
 def cli_notify(cmd):
     url, source = discord_webhook()
     if cmd == "notify-status":
@@ -6795,6 +6980,11 @@ def cli_notify(cmd):
             print("Discord notifications: off (configured value is not a Discord webhook URL)")
         else:
             print("Discord notifications: off (not configured)")
+        off = notify_disabled_kinds()
+        print("Alert types enabled: " + (", ".join(k for k in NOTIFY_KINDS if k not in off) or "none"))
+        if off:
+            print("Alert types disabled (NOTIFY_DISABLE): " + ", ".join(k for k in NOTIFY_KINDS if k in off))
+        print(f"High-value claim threshold: {notify_high_claim_xanax()} Xanax (NOTIFY_HIGH_CLAIM_XANAX)")
         return 0
     if not url:
         print("Discord notifications: not configured" + (" (configured value is not a Discord webhook URL)" if source == "invalid" else ""))
@@ -6834,10 +7024,14 @@ def cli_confirm(policy_id):
 def cli_sales(arg):
     conn = db()
     with conn:
+        was_open, _ = get_sales(conn)
         if arg in ("on", "off"):
             set_sales(conn, arg == "on")
         sales_open, message = get_sales(conn)
+        if arg in ("on", "off") and was_open != sales_open:
+            notify_sales(conn, sales_open, "CLI")   # t293u
     conn.close()
+    notify_wait(DISCORD_TIMEOUT + 2)   # t293u: let a sales alert finish before this short-lived CLI process exits
     print("Sales are " + ("ON (open)." if sales_open else f"OFF (paused). Message: {message}"))
     return 0
 

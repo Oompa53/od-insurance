@@ -103,6 +103,22 @@ The URL must start with `https://discord.com/api/webhooks/` or `https://discorda
 sent in the background after the change is saved, so a Discord outage never affects claims or payments. If Discord
 answers "too many requests" (429), that message is dropped.
 
+### What is alerted (t293u)
+
+| Type (`NOTIFY_DISABLE` name) | When |
+| --- | --- |
+| `policy` | A policy becomes **paid** (payment matched, unmatched payment credited to a policy, `confirm` by the owner). Registering alone does not alert. |
+| `claim` | A new claim is filed (automatic check, Claim Bot, forwarded event). Prefixed `[HIGH VALUE ...]` when the payout is at least `NOTIFY_HIGH_CLAIM_XANAX` Xanax (default 50), and `[OVERDOSE X REVIEW]` when the claim is held for an Overdose X check. |
+| `forward` | Every newly recorded forwarded event, with its outcome and reason. A forward that files a new claim sends one combined claim alert instead of two messages. |
+| `unmatched` | A new unmatched payment. |
+| `refund` | A paid policy is rejected by the rules, so a refund is owed. |
+| `poller` | The payment poll fails because the owner key is missing, invalid or lacks access, or Torn keeps failing (3 polls in a row). At most once an hour per problem, plus one "recovered" message. The key is never included. |
+| `sales` | Sales are paused or resumed from the dashboard or `sales on|off`. |
+
+All types are on by default. To switch some off, set the environment variable `NOTIFY_DISABLE` to a comma list, for
+example `NOTIFY_DISABLE=policy,forward` (Railway: Variables; Chromebook: export it before starting the app).
+`venv/bin/python app.py notify-status` lists the enabled and disabled types.
+
 ## Notes
 
 - Railway's `railway.json` (Config as Code) is deprecated and can't be used by new services, so the start command
