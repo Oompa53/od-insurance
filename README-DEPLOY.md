@@ -114,6 +114,7 @@ answers "too many requests" (429), that message is dropped.
 | `refund` | A paid policy is rejected by the rules, so a refund is owed. |
 | `poller` | The payment poll fails because the owner key is missing, invalid or lacks access, or Torn keeps failing (3 polls in a row). At most once an hour per problem, plus one "recovered" message. The key is never included. |
 | `sales` | Sales are paused or resumed from the dashboard or `sales on|off`. |
+| `referral` | A customer gets their referral code/link for the first time (not when an existing one is shown again). |
 
 All types are on by default. To switch some off, set the environment variable `NOTIFY_DISABLE` to a comma list, for
 example `NOTIFY_DISABLE=policy,forward` (Railway: Variables; Chromebook: export it before starting the app).

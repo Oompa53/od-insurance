@@ -294,6 +294,9 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
     #owner-dashboard .od-how li { margin: 0.15rem 0; }
     #owner-dashboard .od-how .od-cli { margin: 0; padding: 0.2rem 0.8rem 0.6rem; font-size: 0.76rem; color: #94a3b8; line-height: 1.8; }
     #owner-dashboard [id^="od-sec-"], #owner-dashboard #owner-stats { scroll-margin-top: 4.5rem; }
+    /* t296u: section nav targets and active item */
+    #owner-dashboard #dash-reports, #owner-dashboard #dash-uw { scroll-margin-top: 4.5rem; outline: none; }
+    #owner-dashboard .od-secnav button.od-nav-active { color: #fff; background: #0369a1; border-color: #38bdf8; }
     @media (max-width: 640px) {
       #owner-dashboard .od-secnav { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; }
       #owner-dashboard .od-attention { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -795,14 +798,14 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     <p id="dash-message" class="od-msg"></p>
     <p id="dash-status" class="od-statusline"></p>
     <nav id="od-secnav" class="od-secnav" aria-label="Owner dashboard sections">
-      <button type="button" onclick="odGo('od-sec-overview')">1 · Overview</button>
-      <button type="button" onclick="odGo('od-sec-attention')">2 · Needs attention <span id="od-nav-attention" class="od-navcount" hidden></span></button>
-      <button type="button" onclick="odGo('od-sec-claims')">3 · Claims</button>
-      <button type="button" onclick="odGo('od-sec-payments')">4 · Payments &amp; policies</button>
-      <button type="button" onclick="odGo('od-sec-referrals')">5 · Referrals</button>
-      <button type="button" onclick="showDashTab('reports')">6 · Reports</button>
-      <button type="button" onclick="showDashTab('uw')">7 · Underwriting</button>
-      <button type="button" onclick="showDashTab('settings')">8 · Settings &amp; Help</button>
+      <button type="button" data-od-nav="overview" onclick="odNav('overview')">1 · Overview</button>
+      <button type="button" data-od-nav="attention" onclick="odNav('attention')">2 · Needs attention <span id="od-nav-attention" class="od-navcount" hidden></span></button>
+      <button type="button" data-od-nav="claims" onclick="odNav('claims')">3 · Claims</button>
+      <button type="button" data-od-nav="payments" onclick="odNav('payments')">4 · Payments &amp; policies</button>
+      <button type="button" data-od-nav="referrals" onclick="odNav('referrals')">5 · Referrals</button>
+      <button type="button" data-od-nav="reports" onclick="odNav('reports')">6 · Reports</button>
+      <button type="button" data-od-nav="uw" onclick="odNav('uw')">7 · Underwriting</button>
+      <button type="button" data-od-nav="settings" onclick="odNav('settings')">8 · Settings &amp; Help</button>
     </nav>
     <p class="od-group-label od-step" id="od-sec-overview">1 · Overview</p>
     <div id="od-overview-status" class="od-overview">
@@ -1113,14 +1116,14 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       </div>
     </div>
     <div id="dash-settings" class="hidden">
-      <p class="od-group-label od-step">8 · Settings &amp; Help</p>
+      <p class="od-group-label od-step" id="od-sec-settings">8 · Settings &amp; Help</p>
       <div class="od-card" style="--accent:#38bdf8">
         <div class="od-card-head"><svg class="od-ico" aria-hidden="true"><use href="#od-i-shield"/></svg><h3>Settings</h3><span class="od-card-note">sales, referrals, server checks</span></div>
         <div class="od-card-body">
           <p class="od-help">Policy sales: <span id="od-sales-state-2" class="od-sales-state" data-state="">…</span> <button type="button" onclick="toggleSales()" class="od-btn od-btn-muted od-btn-xs">Pause / resume sales</button>. Pausing blocks new purchases only. From the terminal in ~/od-insurance: <code>venv/bin/python app.py sales status</code>, <code>venv/bin/python app.py sales off</code>, <code>venv/bin/python app.py sales on</code>.</p>
           <p class="od-help">Referral enrollment, the pilot end date and the weekly referral payout are in <button type="button" class="od-linkbtn" onclick="odGo('od-sec-referrals')">5 · Referrals</button>.</p>
           <p class="od-help">The Xanax price of a paid claim is set in <button type="button" class="od-linkbtn" onclick="odGo('owner-stats')">Owner stats</button> (Overview). <b>Check payments &amp; ODs now</b> at the top runs the automatic checks straight away; otherwise they run on their own schedule.</p>
-          <p class="od-help" id="od-notify-line">Notifications: Discord alerts <span id="od-notify-state" class="od-sales-state" data-state="">…</span>. Setup: create a webhook in your Discord channel (Edit Channel → Integrations → Webhooks → New Webhook → Copy Webhook URL). On the Chromebook, save it in <code>discord_webhook.txt</code> in ~/od-insurance and run <code>chmod 600 discord_webhook.txt</code>; on Railway, add the variable <code>DISCORD_WEBHOOK_URL</code>. Restart the app. Alerts are sent for: new policies purchased (when paid, including unmatched payments credited to a policy), new claims filed (marked HIGH VALUE for large payouts, and OVERDOSE X REVIEW when held for an Overdose X check), every new forwarded event (a forward that files a new claim sends one combined claim alert), new unmatched payments, refunds owed, payment poller / owner key problems (at most once an hour, plus a recovery message) and sales paused or resumed. Alert types can be switched off with the <code>NOTIFY_DISABLE</code> variable; <code>venv/bin/python app.py notify-status</code> lists which are on.</p>
+          <p class="od-help" id="od-notify-line">Notifications: Discord alerts <span id="od-notify-state" class="od-sales-state" data-state="">…</span>. Setup: create a webhook in your Discord channel (Edit Channel → Integrations → Webhooks → New Webhook → Copy Webhook URL). On the Chromebook, save it in <code>discord_webhook.txt</code> in ~/od-insurance and run <code>chmod 600 discord_webhook.txt</code>; on Railway, add the variable <code>DISCORD_WEBHOOK_URL</code>. Restart the app. Alerts are sent for: new policies purchased (when paid, including unmatched payments credited to a policy), new claims filed (marked HIGH VALUE for large payouts, and OVERDOSE X REVIEW when held for an Overdose X check), every new forwarded event (a forward that files a new claim sends one combined claim alert), new unmatched payments, refunds owed, payment poller / owner key problems (at most once an hour, plus a recovery message) sales paused or resumed, and a customer creating their referral link for the first time. Alert types can be switched off with the <code>NOTIFY_DISABLE</code> variable; <code>venv/bin/python app.py notify-status</code> lists which are on.</p>
           <div class="od-help" id="od-notify-controls">
             <p class="od-help">Webhook: <span id="od-notify-hook" class="od-sales-state" data-state="">…</span> &nbsp; Alerts: <span id="od-notify-switch" class="od-sales-state" data-state="">…</span>
               <button type="button" id="od-notify-toggle" onclick="toggleDiscordAlerts()" class="od-btn od-btn-muted od-btn-xs">Turn alerts on / off</button>
@@ -1763,15 +1766,27 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
 
 
     // t295u: Discord alerts switch and test button (owner only; the webhook URL is never sent to the browser)
-    let discordAlerts = null;
+    let discordAlerts = null;          // shared state for Overview and Settings & Help (t300u)
+    let discordAlertsSeq = 0;          // ignores stale responses that arrive after a newer one
+    function discordStateFrom(src) {
+      // one normaliser for every source: summary.discord_alerts, the older summary.discord_notifications flag, or /api/admin/notify
+      src = src || {};
+      const a = src.discord_alerts && typeof src.discord_alerts === "object" ? src.discord_alerts : src;
+      const hook = a.webhook_configured !== undefined ? !!a.webhook_configured : !!src.discord_notifications;
+      const sw = a.alerts_enabled !== false;
+      return { webhook_configured: hook, alerts_enabled: sw, alerts_active: hook && sw };
+    }
     function renderDiscordAlerts(st) {
-      discordAlerts = st;
-      const hook = !!st.webhook_configured, sw = st.alerts_enabled !== false, active = hook && sw;
+      discordAlerts = discordStateFrom(st);
+      st = discordAlerts;
+      const hook = st.webhook_configured, sw = st.alerts_enabled, active = st.alerts_active;
+      const label = !hook ? "NOT CONFIGURED" : (active ? "ON" : "OFF");   // t300u: same text in Overview and Settings
+      const labelState = active ? "on" : "off";
       const setState = (id, text, state) => { const el = document.getElementById(id); if (el) { el.textContent = text; el.setAttribute("data-state", state); } };
-      setState("od-notify-state", active ? "ON" : "OFF", active ? "on" : "off");
+      setState("od-notify-state", label, labelState);
       setState("od-notify-hook", hook ? "configured" : "not configured", hook ? "on" : "off");
       setState("od-notify-switch", sw ? "ON" : "OFF", sw ? "on" : "off");
-      setState("od-ov-notify-state", active ? "ON" : "OFF", active ? "on" : "off");
+      setState("od-ov-notify-state", label, labelState);
       const oh = document.getElementById("od-ov-notify-hook");
       if (oh) oh.textContent = hook ? (sw ? "Webhook configured." : "Switched off; the webhook stays configured.") : "Webhook not configured.";
       [["od-notify-toggle", sw ? "Turn alerts off" : "Turn alerts on"], ["od-ov-notify-btn", sw ? "Turn alerts off" : "Turn alerts on"]].forEach(([id, label]) => {
@@ -1779,6 +1794,15 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       });
       const tb = document.getElementById("od-notify-test"); if (tb) tb.disabled = !hook;
       const hint = document.getElementById("od-notify-hint"); if (hint) hint.hidden = hook;
+    }
+    async function refreshDiscordAlerts() {   // t300u: one source of truth, re-read on load and Refresh
+      if (!adminToken) return;
+      const seq = ++discordAlertsSeq;
+      try {
+        const st = await adminFetch("/api/admin/notify");
+        if (seq !== discordAlertsSeq || !st || st.error || st.webhook_configured === undefined) return;
+        renderDiscordAlerts(st);
+      } catch (e) { /* keep the state from the dashboard payload */ }
     }
     function discordResult(text) { const el = document.getElementById("od-notify-result"); if (el) el.textContent = text; }
     async function toggleDiscordAlerts() {
@@ -1791,6 +1815,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
           body: JSON.stringify({ api_key: currentApiKey, enabled: !sw }) });
         const data = await res.json();
         if (!data.success) { discordResult("Failed: " + (data.error || "Unknown error")); return; }
+        discordAlertsSeq++;
         renderDiscordAlerts(data);
         discordResult(data.changed === false ? "" : (data.notice_sent === false ? "Saved, but the Discord on/off message could not be sent." : "Saved."));
       } catch (e) { discordResult("Could not reach the server."); }
@@ -2385,8 +2410,14 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       if (st) st.classList.toggle("hidden", tab !== "settings");
       if (stTab) stTab.className = "od-tab" + (tab === "settings" ? " od-tab-on" : "");
       if (tab === "settings" && typeof odSyncSales === "function") odSyncSales();
+      if (typeof discordAlerts !== "undefined" && discordAlerts && typeof renderDiscordAlerts === "function") renderDiscordAlerts(discordAlerts);   // t300u: both places from the shared state
       if (tab === "reports") loadReportList();
       if (tab === "uw") loadUnderwriting();
+      if (typeof odSetNavActive === "function" && document.getElementById("od-secnav")) {   // t296u
+        if (tab !== "ops") odSetNavActive(tab);
+        else if (["reports", "uw", "settings"].includes(odNavActive)) odSetNavActive("overview");
+        odBindNavSpy();
+      }
     }
     function currentFilters() {
       return {
@@ -2829,7 +2860,8 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         tile("Refunds owed", s.refunds_owed, `${s.refunds_owed_xanax} Xanax`, "undo", "red"),
         tile("Unmatched payments", s.unmatched_open, `${s.unmatched_open_xanax} Xanax` + (s.unmatched_new ? ` · ${s.unmatched_new} new` : ""), "inbox", "pink")
       ].join("");
-      renderDiscordAlerts(s.discord_alerts || { webhook_configured: !!s.discord_notifications, alerts_enabled: true, alerts_active: !!s.discord_notifications });   // t295u
+      renderDiscordAlerts(discordStateFrom(s));   // t295u/t300u: shared state for Overview and Settings
+      refreshDiscordAlerts();                     // t300u: confirm from the owner-only notify endpoint
       document.getElementById("dash-status").textContent =
         (s.owner_key_configured ? "" : "No owner key on the server: payments and overdoses are not detected automatically. ") +
         `Last payment check: ${fmtTime(s.last_payment_check)}. Last overdose check: ${fmtTime(s.last_overdose_check)}.`;
@@ -2957,11 +2989,94 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       const b = document.getElementById("od-sales-btn");
       if (b) b.textContent = salesOpen ? "Pause sales" : "Resume sales";
     }
-    function odGo(id) {
-      const inReports = ["dash-reports"], inUw = ["dash-uw"], inSettings = ["dash-settings"];
+    function odGo(id) {   // kept for the links inside the dashboard; same behaviour as the section nav (t296u)
+      const key = { "dash-reports": "reports", "dash-uw": "uw", "dash-settings": "settings", "od-sec-settings": "settings" }[id]
+        || String(id || "").replace(/^od-sec-/, "");
+      if (OD_NAV[key]) { odNav(key); return; }
       showDashTab("ops");
       const el = document.getElementById(id);
-      if (el && el.scrollIntoView) el.scrollIntoView({ behavior: "smooth", block: "start" });
+      if (!el) return;
+      odNavLockUntil = Date.now() + 1200;
+      const group = [["od-sec-unmatched", "attention"], ["od-sec-forwards", "attention"], ["od-sec-refunds", "attention"],
+                     ["od-sec-pending", "payments"], ["od-sec-policies", "payments"], ["od-sec-overdoses", "payments"], ["owner-stats", "overview"]]
+        .find(([tid]) => tid === id);
+      if (group) odSetNavActive(group[1]);
+      requestAnimationFrame(() => odScrollTo(el));
+    }
+    // t296u: section nav. Each item switches to its tab if needed, then scrolls so the target sits just below the sticky nav.
+    const OD_NAV = {
+      overview:  { tab: "ops", target: "od-sec-overview" },
+      attention: { tab: "ops", target: "od-sec-attention" },
+      claims:    { tab: "ops", target: "od-sec-claims" },
+      payments:  { tab: "ops", target: "od-sec-payments" },
+      referrals: { tab: "ops", target: "od-sec-referrals" },
+      reports:   { tab: "reports", target: "dash-reports" },
+      uw:        { tab: "uw", target: "dash-uw" },
+      settings:  { tab: "settings", target: "od-sec-settings" },
+    };
+    let odNavActive = null, odNavLockUntil = 0, odNavSpyBound = false;
+    function odNavOffset() {
+      const nav = document.getElementById("od-secnav");
+      return (nav ? Math.ceil(nav.getBoundingClientRect().height) : 0) + 12;
+    }
+    function odScrollTo(el) {
+      const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const y = Math.max(0, Math.round(window.scrollY + el.getBoundingClientRect().top - odNavOffset()));
+      window.scrollTo({ top: y, behavior: reduce ? "auto" : "smooth" });
+    }
+    function odSetNavActive(key) {
+      odNavActive = key;
+      document.querySelectorAll("#od-secnav button[data-od-nav]").forEach(b => {
+        const on = b.getAttribute("data-od-nav") === key;
+        b.classList.toggle("od-nav-active", on);
+        if (on) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current");
+        if (on && b.parentElement.scrollWidth > b.parentElement.clientWidth) {   // keep the active pill visible on mobile
+          const nav = b.parentElement, l = b.offsetLeft, r = l + b.offsetWidth;
+          if (l < nav.scrollLeft) nav.scrollLeft = Math.max(0, l - 8);
+          else if (r > nav.scrollLeft + nav.clientWidth) nav.scrollLeft = r - nav.clientWidth + 8;
+        }
+      });
+    }
+    function odNav(key) {
+      const item = OD_NAV[key];
+      if (!item) return;
+      showDashTab(item.tab);
+      const el = document.getElementById(item.target);
+      odSetNavActive(key);
+      odNavLockUntil = Date.now() + 1200;   // ignore scroll-spy while the smooth scroll runs
+      if (!el) return;
+      requestAnimationFrame(() => odScrollTo(el));
+      odBindNavSpy();
+    }
+    function odNavSpy() {
+      if (Date.now() < odNavLockUntil) return;
+      const dash = document.getElementById("owner-dashboard");
+      if (!dash || dash.classList.contains("hidden")) return;
+      if (dashTab === "reports" || dashTab === "uw" || dashTab === "settings") { odSetNavActive(dashTab); return; }
+      const line = odNavOffset() + 24;
+      let key = "overview";
+      // [nav key, elements whose top marks the start of that area], in page order
+      for (const [k, ids] of [["attention", ["od-sec-attention"]], ["claims", ["od-sec-claims", "od-sec-unmatched", "od-sec-forwards", "od-sec-refunds"]],
+                              ["payments", ["od-sec-payments", "od-sec-pending", "od-sec-policies", "od-sec-overdoses"]], ["referrals", ["od-sec-referrals"]]]) {
+        for (const id of ids) {
+          const el = document.getElementById(id);
+          if (el && el.offsetParent !== null && el.getBoundingClientRect().top <= line) key = k;
+        }
+      }
+      const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4;
+      if (atBottom) {
+        const ref = document.getElementById("od-sec-referrals");
+        if (ref && ref.getBoundingClientRect().top < window.innerHeight) key = "referrals";
+      }
+      if (key !== odNavActive) odSetNavActive(key);
+    }
+    function odBindNavSpy() {
+      if (odNavSpyBound) return;
+      odNavSpyBound = true;
+      let queued = false;
+      const run = () => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; odNavSpy(); }); };
+      window.addEventListener("scroll", run, { passive: true });
+      window.addEventListener("resize", run);
     }
     function odRenderAttention(d) {
       const box = document.getElementById("od-attention");

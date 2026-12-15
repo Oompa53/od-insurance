@@ -37,7 +37,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from flask import Flask, Response, g, jsonify, request, send_from_directory
+from flask import Flask, Response, g, has_request_context, jsonify, request, send_from_directory
 
 # ----------------------------------------------------------------------------- config
 # Server-side policy config, mirroring `const policies` in index.html.
@@ -4437,6 +4437,7 @@ def referral_code_for(conn, player_id, now, create=True):
         return None
     code = _new_code(conn)
     conn.execute("INSERT INTO referral_codes (player_id, code, created_at) VALUES (?, ?, ?)", (player_id, code, now))
+    notify_referral_code(conn, player_id, code)   # t303u: first creation only; sent after commit
     return code
 
 
@@ -6787,7 +6788,7 @@ def _notify_clean(text, limit=120):
     return text if len(text) <= limit else text[:limit - 1] + "…"
 
 
-NOTIFY_KINDS = ("policy", "claim", "forward", "unmatched", "refund", "poller", "sales")   # t293u
+NOTIFY_KINDS = ("policy", "claim", "forward", "unmatched", "refund", "poller", "sales", "referral")   # t293u, t303u
 
 
 def notify_disabled_kinds():
@@ -7091,6 +7092,35 @@ def notify_poller(conn, problem, detail=None):
                               "Check: venv/bin/python app.py notify-status (owner key: owner_key.txt or TORN_OWNER_KEY)")
     except Exception as e:
         log.warning("Discord poller notification skipped: %s", type(e).__name__)
+
+
+def referral_link_for(player_id):
+    """t303u: the referral link as the site shows it (<site>/?ref=<player id>). Base: env PUBLIC_SITE_URL, else the
+    current request's site, else the Railway public domain; otherwise the relative /?ref=<id>."""
+    base = os.environ.get("PUBLIC_SITE_URL", "").strip().rstrip("/")
+    if not base:
+        try:
+            if has_request_context():
+                base = request.url_root.rstrip("/")
+        except Exception:
+            base = ""
+    if not base and os.environ.get("RAILWAY_PUBLIC_DOMAIN", "").strip():
+        base = "https://" + os.environ["RAILWAY_PUBLIC_DOMAIN"].strip().strip("/")
+    return f"{base}/?ref={int(player_id)}"
+
+
+def notify_referral_code(conn, player_id, code):
+    """t303u: a customer's referral code was created for the first time."""
+    try:
+        name = conn.execute("SELECT player_name FROM policies WHERE player_id = ? AND player_name IS NOT NULL ORDER BY id DESC LIMIT 1",
+                            (player_id,)).fetchone()
+        who = f"{_notify_clean(name['player_name'] if name else '?', 60)} [{player_id}]"
+        content = (f"New referral link: {who} created code {_notify_clean(code, 20)}\n"
+                   f"Link: {referral_link_for(player_id)}\n"
+                   "Review: venv/bin/python app.py referral-report")
+        _notify_queue(conn, "referral", player_id, content)
+    except Exception as e:
+        log.warning("Discord referral notification skipped: %s", type(e).__name__)
 
 
 def cli_notify(cmd):
