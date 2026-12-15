@@ -260,6 +260,45 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
     .od-keybtn-secondary:hover { background: rgba(56, 189, 248, 0.14); }
     @media (max-width: 767px) { .od-keyrow > * { width: 100%; } }
     @media (min-width: 768px) { .od-keyrow .od-keyinput { flex: 1 1 auto; max-width: 16rem; } }
+    /* t289u: owner dashboard flow: sticky section nav, overview/attention strip, help text, how-to directions. Owner dashboard only. */
+    #owner-dashboard .od-secnav { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; gap: 0.35rem; padding: 0.5rem; margin: 0 0 1rem;
+      background: rgba(15, 23, 42, 0.96); border: 1px solid #334155; border-radius: 0.75rem; backdrop-filter: blur(4px); }
+    #owner-dashboard .od-secnav button { padding: 0.35rem 0.75rem; border-radius: 9999px; font-size: 0.8rem; font-weight: 700; color: #cbd5e1; background: #1e293b; border: 1px solid #334155; white-space: nowrap; }
+    #owner-dashboard .od-secnav button:hover { color: #fff; border-color: #38bdf8; }
+    #owner-dashboard .od-secnav button:focus-visible { outline: 2px solid #38bdf8; outline-offset: 1px; }
+    #owner-dashboard .od-navcount { display: inline-block; min-width: 1.2rem; padding: 0 0.35rem; margin-left: 0.2rem; border-radius: 9999px; background: #b45309; color: #fff; font-size: 0.72rem; text-align: center; }
+    #owner-dashboard .od-step { margin-top: 1.4rem; color: #7dd3fc; font-size: 0.78rem; letter-spacing: 0.06em; }
+    #owner-dashboard .od-help { margin: 0; padding: 0.55rem 0.9rem; font-size: 0.78rem; line-height: 1.5; color: #a8b6c8; border-bottom: 1px solid rgba(51, 65, 85, 0.7); }
+    #owner-dashboard .od-card-body > .od-help { padding-left: 0; padding-right: 0; border-bottom: 0; }
+    #owner-dashboard .od-help b { color: #e2e8f0; }
+    #owner-dashboard .od-help code, #owner-dashboard .od-cli code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.74rem; color: #bae6fd; background: #0f172a; border: 1px solid #334155; border-radius: 0.3rem; padding: 0.05rem 0.3rem; }
+    #owner-dashboard .od-overview { display: flex; flex-wrap: wrap; gap: 0.6rem 1rem; align-items: center; padding: 0.7rem 0.9rem; margin-bottom: 0.75rem; background: #0f172a; border: 1px solid #334155; border-radius: 0.75rem; }
+    #owner-dashboard .od-ov-item { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; font-size: 0.82rem; color: #cbd5e1; }
+    #owner-dashboard .od-ov-label { font-weight: 800; color: #e2e8f0; }
+    #owner-dashboard .od-ov-help { flex: 1 1 18rem; font-size: 0.75rem; color: #94a3b8; }
+    #owner-dashboard .od-sales-state { padding: 0.15rem 0.6rem; border-radius: 9999px; font-weight: 800; font-size: 0.78rem; background: #334155; color: #e2e8f0; }
+    #owner-dashboard .od-sales-state[data-state="on"] { background: #15803d; color: #fff; }
+    #owner-dashboard .od-sales-state[data-state="off"] { background: #b91c1c; color: #fff; }
+    #owner-dashboard .od-attention { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0.5rem; margin-bottom: 1rem; }
+    #owner-dashboard .od-att { display: flex; flex-direction: column; align-items: flex-start; gap: 0.1rem; text-align: left; padding: 0.6rem 0.8rem; border-radius: 0.7rem; background: #1e293b; border: 1px solid #334155; color: #cbd5e1; }
+    #owner-dashboard .od-att:hover { border-color: #38bdf8; }
+    #owner-dashboard .od-att[data-hot="true"] { border-color: rgba(245, 158, 11, 0.7); background: rgba(120, 53, 15, 0.25); }
+    #owner-dashboard .od-att-num { font-size: 1.35rem; font-weight: 800; color: #f1f5f9; }
+    #owner-dashboard .od-att[data-hot="true"] .od-att-num { color: #fcd34d; }
+    #owner-dashboard .od-att-label { font-size: 0.76rem; font-weight: 700; }
+    #owner-dashboard .od-att-clear { grid-column: 1 / -1; margin: 0; font-size: 0.8rem; color: #86efac; }
+    #owner-dashboard .od-linkbtn { color: #38bdf8; text-decoration: underline; font-weight: 700; background: none; border: 0; padding: 0; cursor: pointer; }
+    #owner-dashboard .od-how { border: 1px solid #334155; border-radius: 0.6rem; margin-top: 0.5rem; background: rgba(15, 23, 42, 0.6); }
+    #owner-dashboard .od-how summary { cursor: pointer; padding: 0.55rem 0.8rem; font-weight: 700; font-size: 0.86rem; color: #e0f2fe; }
+    #owner-dashboard .od-how ol { margin: 0; padding: 0 1rem 0.4rem 2.2rem; font-size: 0.82rem; line-height: 1.55; color: #cbd5e1; list-style: decimal; }
+    #owner-dashboard .od-how li { margin: 0.15rem 0; }
+    #owner-dashboard .od-how .od-cli { margin: 0; padding: 0.2rem 0.8rem 0.6rem; font-size: 0.76rem; color: #94a3b8; line-height: 1.8; }
+    #owner-dashboard [id^="od-sec-"], #owner-dashboard #owner-stats { scroll-margin-top: 4.5rem; }
+    @media (max-width: 640px) {
+      #owner-dashboard .od-secnav { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+      #owner-dashboard .od-attention { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      #owner-dashboard { padding-left: 0.75rem; padding-right: 0.75rem; }
+    }
   </style>
 </head>
 <body class="p-4 md:p-8 max-w-6xl mx-auto">
@@ -739,7 +778,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         <span class="od-title-icon"><svg class="od-ico" aria-hidden="true"><use href="#od-i-shield"/></svg></span>
         <div>
           <h2>Owner Dashboard</h2>
-          <p>Payments, claims and policies at a glance</p>
+          <p>Owner only. Start at the top: see what needs attention, then work down.</p>
         </div>
       </div>
       <div class="od-head-tools">
@@ -747,6 +786,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
           <button type="button" id="dash-tab-ops" onclick="showDashTab('ops')" class="od-tab od-tab-on">Operations</button>
           <button type="button" id="dash-tab-reports" onclick="showDashTab('reports')" class="od-tab">Reports</button>
           <button type="button" id="dash-tab-uw" onclick="showDashTab('uw')" class="od-tab">Underwriting</button>
+          <button type="button" id="dash-tab-settings" onclick="showDashTab('settings')" class="od-tab">Settings &amp; Help</button>
         </div>
         <button id="dash-refresh" onclick="loadDashboard()" class="od-btn od-btn-primary"><svg class="od-ico" aria-hidden="true"><use href="#od-i-refresh"/></svg>Refresh</button>
         <button id="dash-check" onclick="checkNow()" class="od-btn od-btn-warn"><svg class="od-ico" aria-hidden="true"><use href="#od-i-bolt"/></svg>Check payments &amp; ODs now</button>
@@ -754,6 +794,23 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     </div>
     <p id="dash-message" class="od-msg"></p>
     <p id="dash-status" class="od-statusline"></p>
+    <nav id="od-secnav" class="od-secnav" aria-label="Owner dashboard sections">
+      <button type="button" onclick="odGo('od-sec-overview')">1 · Overview</button>
+      <button type="button" onclick="odGo('od-sec-attention')">2 · Needs attention <span id="od-nav-attention" class="od-navcount" hidden></span></button>
+      <button type="button" onclick="odGo('od-sec-claims')">3 · Claims</button>
+      <button type="button" onclick="odGo('od-sec-payments')">4 · Payments &amp; policies</button>
+      <button type="button" onclick="odGo('od-sec-referrals')">5 · Referrals</button>
+      <button type="button" onclick="showDashTab('reports')">6 · Reports</button>
+      <button type="button" onclick="showDashTab('uw')">7 · Underwriting</button>
+      <button type="button" onclick="showDashTab('settings')">8 · Settings &amp; Help</button>
+    </nav>
+    <p class="od-group-label od-step" id="od-sec-overview">1 · Overview</p>
+    <div id="od-overview-status" class="od-overview">
+      <div class="od-ov-item"><span class="od-ov-label">Policy sales</span> <span id="od-sales-state" class="od-sales-state" data-state="">…</span>
+        <button type="button" id="od-sales-btn" onclick="toggleSales()" class="od-btn od-btn-muted od-btn-xs">Pause / resume sales</button>
+        <span class="od-ov-help">Same switch as the Sales button in the page header. Paused sales block new purchases only; existing policies, payments and claims keep working.</span></div>
+    </div>
+    <div id="od-attention" class="od-attention" aria-live="polite"></div>
     <p class="od-group-label">At a glance</p>
     <div id="dash-summary" class="od-tiles mb-6"></div>
     <div id="owner-stats" class="od-card" style="--accent:#4ade80">
@@ -823,71 +880,81 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       </div>
     </form>
     <div id="dash-ops">
-      <div class="od-card" style="--accent:#f59e0b">
+      <p class="od-group-label od-step" id="od-sec-attention">2 · Needs your attention</p>
+      <div id="od-sec-claims" class="od-card" style="--accent:#f59e0b">
         <div class="od-card-head">
           <svg class="od-ico" aria-hidden="true"><use href="#od-i-claim"/></svg><h3>Claims to pay and review</h3><span id="dash-claims-count" class="od-count" title="rows shown"></span>
           <div class="od-card-tools"><button type="button" onclick="downloadExport('claims')" class="od-btn od-btn-ghost od-btn-xs"><svg class="od-ico" aria-hidden="true"><use href="#od-i-download"/></svg>Export CSV</button></div>
         </div>
         <div class="od-card-body od-flush">
+          <p class="od-help">Claims waiting to be paid or reviewed. <b>Approve</b> moves a claim in review to "To pay". Send the Xanax yourself in Torn (Send Xanax opens Torn with the amount and ID filled in), then <b>Mark paid</b>. <b>Deny</b> rejects a claim after you give a reason.</p>
           <div id="dash-claims" class="od-table-wrap"></div>
           <div id="dash-claims-page" class="od-pager"></div>
         </div>
       </div>
-      <div class="od-card" style="--accent:#38bdf8">
-        <div class="od-card-head">
-          <svg class="od-ico" aria-hidden="true"><use href="#od-i-users"/></svg><h3>Policies</h3><span id="dash-policies-count" class="od-count" title="rows shown"></span>
-          <div class="od-card-tools"><button type="button" onclick="downloadExport('policies')" class="od-btn od-btn-ghost od-btn-xs"><svg class="od-ico" aria-hidden="true"><use href="#od-i-download"/></svg>Export CSV</button></div>
-        </div>
-        <div class="od-card-body od-flush">
-          <div id="dash-policies" class="od-table-wrap"></div>
-          <div id="dash-policies-page" class="od-pager"></div>
-        </div>
-      </div>
-      <div class="od-card" style="--accent:#fb923c">
+      <div id="od-sec-unmatched" class="od-card" style="--accent:#fb923c">
         <div class="od-card-head">
           <svg class="od-ico" aria-hidden="true"><use href="#od-i-inbox"/></svg><h3>Unmatched payments</h3><span id="dash-unmatched-count" class="od-count" title="rows shown"></span><span id="dash-unmatched-new" class="od-new" hidden></span>
           <div class="od-card-tools"><label class="od-check"><input type="checkbox" id="dash-unmatched-closed" onchange="toggleClosedUnmatched(this.checked)"> Show closed</label><button type="button" id="dash-unmatched-seen" onclick="markUnmatchedSeen()" class="od-btn od-btn-ghost od-btn-xs" hidden>Mark seen</button><button type="button" onclick="downloadExport(showClosedUnmatched ? 'unmatched_payments' : 'unmatched')" class="od-btn od-btn-ghost od-btn-xs"><svg class="od-ico" aria-hidden="true"><use href="#od-i-download"/></svg>Export CSV</button></div>
         </div>
         <div class="od-card-body od-flush">
+          <p class="od-help">Payments received that did not match a pending policy. <b>Credit</b> applies the payment to one of the sender's policies, <b>Refunded</b> records that you sent it back, <b>Ignore</b> closes it without action.</p>
           <div id="dash-unmatched" class="od-table-wrap"></div>
         </div>
       </div>
       <!-- t276u: forwarded overdose events that did not become a claim -->
-      <div class="od-card" style="--accent:#a78bfa">
+      <div id="od-sec-forwards" class="od-card" style="--accent:#a78bfa">
         <div class="od-card-head">
           <svg class="od-ico" aria-hidden="true"><use href="#od-i-inbox"/></svg><h3>Forwarded events needing attention</h3><span id="dash-forwards-count" class="od-count" title="rows shown"></span>
         </div>
         <div class="od-card-body od-flush">
+          <p class="od-help">Overdose events customers forwarded to OompaX that did not become a claim automatically. Read the reason, then file the claim by hand if it is covered. This list is for checking only; there are no buttons here.</p>
           <div id="dash-forwards" class="od-table-wrap"></div>
         </div>
       </div>
-      <div class="od-card" style="--accent:#f87171">
+      <div id="od-sec-refunds" class="od-card" style="--accent:#f87171">
         <div class="od-card-head">
           <svg class="od-ico" aria-hidden="true"><use href="#od-i-undo"/></svg><h3>Rejected paid policies (refunds owed)</h3><span id="dash-refunds-count" class="od-count" title="rows shown"></span>
           
         </div>
         <div class="od-card-body od-flush">
+          <p class="od-help">Paid policies that were rejected, so the premium is owed back. Send the Xanax back in Torn, then click <b>Mark refunded</b>.</p>
           <div id="dash-refunds" class="od-table-wrap"></div>
         </div>
       </div>
-      <div class="od-card" style="--accent:#a78bfa">
+      <p class="od-group-label od-step" id="od-sec-payments">4 · Payments &amp; policies</p>
+      <div id="od-sec-pending" class="od-card" style="--accent:#a78bfa">
         <div class="od-card-head">
           <svg class="od-ico" aria-hidden="true"><use href="#od-i-hourglass"/></svg><h3>Pending payments</h3><span id="dash-pending-count" class="od-count" title="rows shown"></span>
           <div class="od-card-tools"><button type="button" onclick="downloadExport('payments')" class="od-btn od-btn-ghost od-btn-xs"><svg class="od-ico" aria-hidden="true"><use href="#od-i-download"/></svg>Export CSV</button></div>
         </div>
         <div class="od-card-body od-flush">
+          <p class="od-help">Policies registered but not paid yet. They activate automatically when the right payment arrives, or lapse after the "Pay by" time.</p>
           <div id="dash-pending" class="od-table-wrap"></div>
         </div>
       </div>
-      <div class="od-card" style="--accent:#f472b6">
+      <div id="od-sec-policies" class="od-card" style="--accent:#38bdf8">
+        <div class="od-card-head">
+          <svg class="od-ico" aria-hidden="true"><use href="#od-i-users"/></svg><h3>Policies</h3><span id="dash-policies-count" class="od-count" title="rows shown"></span>
+          <div class="od-card-tools"><button type="button" onclick="downloadExport('policies')" class="od-btn od-btn-ghost od-btn-xs"><svg class="od-ico" aria-hidden="true"><use href="#od-i-download"/></svg>Export CSV</button></div>
+        </div>
+        <div class="od-card-body od-flush">
+          <p class="od-help">Every policy, newest first. Use the Filters above to search by player, type, status or date.</p>
+          <div id="dash-policies" class="od-table-wrap"></div>
+          <div id="dash-policies-page" class="od-pager"></div>
+        </div>
+      </div>
+      <div id="od-sec-overdoses" class="od-card" style="--accent:#f472b6">
         <div class="od-card-head">
           <svg class="od-ico" aria-hidden="true"><use href="#od-i-pulse"/></svg><h3>Recent overdoses detected</h3><span id="dash-overdoses-count" class="od-count" title="rows shown"></span>
           
         </div>
         <div class="od-card-body od-flush">
+          <p class="od-help">Overdoses the automatic check found for keyed customers, and what happened to each one.</p>
           <div id="dash-overdoses" class="od-table-wrap"></div>
         </div>
       </div>
+      <p class="od-group-label od-step" id="od-sec-referrals">5 · Referrals</p>
       <div class="od-card" id="dash-referrals-card" style="--accent:#34d399">
         <div class="od-card-head">
           <svg class="od-ico" aria-hidden="true"><use href="#od-i-users"/></svg><h3>Referrals</h3><span id="dash-referrals-count" class="od-count" title="referred customers"></span><span class="od-card-note">TCP&amp;C Referral Partners (2%)</span>
@@ -911,6 +978,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         </div>
       </div>
     </div>
+
     <div id="dash-reports" class="hidden">
       <div class="od-card" style="--accent:#34d399">
         <div class="od-card-head"><svg class="od-ico" aria-hidden="true"><use href="#od-i-file"/></svg><h3>Reports</h3><span class="od-card-note">pick a report, then run or export it</span></div>
@@ -1038,6 +1106,92 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
             <div id="uw-profit-table" class="od-table-wrap" style="margin-top:.6rem"></div>
             <p id="uw-profit-basis" class="od-tile-sub" style="margin-top:.6rem"></p>
           </div>
+        </div>
+      </div>
+    </div>
+    <div id="dash-settings" class="hidden">
+      <p class="od-group-label od-step">8 · Settings &amp; Help</p>
+      <div class="od-card" style="--accent:#38bdf8">
+        <div class="od-card-head"><svg class="od-ico" aria-hidden="true"><use href="#od-i-shield"/></svg><h3>Settings</h3><span class="od-card-note">sales, referrals, server checks</span></div>
+        <div class="od-card-body">
+          <p class="od-help">Policy sales: <span id="od-sales-state-2" class="od-sales-state" data-state="">…</span> <button type="button" onclick="toggleSales()" class="od-btn od-btn-muted od-btn-xs">Pause / resume sales</button>. Pausing blocks new purchases only. From the terminal in ~/od-insurance: <code>venv/bin/python app.py sales status</code>, <code>venv/bin/python app.py sales off</code>, <code>venv/bin/python app.py sales on</code>.</p>
+          <p class="od-help">Referral enrollment, the pilot end date and the weekly referral payout are in <button type="button" class="od-linkbtn" onclick="odGo('od-sec-referrals')">5 · Referrals</button>.</p>
+          <p class="od-help">The Xanax price of a paid claim is set in <button type="button" class="od-linkbtn" onclick="odGo('owner-stats')">Owner stats</button> (Overview). <b>Check payments &amp; ODs now</b> at the top runs the automatic checks straight away; otherwise they run on their own schedule.</p>
+        </div>
+      </div>
+      <div class="od-card" id="od-howto" style="--accent:#f59e0b">
+        <div class="od-card-head"><svg class="od-ico" aria-hidden="true"><use href="#od-i-list"/></svg><h3>How to: step-by-step directions</h3><span class="od-card-note">open a task to see the steps</span></div>
+        <div class="od-card-body">
+          <p class="od-help">Xanax and other items are always sent by you, by hand, in Torn. This dashboard never sends anything; it only records what you did.</p>
+          <details class="od-how"><summary>Handle a claim (review → approve → send Xanax in Torn → mark paid)</summary>
+            <ol>
+              <li>Open <button type="button" class="od-linkbtn" onclick="odGo('od-sec-claims')">Claims to pay and review</button>.</li>
+              <li><b>Review:</b> read the Verification and Note columns. If the status is "Needs review", check the pasted event, the overdose time and the payout.</li>
+              <li><b>Approve:</b> click <b>Approve</b>. You can change the drug, override the payout, or set Overdose X on/off; leave a prompt empty to keep the current value. The claim becomes "To pay".</li>
+              <li><b>Send Xanax in Torn:</b> use <b>Send Xanax</b> (opens Torn with the player and amount filled in) or the Copy amount / Copy ID buttons, and send it yourself.</li>
+              <li><b>Mark paid:</b> click <b>Mark paid</b> and confirm that you sent it.</li>
+              <li>To reject a claim, click <b>Deny</b>, type a reason, and confirm.</li>
+            </ol>
+            <p class="od-cli">Terminal (in ~/od-insurance): <code>venv/bin/python app.py claims</code> · <code>venv/bin/python app.py claims all</code> · <code>venv/bin/python app.py approve CLAIM_ID</code> (options: drug, payout, odx=on|off, tier=N) · <code>venv/bin/python app.py pay CLAIM_ID</code> · <code>venv/bin/python app.py deny CLAIM_ID REASON</code></p>
+          </details>
+          <details class="od-how"><summary>Overdose X review (approve with ODX on or off)</summary>
+            <ol>
+              <li>Find the claim in <button type="button" class="od-linkbtn" onclick="odGo('od-sec-claims')">Claims to pay and review</button>. Declared Overdose X is checked when the claim is filed; the Note and payout lines say what was found.</li>
+              <li>Click <b>Approve</b> and step through the prompts.</li>
+              <li>At "Overdose X payout? Type on or off", type <b>on</b> if the player had the perk, or <b>off</b> if not. Leave it empty to keep the current value.</li>
+              <li>Send the payout in Torn yourself, then <b>Mark paid</b>.</li>
+            </ol>
+            <p class="od-cli">Terminal: <code>venv/bin/python app.py approve CLAIM_ID odx=on</code> or <code>venv/bin/python app.py approve CLAIM_ID odx=off</code></p>
+          </details>
+          <details class="od-how"><summary>Keyless claim filed without a policy ID (several policies matched)</summary>
+            <ol>
+              <li>A customer who used the Claim Bot with only a player ID may have more than one policy covering the overdose. The claim is then filed as "Needs review" on the best match.</li>
+              <li>Read the Note: it says which policy it was filed on and lists the other candidate policy IDs.</li>
+              <li>Check the candidates in <button type="button" class="od-linkbtn" onclick="odGo('od-sec-policies')">Policies</button> (search the player) to see which one should pay.</li>
+              <li>If the filed policy is right, <b>Approve</b> it. If another candidate should pay, settle it by hand before approving, and note what you did.</li>
+            </ol>
+            <p class="od-cli">Terminal: <code>venv/bin/python app.py claims</code> shows the note under each claim.</p>
+          </details>
+          <details class="od-how"><summary>Unmatched payments (credit to a policy / refunded / ignore)</summary>
+            <ol>
+              <li>Open <button type="button" class="od-linkbtn" onclick="odGo('od-sec-unmatched')">Unmatched payments</button>. The Reason column says why the payment did not match.</li>
+              <li><b>Credit</b>: if the sender should get a policy, click Credit, pick the policy (or create one), check any warnings and confirm. The policy becomes active.</li>
+              <li><b>Refunded</b>: if you sent the items back in Torn yourself, click Refunded, add an optional note and confirm.</li>
+              <li><b>Ignore</b>: if nothing is owed, click Ignore, add an optional note and confirm.</li>
+              <li>Tick <b>Show closed</b> to see payments already credited, refunded or ignored.</li>
+            </ol>
+            <p class="od-cli">Terminal: <code>venv/bin/python app.py unmatched</code> · <code>venv/bin/python app.py credit-unmatched ID</code> · <code>venv/bin/python app.py refund-unmatched ID</code> · <code>venv/bin/python app.py ignore-unmatched ID</code></p>
+          </details>
+          <details class="od-how"><summary>Forwarded events needing attention</summary>
+            <ol>
+              <li>Open <button type="button" class="od-linkbtn" onclick="odGo('od-sec-forwards')">Forwarded events needing attention</button>.</li>
+              <li>Read the Result and Reason: for example the sender could not be identified, no policy covered the overdose, or the drug is not covered.</li>
+              <li>If the overdose is covered, ask the customer to file it in the Claim Bot, or file it for them by hand. If it is not covered, no claim is due.</li>
+            </ol>
+            <p class="od-cli">Terminal: <code>venv/bin/python app.py forwards</code></p>
+          </details>
+          <details class="od-how"><summary>Refunds owed on rejected paid policies</summary>
+            <ol>
+              <li>Open <button type="button" class="od-linkbtn" onclick="odGo('od-sec-refunds')">Rejected paid policies (refunds owed)</button>.</li>
+              <li>Send the premium back to the player in Torn yourself.</li>
+              <li>Click <b>Mark refunded</b> and confirm.</li>
+            </ol>
+            <p class="od-cli">Terminal: <code>venv/bin/python app.py refunds</code></p>
+          </details>
+          <details class="od-how"><summary>Pause or resume policy sales</summary>
+            <ol>
+              <li>Click the <b>Sales: ON/OFF</b> button in the page header, or <b>Pause / resume sales</b> in Overview or Settings, and confirm.</li>
+              <li>While paused, customers see the sales-paused banner and cannot buy. Existing policies, payment checks and claims keep working. Your own Test Purchase still works.</li>
+            </ol>
+            <p class="od-cli">Terminal: <code>venv/bin/python app.py sales status</code> · <code>venv/bin/python app.py sales off</code> · <code>venv/bin/python app.py sales on</code></p>
+          </details>
+          <details class="od-how"><summary>Referral payouts</summary>
+            <ol>
+              <li>Open <button type="button" class="od-linkbtn" onclick="odGo('od-sec-referrals')">Referrals</button>. The payout queue lists what is owed.</li>
+              <li>Send the Xanax in Torn yourself, then mark the payout paid and confirm.</li>
+            </ol>
+            <p class="od-cli">Terminal: <code>venv/bin/python app.py referral-payouts</code> · <code>venv/bin/python app.py referral-report</code></p>
+          </details>
         </div>
       </div>
     </div>
@@ -1591,10 +1745,12 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       document.getElementById("sales-banner-text").textContent = salesMessage;
       const toggle = document.getElementById("sales-toggle");
       if (toggle) { toggle.textContent = `Sales: ${salesOpen ? "ON" : "OFF"}`; toggle.setAttribute("data-state", salesOpen ? "on" : "off"); }
+      if (typeof odSyncSales === "function") odSyncSales();   // t289u: owner dashboard overview
       renderPolicies();
     }
 
     async function toggleSales() {
+      if (!confirm(salesOpen ? "Pause new policy sales? Existing policies, payment checks and claims keep working." : "Resume new policy sales?")) return;   // t289u
       try {
         const res = await fetch(`${API_BASE}/api/admin/sales`, {
           method: "POST",
@@ -2167,6 +2323,10 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       const uw = document.getElementById("dash-uw"), uwTab = document.getElementById("dash-tab-uw");
       if (uw) uw.classList.toggle("hidden", tab !== "uw");
       if (uwTab) uwTab.className = "od-tab" + (tab === "uw" ? " od-tab-on" : "");
+      const st = document.getElementById("dash-settings"), stTab = document.getElementById("dash-tab-settings");   // t289u
+      if (st) st.classList.toggle("hidden", tab !== "settings");
+      if (stTab) stTab.className = "od-tab" + (tab === "settings" ? " od-tab-on" : "");
+      if (tab === "settings" && typeof odSyncSales === "function") odSyncSales();
       if (tab === "reports") loadReportList();
       if (tab === "uw") loadUnderwriting();
     }
@@ -2640,7 +2800,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
           <td class="od-verify ${c.verify_verdict === "confirmed" ? "od-verify-ok" : "od-verify-warn"}">${esc(c.verification || "—")}</td>
           <td class="od-note">${esc(c.note || "")}${c.manual_text || c.source === "manual" ? `<div class="od-sub">${esc((c.manual_text || c.event_text || "").slice(0, 200))}</div>` : ""}</td>
           <td><div class="od-actions">${c.status === "needs_review" ? actBtn("Approve", `claimAction(${c.id}, 'approve', '${esc(c.policy_type)}')`, "bg-green-700 hover:bg-green-600") : ""}${c.status === "pending" ? `<button data-confirm="${esc(c.confirm_paid || "")}" onclick="claimAction(${c.id}, 'paid', this)" class="od-btn od-btn-xs od-btn-ok">Mark paid</button>` : ""}${actBtn("Deny", `claimAction(${c.id}, 'deny')`, "bg-red-800 hover:bg-red-700")}</div></td>
-        </tr>`), "No claims to pay or review.");
+        </tr>`), "Nothing waiting. New claims appear here.");
 
       const fw = document.getElementById("dash-forwards");
       if (fw) {
@@ -2654,7 +2814,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
           <td>${esc(r.drug || "—")}</td>
           <td>${odBadge(esc(r.outcome), r.outcome === "needs_review" ? "warn" : "mute")}${r.policy_id ? `<div class="od-sub">policy #${esc(r.policy_id)}</div>` : ""}</td>
           <td class="od-note" title="${esc(r.raw_text || "")}">${esc(r.reason || "")}</td>
-        </tr>`), "No forwarded events need attention.");
+        </tr>`), "Nothing waiting. Forwarded events that need a look appear here.");
       }
 
       document.getElementById("dash-unmatched").innerHTML = dashTable(
@@ -2673,7 +2833,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
           <td class="od-mono" title="${esc(u.raw_text)}">${esc(u.message || "(none)")}</td>
           <td class="od-note">${esc(u.reason)}</td>
           <td><div class="od-actions">${u.item && u.item.toLowerCase() === "xanax" && u.qty ? actBtn("Credit", `creditUnmatched(${u.id})`, "bg-sky-600 hover:bg-sky-500") : ""}${actBtn("Refunded", `unmatchedAction(${u.id}, 'refunded')`, "bg-green-700 hover:bg-green-600")}${actBtn("Ignore", `unmatchedAction(${u.id}, 'ignored')`, "bg-slate-600 hover:bg-slate-500")}</div></td>
-        </tr>`), "No unmatched payments.");
+        </tr>`), "Nothing waiting. Payments that don't match a policy appear here.");
 
       document.getElementById("dash-refunds").innerHTML = dashTable(
         ["Policy", "Player", { label: "Xanax", right: true }, "Paid", "Reason", ""],
@@ -2684,7 +2844,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
           <td class="od-nowrap">${fmtTime(r.paid_at)}</td>
           <td class="od-note">${esc(r.reason || "")}</td>
           <td><div class="od-actions">${actBtn("Mark refunded", `refundAction(${r.policy_id})`, "bg-green-700 hover:bg-green-600")}</div></td>
-        </tr>`), "No refunds owed.");
+        </tr>`), "Nothing waiting. Rejected paid policies that need a refund appear here.");
 
       document.getElementById("dash-pending").innerHTML = dashTable(
         ["Policy", "Player", { label: "Xanax", right: true }, "Message", "Pay by"],
@@ -2726,6 +2886,44 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       renderPager("dash-claims-page", d.claimsPage || { items: d.claims || [], total: (d.claims || []).length, limit: DASH_PAGE, offset: 0 }, "claims");
       renderPager("dash-policies-page", d.policiesPage || { items: [], total: 0, limit: DASH_PAGE, offset: 0 }, "policies");
       if (typeof loadReferralAdmin === "function") loadReferralAdmin();
+      if (typeof odRenderAttention === "function") odRenderAttention(d);   // t289u
+    }
+
+    // t289u: owner dashboard section navigation, sales state and "needs attention" strip (display only).
+    function odSyncSales() {
+      ["od-sales-state", "od-sales-state-2"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) { el.textContent = salesOpen ? "ON" : "OFF (paused)"; el.setAttribute("data-state", salesOpen ? "on" : "off"); }
+      });
+      const b = document.getElementById("od-sales-btn");
+      if (b) b.textContent = salesOpen ? "Pause sales" : "Resume sales";
+    }
+    function odGo(id) {
+      const inReports = ["dash-reports"], inUw = ["dash-uw"], inSettings = ["dash-settings"];
+      showDashTab("ops");
+      const el = document.getElementById(id);
+      if (el && el.scrollIntoView) el.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+    function odRenderAttention(d) {
+      const box = document.getElementById("od-attention");
+      if (!box) return;
+      const s = d.summary || {};
+      const claims = d.claims || [];
+      const review = claims.filter(c => c.status === "needs_review").length;
+      const toPay = claims.filter(c => c.status === "pending").length;
+      const items = [
+        ["Claims needing review", review, "od-sec-claims"],
+        ["Claims to pay", toPay, "od-sec-claims"],
+        ["Unmatched payments", (d.unmatched || []).filter(u => !u.status || u.status === "open").length, "od-sec-unmatched"],
+        ["Forwarded events", (d.forwards || []).length, "od-sec-forwards"],
+        ["Refunds owed", (d.refunds || []).length, "od-sec-refunds"],
+      ];
+      const total = items.reduce((a, x) => a + x[1], 0);
+      box.innerHTML = (total ? "" : `<p class="od-att-clear">Nothing needs your attention right now.</p>`)
+        + items.map(([label, n, target]) => `<button type="button" class="od-att" data-hot="${n > 0}" onclick="odGo('${target}')"><span class="od-att-num">${esc(n)}</span><span class="od-att-label">${esc(label)}</span></button>`).join("");
+      const nav = document.getElementById("od-nav-attention");
+      if (nav) { nav.hidden = !total; nav.textContent = String(total); }
+      odSyncSales();
     }
 
     async function claimAction(id, action, extra) {
@@ -2733,6 +2931,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       if (action === "reject" || action === "deny") {
         const reason = prompt(`Reason for denying claim #${id}:`);
         if (!reason) return;
+        if (!confirm(`Deny claim #${id}? Reason: ${reason}`)) return;   // t289u
         body = { reason };
         action = "deny";
       } else if (action === "approve") {
@@ -2758,6 +2957,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     async function unmatchedAction(id, action) {
       const note = prompt(action === "refunded" ? "Note (optional):" : "Why ignore? (optional):", "");
       if (note === null) return;
+      if (!confirm(action === "refunded" ? `Mark unmatched payment #${id} as refunded? Only do this after you sent it back in Torn.` : `Ignore unmatched payment #${id}? It will be closed without action.`)) return;   // t289u
       await dashAct(`/api/admin/unmatched/${id}/${action}`, { note });
     }
 
