@@ -13,3 +13,5 @@ __pycache__/
 *.pyc
 *.zip
 discord_webhook.txt
+# Tailwind CLI binary (downloaded by tailwind/build.sh)
+tailwind/bin/

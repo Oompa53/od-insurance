@@ -1,0 +1,106 @@
+  /* t179u: restyled to match the rest of the page (same slate cards/borders, Tailwind font, sky headings); no embedded-component look. */
+  #tcpc-referrals { color: #e2e8f0; font-size: 0.875rem; line-height: 1.25rem; }
+  #tcpc-referrals * { box-sizing: border-box; }
+  #tcpc-referrals h3 { margin: 0 0 0.75rem; color: #7dd3fc; font-size: 1rem; line-height: 1.5rem; font-weight: 600; }
+  #tcpc-referrals h4 { margin: 1rem 0 0.25rem; color: #7dd3fc; font-size: 0.9rem; line-height: 1.4rem; font-weight: 600; }
+  #tcpc-referrals h4:first-of-type { margin-top: 0.75rem; }
+  #tcpc-referrals .ref-earn-text { margin: 0.4rem 0; color: #e2e8f0; }
+  #tcpc-referrals .ref-earn-money { color: #4ade80; font-weight: 700; }
+  #tcpc-referrals .ref-earn-note { margin: 0.5rem 0 0; color: #94a3b8; font-size: 0.72rem; line-height: 1.45; }
+  #tcpc-referrals .ref-subtitle { color: #94a3b8; margin: 0 0 1.25rem; }
+  #tcpc-referrals .ref-section { margin-top: 1.5rem; padding-top: 1.25rem; border-top: 1px solid #374151; }
+  #tcpc-referrals .ref-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
+  @media (min-width: 768px) { #tcpc-referrals .ref-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+  #tcpc-referrals .ref-stat { background: rgba(30, 41, 59, 0.5); border: 1px solid #334155; border-radius: 0.375rem; padding: 0.75rem; }
+  #tcpc-referrals .ref-label { color: #94a3b8; font-size: 0.75rem; line-height: 1rem; }
+  #tcpc-referrals .ref-value { font-size: 1.25rem; line-height: 1.75rem; font-weight: 700; margin-top: 0.25rem; color: #7dd3fc; overflow-wrap: anywhere; }
+  #tcpc-referrals .ref-green { color: #4ade80; }
+  #tcpc-referrals .ref-earnings { margin-top: 1rem; padding: 0.75rem; background: rgba(20, 83, 45, 0.25); border: 1px solid #166534; border-radius: 0.375rem; }
+  #tcpc-referrals .ref-earnings-value { font-size: 1.5rem; line-height: 2rem; font-weight: 700; color: #4ade80; margin-top: 0.25rem; }
+  #tcpc-referrals .ref-row { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 0.6rem 0; border-bottom: 1px solid #374151; }
+  #tcpc-referrals .ref-row:last-child { border-bottom: none; }
+  #tcpc-referrals .ref-row strong { text-align: right; white-space: nowrap; color: #f1f5f9; }
+  #tcpc-referrals .ref-row strong.ref-green { color: #4ade80; }
+  #tcpc-referrals .ref-stat .ref-row { margin-top: 0.25rem; }
+  #tcpc-referrals .ref-link { display: block; width: 100%; padding: 0.5rem 0.75rem; margin-top: 0.5rem; background: #1e293b; color: #f1f5f9; border: 1px solid #475569;
+    border-radius: 0.25rem; font-size: 0.875rem; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  #tcpc-referrals .ref-button { width: 100%; margin-top: 0.5rem; padding: 0.5rem 1rem; background: #0284c7; color: #fff; border: 0; border-radius: 0.25rem;
+    font-size: 0.875rem; font-weight: 700; cursor: pointer; transition: all 0.15s; }
+  #tcpc-referrals .ref-button:hover { background: #0ea5e9; transform: translateY(-1px); }
+  #tcpc-referrals .ref-button:focus-visible, #tcpc-referrals .ref-link:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; }
+  #tcpc-referrals .ref-description { margin: 0.75rem 0; color: #94a3b8; font-size: 0.8rem; line-height: 1.5; }
+  #tcpc-referrals .ref-progress { width: 100%; height: 0.75rem; background: #374151; border-radius: 9999px; overflow: hidden; margin: 0.75rem 0; }
+  #tcpc-referrals .ref-progress-fill { width: 0; height: 100%; background: #22c55e; border-radius: 9999px; transition: width 0.3s ease; }
+  #tcpc-referrals .ref-status { margin-top: 0.5rem; font-size: 0.75rem; color: #4ade80; }
+  #tcpc-referrals .ref-details { background: rgba(30, 41, 59, 0.5); border: 1px solid #334155; border-radius: 0.375rem; margin-top: 1.25rem; padding: 0.75rem; }
+  #tcpc-referrals .ref-details summary { cursor: pointer; font-weight: 600; color: #7dd3fc; }
+  #tcpc-referrals .ref-details ul { list-style: disc; margin: 0.25rem 0 0; padding-left: 1.25rem; color: #e2e8f0; }
+  #tcpc-referrals .ref-details li { margin: 0.35rem 0; }
+  #tcpc-referrals .ref-footer { margin-top: 1.25rem; text-align: center; font-size: 0.7rem; color: #94a3b8; }
+  #tcpc-referrals [hidden] { display: none !important; }
+
+  /* t182u: "How the Referral Program Works" is an attention-grabbing click box (native details/summary), closed by default. */
+  #tcpc-referrals details.ref-clickbox { margin-top: 0; margin-bottom: 1.5rem; padding: 0; border-radius: 0.75rem; border: 1px solid #22c55e;
+    background: linear-gradient(135deg, rgba(21, 128, 61, 0.28) 0%, rgba(30, 41, 59, 0.85) 55%, rgba(3, 105, 161, 0.30) 100%);
+    box-shadow: 0 0 0 1px rgba(34, 197, 94, 0.25), 0 0 22px rgba(34, 197, 94, 0.22), 0 8px 24px rgba(0, 0, 0, 0.35);
+    transition: box-shadow 0.2s ease, border-color 0.2s ease; overflow: hidden; }
+  #tcpc-referrals details.ref-clickbox:hover { border-color: #4ade80; box-shadow: 0 0 0 1px rgba(74, 222, 128, 0.45), 0 0 30px rgba(34, 197, 94, 0.38), 0 8px 24px rgba(0, 0, 0, 0.35); }
+  #tcpc-referrals .ref-clickbox-summary { list-style: none; display: flex; align-items: center; gap: 1rem; padding: 1.1rem 1.25rem; cursor: pointer; border-radius: 0.75rem; }
+  #tcpc-referrals .ref-clickbox-summary::-webkit-details-marker { display: none; }
+  #tcpc-referrals .ref-clickbox-summary:hover { background: rgba(74, 222, 128, 0.07); }
+  #tcpc-referrals .ref-clickbox-summary:focus-visible { outline: 2px solid #86efac; outline-offset: -3px; }
+  #tcpc-referrals .ref-clickbox-icon { flex: 0 0 auto; display: flex; align-items: center; justify-content: center; width: 3rem; height: 3rem; border-radius: 9999px;
+    background: rgba(34, 197, 94, 0.18); border: 1px solid rgba(74, 222, 128, 0.55); color: #86efac; }
+  #tcpc-referrals .ref-clickbox-icon svg { width: 1.6rem; height: 1.6rem; }
+  #tcpc-referrals .ref-clickbox-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 0.15rem; }
+  #tcpc-referrals .ref-clickbox-title { font-size: 1.375rem; line-height: 1.75rem; font-weight: 700; color: #f0fdf4; }
+  #tcpc-referrals .ref-clickbox-cue { font-size: 0.9rem; line-height: 1.3rem; color: #86efac; }
+  #tcpc-referrals .ref-clickbox-chevron { flex: 0 0 auto; width: 1.75rem; height: 1.75rem; fill: none; stroke: #86efac; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round;
+    transform: rotate(0deg); transition: transform 0.2s ease; }
+  #tcpc-referrals details.ref-clickbox[open] > .ref-clickbox-summary .ref-clickbox-chevron { transform: rotate(180deg); }
+  #tcpc-referrals details.ref-clickbox[open] > .ref-clickbox-summary { border-bottom: 1px solid rgba(74, 222, 128, 0.35); border-radius: 0.75rem 0.75rem 0 0; }
+  #tcpc-referrals .ref-clickbox-body { padding: 1.1rem 1.25rem 1.25rem; font-size: 1rem; line-height: 1.6; }
+  #tcpc-referrals .ref-clickbox-body h4 { font-size: 1.125rem; line-height: 1.6rem; }
+  #tcpc-referrals .ref-clickbox-body li { margin: 0.4rem 0; }
+  #tcpc-referrals .ref-earn-panel { padding: 1rem 1.1rem; border-radius: 0.6rem; border: 1px solid rgba(74, 222, 128, 0.5);
+    background: linear-gradient(135deg, rgba(20, 83, 45, 0.45), rgba(15, 23, 42, 0.35)); box-shadow: inset 0 0 18px rgba(34, 197, 94, 0.10); }
+  #tcpc-referrals .ref-earn-panel h4 { margin-top: 0; font-size: 1.375rem; line-height: 1.75rem; color: #bbf7d0; }
+  #tcpc-referrals .ref-earn-panel .ref-earn-text { font-size: 1rem; line-height: 1.6; color: #f1f5f9; }
+  #tcpc-referrals .ref-earn-panel .ref-earn-money { font-size: 1.5rem; line-height: 2rem; color: #4ade80; font-weight: 800; white-space: nowrap; }
+  #tcpc-referrals .ref-earn-panel .ref-earn-note { font-size: 0.78rem; }
+  @media (max-width: 480px) {
+    #tcpc-referrals .ref-clickbox-summary { gap: 0.7rem; padding: 0.9rem; }
+    #tcpc-referrals .ref-clickbox-icon { width: 2.5rem; height: 2.5rem; }
+    #tcpc-referrals .ref-clickbox-title { font-size: 1.15rem; line-height: 1.5rem; }
+    #tcpc-referrals .ref-clickbox-body { padding: 0.9rem; }
+    #tcpc-referrals .ref-earn-panel .ref-earn-money { font-size: 1.25rem; }
+  }
+  @media (prefers-reduced-motion: reduce) { #tcpc-referrals .ref-clickbox-chevron, #tcpc-referrals details.ref-clickbox { transition: none; } }
+
+/* t327u: former inline style attributes (strict CSP allows no inline styles). !important keeps their old priority. */
+.ods-bb6a43fd { position:absolute !important; }
+.ods-4ffc8b68 { --accent:#4ade80 !important; }
+.ods-7ae8d80f { align-self:center !important; text-transform:none !important; letter-spacing:0 !important; font-size:.78rem !important; font-weight:600 !important; }
+.ods-97988ae7 { width:5.5rem !important; }
+.ods-3ea9dacb { width:8rem !important; }
+.ods-6233687a { --accent:#a78bfa !important; }
+.ods-59eddc67 { flex:1 !important; min-width:0 !important; }
+.ods-ca6ea031 { --accent:#f59e0b !important; }
+.ods-7d4d06dd { --accent:#fb923c !important; }
+.ods-fcd6835b { --accent:#f87171 !important; }
+.ods-c63744bf { --accent:#38bdf8 !important; }
+.ods-2b0e3054 { --accent:#f472b6 !important; }
+.ods-e3a720e5 { --accent:#34d399 !important; }
+.ods-f7704cca { width:11rem !important; }
+.ods-0f62b9fe { min-width:13rem !important; }
+.ods-24e7b4c9 { margin:.6rem 0 !important; }
+.ods-acef0958 { margin-top:.6rem !important; }
+.ods-0b8ba20a { --accent:#fb7185 !important; }
+.ods-6322ad40 { margin-top:.8rem !important; }
+.ods-0fd51b60 { --accent:#c084fc !important; }
+.ods-dac01586 { --accent:#facc15 !important; }
+.ods-341c2d0c { font-size:.85rem !important; margin-bottom:.6rem !important; }
+.ods-dafcc80e { width:7rem !important; }
+.ods-e744c7d0 { width:9rem !important; }
+.ods-0085b3e9 { --accent:#22d3ee !important; }
+.ods-0f4e41b0 { flex:1 1 18rem !important; }

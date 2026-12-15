@@ -38,6 +38,7 @@ import urllib.parse
 import urllib.request
 
 from flask import Flask, Response, g, has_request_context, jsonify, request, send_from_directory
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 # ----------------------------------------------------------------------------- config
 # Server-side policy config, mirroring `const policies` in index.html.
@@ -309,6 +310,19 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 log = logging.getLogger("od-insurance")
 app = Flask(__name__, static_folder=None)
 app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024   # t203u: request bodies are small JSON; cap at 1 MB
+# t327u: the client address and https come from the proxy in front of the app. Railway has exactly one proxy hop, which
+# appends the real client address to X-Forwarded-For, so only the LAST entry is trusted (a client-supplied first entry is
+# ignored). TRUSTED_PROXIES=0 trusts no proxy headers (server exposed directly); default 1.
+try:
+    TRUSTED_PROXIES = max(0, min(5, int(os.environ.get("TRUSTED_PROXIES", "1").strip() or "1")))
+except ValueError:
+    TRUSTED_PROXIES = 1
+if TRUSTED_PROXIES:
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=TRUSTED_PROXIES, x_proto=TRUSTED_PROXIES)
+STATIC_DIR = os.path.join(BASE_DIR, "static")
+# t327u: the only files served from static/ (the page's script and styles; strict CSP allows same-origin files only)
+STATIC_FILES = {"app.js": "application/javascript", "od-referrals.js": "application/javascript",
+                "tailwind.css": "text/css", "od-head.css": "text/css", "od-body.css": "text/css"}
 _poll_lock = threading.Lock()
 _od_lock = threading.RLock()
 _od_pass_lock = threading.Lock()   # one overdose pass at a time (poller vs. "check now")
@@ -4089,8 +4103,9 @@ def action_pay_claim(conn, claim_id, now):
                     (now, price, usd, "torn_api" if usd is not None else None, now if usd is not None else None,
                      claim_id)).rowcount != 1:
         return False, f"Claim #{claim_id} was already marked paid."
-    dup = conn.execute("""SELECT id FROM claims WHERE player_id = ? AND od_count IS NOT NULL AND od_count = ? AND id != ?
-                          AND status = 'paid'""", (r["player_id"], r["od_count"], claim_id)).fetchone() if r["od_count"] is not None else None
+    # t327u: one payout per overdose, whatever path filed it (same detected counter, or the same overdose time)
+    dup = next((o for o in conn.execute("SELECT * FROM claims WHERE player_id = ? AND id != ? AND status = 'paid' ORDER BY id",
+                                         (r["player_id"], claim_id)) if _claims_same_overdose(r, o, text=False)), None)
     if dup:  # same overdose already paid on another claim: undo (one payout per overdose)
         conn.execute("""UPDATE claims SET status = 'pending', paid_at = NULL, xanax_price_usd = NULL, usd_value = NULL,
                         price_source = NULL, price_recorded_at = NULL WHERE id = ?""", (claim_id,))
@@ -4145,7 +4160,12 @@ def action_reject_claim(conn, claim_id, reason, now):
     return True, f"Claim #{claim_id} denied."
 
 
-def action_approve_claim(conn, claim_id, now, drug=None, payout=None, odx=None, tier=None):
+# t327u: an owner payout override above this multiple of the calculated payout needs an explicit force flag
+# (dashboard/API: "force_override": true; CLI: approve <id> <payout> force). Guards against typos such as 300 for 30.
+MAX_OVERRIDE_FACTOR = 2
+
+
+def action_approve_claim(conn, claim_id, now, drug=None, payout=None, odx=None, tier=None, force=False):
     r = conn.execute("SELECT * FROM claims WHERE id = ?", (claim_id,)).fetchone()
     if r is None:
         return False, "Claim not found."
@@ -4180,6 +4200,15 @@ def action_approve_claim(conn, claim_id, now, drug=None, payout=None, odx=None, 
         p = to_int(payout)
         if p is None or p < 0:
             return False, "Payout override must be a whole number of Xanax."
+        ref = max(0, int(total or 0))
+        if pol["policy_type"] in PAYOUT_TIERS and use_tier is None:   # tier unknown: compare with the top tier
+            ref = max(int(calc_payout(conn, pol, drug, r["created_at"], odx=odx_flag, tier=k)[0] or 0)
+                      for k in range(1, len(PAYOUT_TIERS[pol["policy_type"]]) + 1))
+        cap = ref * MAX_OVERRIDE_FACTOR
+        if p > cap and not force:
+            return False, (f"Payout override {p} is more than {MAX_OVERRIDE_FACTOR}x this policy's payout ({ref} Xanax). "
+                           f"If that is really intended, confirm it: CLI  approve {claim_id} {p} force  "
+                           "(API: \"force_override\": true).")
         breakdown["override"] = p
         breakdown["calculated_total"] = total
         total = breakdown["total"] = p
@@ -4909,22 +4938,47 @@ def json_body():
     return data if isinstance(data, dict) else None
 
 
+def _admin_session_gen():
+    """t327u: owner session generation. Logging out bumps it, which invalidates every owner token issued before."""
+    try:
+        conn = db()
+        try:
+            return str(get_setting(conn, "admin_session_gen", "0") or "0")
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return "0"
+
+
+def _admin_sig(pid, exp, gen):
+    return hmac.new(_ADMIN_SECRET, f"{pid}.{exp}.{gen}".encode(), hashlib.sha256).hexdigest()
+
+
 def make_admin_token(player_id, now=None):
     exp = int(now or time.time()) + ADMIN_TOKEN_TTL
     msg = f"{player_id}.{exp}"
-    sig = hmac.new(_ADMIN_SECRET, msg.encode(), hashlib.sha256).hexdigest()
+    sig = _admin_sig(player_id, exp, _admin_session_gen())
     return f"{msg}.{sig}", exp
 
 
 def verify_admin_token(token):
     try:
         pid, exp, sig = str(token).split(".")
-        good = hmac.new(_ADMIN_SECRET, f"{pid}.{exp}".encode(), hashlib.sha256).hexdigest()
-        if hmac.compare_digest(sig, good) and int(exp) > time.time() and int(pid) == OWNER_ID:
+        if int(exp) <= time.time() or int(pid) != OWNER_ID:
+            return None
+        good = _admin_sig(pid, exp, _admin_session_gen())
+        if hmac.compare_digest(sig, good):
             return int(pid)
     except (ValueError, TypeError):
         pass
     return None
+
+
+def bump_admin_session_gen(conn):
+    """t327u: log out every owner session (all browsers)."""
+    gen = int(get_setting(conn, "admin_session_gen", "0") or 0) + 1
+    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('admin_session_gen', ?)", (str(gen),))
+    return gen
 
 
 def require_owner():
@@ -4939,16 +4993,23 @@ def require_owner():
     data = json_body() or {}
     if not data.get("api_key"):
         return err("Owner authentication required.", 401)
+    blocked = owner_auth_blocked()
+    if blocked:
+        return blocked
     try:
         ku = torn_user(data.get("api_key"))
         player_id = ku[0]
     except TornError as e:
         if isinstance(e, KeyAccessError):
             g.key_access_error = e
+        if torn_error_status(e) < 500:
+            record_owner_auth_failure()
         return err(str(e), torn_error_status(e))
     if player_id != OWNER_ID:
+        record_owner_auth_failure()
         return err("Only the owner can do this.", 403)
     if user_access(ku)[0] == "public":  # t222u: customers may use Public keys, owner access may not
+        record_owner_auth_failure()
         g.key_access_error = KeyAccessError(OWNER_PUBLIC_KEY_MESSAGE, 403)  # keeps the message (route wrappers only reword plain 403s)
         return err(OWNER_PUBLIC_KEY_MESSAGE, 403)
     return None
@@ -4969,7 +5030,12 @@ RATE_LIMITS = {
     "player": (120, 60),     # /api/history, /api/loyalty (key verified with Torn on every call)
     "register": (20, 60),    # /api/register
     "claim": (20, 60),       # /api/claim/manual
+    "admin": (30, 60),       # t327u: every other /api/admin/* request without a valid owner session token
 }
+# t327u: failed owner authentications (wrong / non-owner / Public key on /api/admin/*), counted across ALL client
+# addresses. There is only one owner, so more than this many failures in the window blocks key-based owner
+# authentication for everyone until the window passes. A valid owner session token is never blocked.
+OWNER_AUTH_FAIL_LIMIT = (20, 600)
 # bucket -> (max, window), counted per VERIFIED player id (after the key check, before any owner-key Torn call)
 PLAYER_RATE_LIMITS = {
     "register": (10, 600),
@@ -5018,13 +5084,42 @@ class SlidingWindowLimiter:
 
 
 RATE_LIMITER = SlidingWindowLimiter()
+_owner_auth_failures = collections.deque()
+_owner_auth_lock = threading.Lock()
+
+
+def record_owner_auth_failure(now=None):
+    if not RATE_LIMIT_ENABLED:
+        return
+    now = time.time() if now is None else now
+    with _owner_auth_lock:
+        _owner_auth_failures.append(now)
+        while len(_owner_auth_failures) > OWNER_AUTH_FAIL_LIMIT[0] * 4:
+            _owner_auth_failures.popleft()
+    log.warning("Failed owner authentication from %s", client_ip() if has_request_context() else "?")
+
+
+def owner_auth_blocked(now=None):
+    """429 response while the global failed-owner-auth cap is reached, else None."""
+    if not RATE_LIMIT_ENABLED:
+        return None
+    now = time.time() if now is None else now
+    limit, window = OWNER_AUTH_FAIL_LIMIT
+    with _owner_auth_lock:
+        while _owner_auth_failures and _owner_auth_failures[0] <= now - window:
+            _owner_auth_failures.popleft()
+        if len(_owner_auth_failures) >= limit:
+            wait = max(1, int(_owner_auth_failures[0] + window - now + 0.999))
+        else:
+            return None
+    log.warning("Owner authentication temporarily blocked: too many failed attempts")
+    return _too_many(wait), 429   # (response, status) like err(): route wrappers read problem[1]
 
 
 def client_ip():
-    """Best-effort client address. Behind a proxy (Railway etc.) the first X-Forwarded-For entry is the client."""
-    fwd = request.headers.get("X-Forwarded-For", "")
-    ip = fwd.split(",")[0].strip() if fwd else ""
-    return (ip or request.remote_addr or "?")[:64]
+    """Client address. t327u: ProxyFix (TRUSTED_PROXIES) has already put the proxy-reported client address in
+    remote_addr; a client-supplied X-Forwarded-For entry is not trusted."""
+    return (request.remote_addr or "?")[:64]
 
 
 def _too_many(retry_after):
@@ -5055,6 +5150,8 @@ def _rate_limit():
         return None
     path = request.path
     bucket = next((b for prefix, b in RATE_LIMIT_PATHS if path == prefix or path.startswith(prefix + "/")), None)
+    if bucket is None and path.startswith("/api/admin/"):
+        bucket = "admin"   # t327u: owner routes without a valid session token are limited too (key-guessing oracle)
     if bucket is None or _has_owner_token():
         return None
     limit, window = RATE_LIMITS[bucket]
@@ -5070,11 +5167,35 @@ def cors(resp):
     resp.headers["Access-Control-Allow-Origin"] = "*"
     resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
     resp.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
-    # t203u: low-risk security headers (no CSP here: the page relies on inline scripts, GTM and the Tailwind CDN).
-    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
-    resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-    resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    # t327u: security headers on every response. Strict CSP: the page has no inline scripts, inline event handlers or
+    # inline styles, and loads nothing from other sites (Google Tag Manager and the Tailwind CDN were removed).
+    resp.headers["Content-Security-Policy"] = content_security_policy()
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["Permissions-Policy"] = PERMISSIONS_POLICY
+    resp.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+    if request.is_secure:   # HTTPS only (Railway's proxy says so in X-Forwarded-Proto; see TRUSTED_PROXIES)
+        resp.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     return resp
+
+
+PERMISSIONS_POLICY = ("accelerometer=(), autoplay=(), camera=(), display-capture=(), encrypted-media=(), fullscreen=(), "
+                      "geolocation=(), gyroscope=(), magnetometer=(), microphone=(), midi=(), payment=(), "
+                      "picture-in-picture=(), publickey-credentials-get=(), screen-wake-lock=(), usb=(), "
+                      "xr-spatial-tracking=(), interest-cohort=()")
+# Where the page's fetch() may go: its own address, plus the owner "API address" presets (Railway / Chromebook).
+CSP_CONNECT_EXTRA = ("https://od-insurance-production.up.railway.app", "http://localhost:5000", "http://127.0.0.1:5000")
+
+
+def content_security_policy():
+    connect = ["'self'", *CSP_CONNECT_EXTRA]
+    m = re.match(r"^(https?://[^/\s\"'<>;,]+)", public_api_base())
+    if m and m.group(1) not in connect:
+        connect.append(m.group(1))   # PUBLIC_API_BASE (config.js), if set
+    return ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; "
+            f"connect-src {' '.join(connect)}; object-src 'none'; base-uri 'self'; form-action 'self'; "
+            "frame-src 'none'; frame-ancestors 'none'; worker-src 'none'; manifest-src 'self'")
 
 
 @app.errorhandler(404)
@@ -5115,8 +5236,19 @@ def config_js():
     return Response(body, mimetype="application/javascript", headers={"Cache-Control": "no-store"})
 
 
+@app.get("/static/<name>")
+def static_file(name):
+    """t327u: the page's own script and stylesheets (an allowlist; nothing else in the folder is served)."""
+    if name not in STATIC_FILES:
+        return err("Not found", 404)
+    resp = send_from_directory(STATIC_DIR, name, mimetype=STATIC_FILES[name], max_age=0)
+    resp.headers["Cache-Control"] = "no-cache"   # revalidate (ETag) so a deploy never mixes old and new files
+    return resp
+
+
 @app.get("/healthz")
 def healthz():
+    """t327u: health only. Owner key and poller details are not public (the owner dashboard shows them)."""
     try:
         conn = db()
         conn.execute("SELECT 1").fetchone()
@@ -5124,9 +5256,7 @@ def healthz():
         ok = True
     except sqlite3.Error:
         ok = False
-    return jsonify({"ok": ok, "poller_running": _bg_started, "owner_key_configured": bool(load_owner_key()),
-                    "last_payment_check": int(_last_poll) or None, "last_overdose_check": int(_last_od_poll) or None,
-                    "stats_api": _stats_api}), (200 if ok else 503)
+    return jsonify({"ok": ok, "status": "ok" if ok else "error"}), (200 if ok else 503)
 
 
 @app.get("/api/status")
@@ -5271,17 +5401,40 @@ def admin_login():
     data = json_body()
     if data is None or not data.get("api_key"):
         return err("api_key is required.")
+    blocked = owner_auth_blocked()
+    if blocked:
+        return blocked
     try:
         ku = torn_user(data.get("api_key"))
         player_id = ku[0]
     except TornError as e:
+        if torn_error_status(e) < 500:
+            record_owner_auth_failure()
         return err(str(e), torn_error_status(e))
     if player_id != OWNER_ID:
+        record_owner_auth_failure()
         return err("Only the owner can open the dashboard.", 403)
     if user_access(ku)[0] == "public":  # t222u: customers may use Public keys, owner access may not
+        record_owner_auth_failure()
         return err(OWNER_PUBLIC_KEY_MESSAGE, 403)
     token, exp = make_admin_token(player_id)
     return jsonify({"success": True, "token": token, "expires_at": exp})
+
+
+@app.post("/api/admin/logout")
+def admin_logout():
+    """t327u: log out. Ends EVERY owner dashboard session (all browsers); log in again with the owner key."""
+    problem = require_owner()
+    if problem:
+        return problem
+    conn = db()
+    try:
+        with conn:
+            bump_admin_session_gen(conn)
+    finally:
+        conn.close()
+    log.info("Owner logged out: all owner sessions ended")
+    return jsonify({"success": True, "message": "Logged out. All owner sessions have ended."})
 
 
 def _admin_action(fn, *args):
@@ -5977,7 +6130,7 @@ def admin_claim_action(claim_id, action):
         return _admin_action(action_reject_claim, claim_id, data.get("reason"))
     if action == "approve":
         return _admin_action(action_approve_claim, claim_id, data.get("drug"), data.get("payout"), data.get("odx"),
-                             data.get("tier"))
+                             data.get("tier"), parse_bool(data.get("force_override")))
     return err("Not found", 404)
 
 
@@ -6417,13 +6570,80 @@ def register():
                     "dose_cap": cfg.get("dose_cap")})
 
 
+def _norm_event_text(t):
+    return re.sub(r"\s+", " ", str(t or "")).strip().lower()
+
+
+def _claims_same_overdose(a, b, text=True):
+    """t327u: True when two claim rows (same player) are for the same overdose: same detected overdose counter, overdose
+    times within CLAIM_CLOCK_SLACK (or one inside the other's detection window), or, when neither has a time, the same
+    pasted event text."""
+    if a["player_id"] != b["player_id"]:
+        return False
+    if a["od_count"] is not None and b["od_count"] is not None:
+        return a["od_count"] == b["od_count"]
+    def span(r):
+        hi = r["od_time"]
+        lo = r["window_start"] if r["window_start"] is not None else hi
+        return lo, hi
+    (alo, ahi), (blo, bhi) = span(a), span(b)
+    if ahi is not None and bhi is not None:
+        return alo - CLAIM_CLOCK_SLACK <= bhi and blo - CLAIM_CLOCK_SLACK <= ahi
+    if ahi is None and bhi is None and text:
+        ta = {_norm_event_text(a["event_text"]), _norm_event_text(a["manual_text"])} - {""}
+        tb = {_norm_event_text(b["event_text"]), _norm_event_text(b["manual_text"])} - {""}
+        return bool(ta & tb)
+    return False
+
+
+def _same_text_claim(conn, player_id, event_text):
+    """t327u: a live claim by this player (any policy) with no overdose time and the same pasted event text."""
+    want = _norm_event_text(event_text[:5000])
+    if not want:
+        return None
+    for r in conn.execute("""SELECT * FROM claims WHERE player_id = ? AND status != 'rejected' AND od_time IS NULL
+                             ORDER BY id""", (player_id,)):
+        if want in (_norm_event_text(r["event_text"]), _norm_event_text(r["manual_text"])):
+            return r
+    return None
+
+
+def find_duplicate_claims(conn):
+    """t327u: read-only. Groups of live (not denied) claims that look like the same overdose for the same player."""
+    rows = conn.execute("SELECT * FROM claims WHERE status != 'rejected' ORDER BY player_id, id").fetchall()
+    by_player = collections.defaultdict(list)
+    for r in rows:
+        by_player[r["player_id"]].append(r)
+    groups = []
+    for pid, rs in by_player.items():
+        seen = set()
+        for i, a in enumerate(rs):
+            if a["id"] in seen:
+                continue
+            grp = [a]
+            for b in rs[i + 1:]:
+                if b["id"] not in seen and any(_claims_same_overdose(x, b) for x in grp):
+                    grp.append(b)
+            if len(grp) > 1:
+                seen.update(x["id"] for x in grp)
+                groups.append(grp)
+    return groups
+
+
 def file_manual_claim(conn, policy, event_text, now, stats=None, fetch_error=None, faction=None, faction_error=None,
                       source="manual", assess_at=None):
     """Core of POST /api/claim/manual. Call inside a transaction. Returns
     ('already', claim_id, message) | ('ok', claim_id, message) | ('error', message, http_status).
 
     `now` and `stats` are injectable so tests can use the real November 2026 event strings.
+    t327u: takes the database write lock first (BEGIN IMMEDIATE), so concurrent submissions of the same overdose are
+    checked and filed one at a time, and re-reads the policy row inside that lock.
     """
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
+    fresh = conn.execute("SELECT * FROM policies WHERE id = ?", (policy["id"],)).fetchone()
+    if fresh is not None:
+        policy = fresh
     fmt_problem = check_events_format(event_text)   # t269u: Events-page entry only, not the Log
     if fmt_problem:
         return "error", fmt_problem, 400
@@ -6431,10 +6651,11 @@ def file_manual_claim(conn, policy, event_text, now, stats=None, fetch_error=Non
     if not events:
         return "error", NOT_AN_OD_EVENT, 400
     parsed = choose_overdose_event(events, policy, now)
-    if source == "forward":   # t276u: the same overdose already filed by hand (paste or earlier forward) is not filed twice
-        prior = find_filed_same_overdose(conn, policy, parsed)
-        if prior:
-            return ("already", prior["id"], f"Claim #{prior['id']} for this overdose was already filed.")
+    # t276u/t327u: the same overdose already filed by hand (paste, Claim Bot with or without a key, or a forward) on this
+    # policy is never filed twice, whatever the source.
+    prior = find_filed_same_overdose(conn, policy, parsed)
+    if prior:
+        return ("already", prior["id"], f"Claim #{prior['id']} for this overdose was already filed.")
     auto = find_matching_auto_claim(conn, policy["id"], parsed, now)
     if auto:  # this overdose was already filed automatically: link, don't count it twice
         updates = ["manual_ack = 1", "manual_text = ?"]
@@ -6454,6 +6675,14 @@ def file_manual_claim(conn, policy, event_text, now, stats=None, fetch_error=Non
     if other:
         return ("error", f"This overdose already has claim #{other['id']} on another of your policies "
                 "(one overdose is only paid once).", 409)
+    same = _player_claim_same_overdose(conn, policy["player_id"], parsed)   # t327u: any other live claim for this overdose
+    if same:
+        return ("already", same["id"], f"Claim #{same['id']} for this overdose was already filed.")
+    if not parsed.get("od_time"):   # t327u: no time in the paste: the identical paste is not filed twice
+        same = _same_text_claim(conn, policy["player_id"], event_text)
+        if same:
+            return ("already", same["id"], f"Claim #{same['id']} was already filed with this exact event. If this is a "
+                    "different overdose, paste the time-stamped overdose event from your Events page.")
     ok, problem = assess_manual_claim(policy, parsed, assess_at or now)   # t276u: forwards are judged at the forward time
     if not ok:
         return "error", problem, 409
@@ -6574,7 +6803,12 @@ def manual_claim():
         stats, fetch_error = read_fresh_stats(player_id, now)
         prefetch_player_faction(player_id, now)
         with conn:
-            kind, a, b = file_manual_claim(conn, row, event_text, now, stats=stats, fetch_error=fetch_error)
+            conn.execute("BEGIN IMMEDIATE")   # t327u: check and file under the write lock (no duplicate claims from races)
+            if keyless and conn.execute("SELECT 1 FROM claims WHERE policy_id = ? AND status = 'needs_review' LIMIT 1",
+                                        (policy_id,)).fetchone():
+                kind, a, b = "error", "A claim on this policy is already waiting for review.", 409
+            else:
+                kind, a, b = file_manual_claim(conn, row, event_text, now, stats=stats, fetch_error=fetch_error)
             if kind == "ok" and others:   # t287u: several policies matched, so the owner picks the right one
                 ids = ", ".join(f"#{i}" for i in others)
                 conn.execute("UPDATE claims SET status = 'needs_review', note = COALESCE(note, '') || ? WHERE id = ?",
@@ -7476,7 +7710,11 @@ def cli_owner(args):
         def _approve():
             # approve <id> [drug] [payout] [odx=on|off] [tier=N]
             drug = payout = odx = tier = None
+            force = False
             for tok in rest[1:]:
+                if tok.lower() in ("force", "--force"):   # t327u: confirms a payout override above the cap
+                    force = True
+                    continue
                 if tok.lower().startswith("tier="):
                     tier = tok[5:]
                     continue
@@ -7499,7 +7737,7 @@ def cli_owner(args):
                     payout = tok
                     continue
                 return False, f"Unknown approve argument {tok!r}."
-            return action_approve_claim(conn, to_int(rest[0]), now, drug, payout, odx, tier)
+            return action_approve_claim(conn, to_int(rest[0]), now, drug, payout, odx, tier, force)
         if cmd == "credit-unmatched":
             # credit-unmatched <id> <policy_id|new> [--force] [note...]
             words = [w for w in rest[2:] if w != "--force"]
@@ -7553,7 +7791,7 @@ CLI_USAGE = """Usage: python app.py <command>
   stats                            policies sold, claims by status, Xanax paid and its $ equivalent
   reject <claim_id> <reason>       deny a claim (alias: deny)
   deny <claim_id> <reason>         deny a claim
-  approve <claim_id> [drug] [payout] [odx=on|off] [tier=N]
+  approve <claim_id> [drug] [payout] [odx=on|off] [tier=N] [force]
                                    approve a claim that needs review
   unmatched [all]                  Xanax received that matched no policy
   refund-unmatched <id> [note]     mark an unmatched payment refunded
@@ -7569,14 +7807,121 @@ CLI_USAGE = """Usage: python app.py <command>
                                    if the web process is not running; the background poller also runs it weekly)
   referral-report                  referral program metrics
   reports                          list owner reports and CSV exports
+  backup [folder]                  copy the database now (SQLite online backup) into DATA_DIR/backups or [folder];
+                                   keeps the newest BACKUP_KEEP copies (default 14)
+  dupes                            list suspected duplicate claims (read-only)
   report <name> [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--csv file]
                                    print (or save) a report; also --q --type --status
                                    --claim-status --date-field --period"""
 
+BACKUP_KEEP_DEFAULT = 14
+
+
+def backup_database(dest_dir=None, keep=None, now=None):
+    """t327u: consistent copy of the live database with SQLite's online backup API (safe while the server runs).
+    Writes od_insurance_v2-YYYYMMDD-HHMMSSZ.db into dest_dir (default DATA_DIR/backups) and keeps only the newest
+    copies there (BACKUP_KEEP, default 14). Returns (path, removed_files)."""
+    dest_dir = dest_dir or os.path.join(DATA_DIR, "backups")
+    if keep is None:
+        try:
+            keep = int(os.environ.get("BACKUP_KEEP", BACKUP_KEEP_DEFAULT))
+        except ValueError:
+            keep = BACKUP_KEEP_DEFAULT
+    keep = max(1, keep)
+    os.makedirs(dest_dir, exist_ok=True)
+    stamp = datetime.datetime.fromtimestamp(now or time.time(), datetime.timezone.utc).strftime("%Y%m%d-%H%M%SZ")
+    base = os.path.splitext(os.path.basename(DB_PATH))[0]
+    path = os.path.join(dest_dir, f"{base}-{stamp}.db")
+    n = 1
+    while os.path.exists(path):
+        n += 1
+        path = os.path.join(dest_dir, f"{base}-{stamp}-{n}.db")
+    src = sqlite3.connect(DB_PATH, timeout=30)
+    dst = sqlite3.connect(path + ".part")
+    try:
+        with dst:
+            src.backup(dst)
+        ok = dst.execute("PRAGMA integrity_check").fetchone()[0]
+    finally:
+        dst.close()
+        src.close()
+    if ok != "ok":
+        os.remove(path + ".part")
+        raise RuntimeError(f"Backup failed its integrity check: {ok}")
+    os.replace(path + ".part", path)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    pat = re.compile(r"^" + re.escape(base) + r"-\d{8}-\d{6}Z(-\d+)?\.db$")
+    mine = sorted((f for f in os.listdir(dest_dir) if pat.match(f)),
+                  key=lambda f: (os.path.getmtime(os.path.join(dest_dir, f)), f))
+    removed = []
+    for f in mine[:-keep]:
+        os.remove(os.path.join(dest_dir, f))
+        removed.append(f)
+    return path, removed
+
+
+def cli_backup(args):
+    if len(args) > 1:
+        sys.exit("Usage: python app.py backup [destination_folder]")
+    try:
+        path, removed = backup_database(args[0] if args else None)
+    except (sqlite3.Error, OSError, RuntimeError) as e:
+        print(f"Backup failed: {e}")
+        return 1
+    print(f"Backup written: {path} ({os.path.getsize(path):,} bytes)")
+    if removed:
+        print("Old backups removed: " + ", ".join(removed))
+    return 0
+
+
+def cli_dupes():
+    """Read-only: list suspected duplicate claims (same player, same overdose). Changes nothing."""
+    conn = sqlite3.connect(f"file:{urllib.parse.quote(DB_PATH)}?mode=ro", uri=True, timeout=15)
+    conn.row_factory = sqlite3.Row
+    try:
+        groups = find_duplicate_claims(conn)
+    finally:
+        conn.close()
+    if not groups:
+        print("No suspected duplicate claims found.")
+        return 0
+    print(f"{len(groups)} group(s) of suspected duplicate claims (read-only; nothing was changed):")
+    for grp in groups:
+        paid = sum(1 for r in grp if r["status"] == "paid")
+        print(f"\nPlayer {grp[0]['player_id']}: {len(grp)} claims for what looks like one overdose"
+              + (f"  ** {paid} PAID **" if paid > 1 else ""))
+        for r in grp:
+            t = format_tct(r["od_time"]) + " TCT" if r["od_time"] else "no time"
+            print(f"  claim #{r['id']}  policy #{r['policy_id']}  {r['status']}  source={r['source']}  od={t}"
+                  f"  od_count={r['od_count']}  payout={r['payout']}")
+    print("\nReview these in the owner dashboard. Deny a duplicate with: python app.py deny <claim_id> duplicate")
+    return 0
+
+
 OWNER_COMMANDS = {"summary", "stats", "price", "claims", "unmatched", "forwards", "refunds", "overdoses", "pay", "reject", "deny", "approve",
                   "refund-unmatched", "ignore-unmatched", "credit-unmatched", "refunded", "reports", "report"}
 
+def database_location_text():
+    """t327u: where the database lives and why (for the deploy logs). Paths only, never secrets."""
+    if os.environ.get("DB_PATH"):
+        how = "set by DB_PATH"
+    elif os.environ.get("DATA_DIR"):
+        how = "DATA_DIR is used"
+    elif os.environ.get("RAILWAY_VOLUME_MOUNT_PATH"):
+        how = "DATA_DIR not set; using RAILWAY_VOLUME_MOUNT_PATH"
+    else:
+        how = "DATA_DIR not set; using the app folder"
+    return f"Database: {os.path.abspath(DB_PATH)} ({how})"
+
+
 init_db()
+log.info(database_location_text())
+if (os.environ.get("RAILWAY_ENVIRONMENT") or os.environ.get("RAILWAY_PROJECT_ID")) and not (
+        os.environ.get("DATA_DIR") or os.environ.get("DB_PATH") or os.environ.get("RAILWAY_VOLUME_MOUNT_PATH")):
+    log.warning("Running on Railway without DATA_DIR: the database is NOT on a volume and is lost on every redeploy.")
 log_discord_status()   # t290u: "Discord notifications: on/off", never the URL
 log.info("Owner key check: %s", owner_key_diagnostic()["text"])   # t319u: source, length, format only; never the key
 
@@ -7606,6 +7951,10 @@ if __name__ == "__main__":
         res = poll_overdoses()
         print("Overdoses detected:", ", ".join(f"player {r[0]} #{r[1]} -> {r[2]}" for r in res) or "none")
         sys.exit(0)
+    if len(sys.argv) >= 2 and sys.argv[1] == "backup":
+        sys.exit(cli_backup(sys.argv[2:]))
+    if len(sys.argv) >= 2 and sys.argv[1] == "dupes":
+        sys.exit(cli_dupes())
     if len(sys.argv) >= 2 and sys.argv[1] in ("referral-payouts", "referral-report"):
         sys.exit(cli_referral(sys.argv[1:]))
     if len(sys.argv) >= 2 and sys.argv[1] in OWNER_COMMANDS:

@@ -14,7 +14,9 @@ The same files run on the Chromebook (`python app.py`) and on Railway (gunicorn)
 | `ADMIN_SECRET` (optional) | any long random string | Keeps the owner dashboard session valid across restarts. Without it you just validate again after a restart. |
 | `PUBLIC_API_BASE` (optional) | e.g. `https://www.tornodinsurance.com` | Only if the page is hosted somewhere other than the API. Not needed on Railway: the page calls its own address. |
 | Replicas | 1 | Never scale out: one database file, one poller. |
-| Healthcheck path | `/healthz` | Returns `{"ok": true, "poller_running": true, ...}`. |
+| Healthcheck path | `/healthz` | Returns only `{"ok": true, "status": "ok"}` (503 if the database can't be read). Poller and owner-key status are on the owner dashboard. |
+| `TRUSTED_PROXIES` (optional) | `1` (default) | How many proxy hops to trust for the visitor's IP (`X-Forwarded-For`) and HTTPS (`X-Forwarded-Proto`). Railway's edge is one hop. Set `0` if the server is reachable directly with no proxy, `2` only if you add another proxy (e.g. Cloudflare) in front of Railway. |
+| `BACKUP_KEEP` (optional) | `14` (default) | How many database backups `python app.py backup` keeps in the backup folder. |
 
 ## Option A: deploy from a GitHub repository (recommended)
 
@@ -50,7 +52,8 @@ Then set Healthcheck Path `/healthz` in the dashboard (Settings → Deploy) and 
 
 ## Verify
 
-1. `https://<your-domain>/healthz` shows `"ok": true`, `"poller_running": true`, `"owner_key_configured": true`.
+1. `https://<your-domain>/healthz` shows `{"ok": true, "status": "ok"}`. (Poller and owner-key status: owner dashboard,
+   or the startup logs, which name the database path and whether `DATA_DIR` was used.)
 2. `https://<your-domain>/config.js` shows `window.OD_CONFIG = {"apiBase": ""};` (empty = same address as the page).
 3. Open `https://<your-domain>/` on your phone using mobile data. All 7 policy cards load.
 4. Validate with OompaX's key: the Sales toggle and the **Owner Dashboard** appear. "Last payment check" updates
@@ -69,7 +72,46 @@ python app.py claims          # pay / reject <id> <reason> / approve <id> [drug]
 python app.py unmatched       # refund-unmatched <id> / ignore-unmatched <id>
 python app.py refunds         # refunded <policy_id>
 python app.py sales off       # sales on / sales status
+python app.py backup          # database copy now -> /data/backups (keeps the newest BACKUP_KEEP, default 14)
+python app.py dupes           # read-only list of suspected duplicate claims (same overdose claimed twice)
 ```
+
+`approve <id> <drug> <payout>` refuses a payout above 2x the policy's normal payout (top tier if the tier is unknown);
+add `force` to confirm a larger one on purpose. The dashboard asks the same question before sending `force_override`.
+
+## Database backups (t327u)
+
+`python app.py backup [folder]` copies the live database with SQLite's online backup API, so it is safe while the
+server and poller are running. Copies are named `od_insurance_v2-YYYYMMDD-HHMMSSZ.db` (UTC), checked with
+`PRAGMA integrity_check`, made readable by the owner only, and written to `DATA_DIR/backups` (on Railway
+`/data/backups`, on the Chromebook `~/od-insurance/backups`) unless you name another folder. Only the newest
+`BACKUP_KEEP` copies (default 14) are kept in that folder; older ones are deleted.
+
+- Railway: `railway ssh` then `python app.py backup`. To keep a copy off the volume, download it with
+  `railway volume files download /backups/<file> ./<file>` and store it somewhere private.
+- Chromebook: `cd ~/od-insurance && venv/bin/python app.py backup`. Daily, with cron:
+  `0 4 * * * cd ~/od-insurance && venv/bin/python app.py backup >> backups/backup.log 2>&1`
+- Restore: stop the server, copy the backup over `od_insurance_v2.db` (on Railway: `railway volume files upload
+  <file> /od_insurance_v2.db --overwrite`), start it again.
+- `backups/` and `*.db` are in `.gitignore`; never commit a backup.
+
+## Security settings (t327u)
+
+- Every response carries a strict Content-Security-Policy (`script-src 'self'`, `style-src 'self'`, no inline
+  scripts, styles or handlers; `frame-ancestors 'none'`, `object-src 'none'`, `base-uri 'self'`, `form-action 'self'`;
+  `connect-src` = this site, the Railway address, `localhost:5000`/`127.0.0.1:5000`, and `PUBLIC_API_BASE` if set),
+  plus `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`,
+  `Cross-Origin-Opener-Policy` and, over HTTPS, `Strict-Transport-Security: max-age=31536000; includeSubDomains`.
+  CORS is unchanged.
+- The page's code lives in `static/` (`app.js`, `od-referrals.js`, `od-head.css`, `od-body.css`, `tailwind.css`),
+  served by Flask from a fixed list. Do not add script blocks, `onclick=`/`style=` attributes or CDN links to
+  `index.html`: the CSP blocks them. Buttons use `data-click="functionName"` (+ optional `data-args='[...]'`).
+- Tailwind is compiled, not loaded from a CDN. After adding Tailwind classes to `index.html` or `static/*.js`, run
+  `bash tailwind/build.sh` (downloads the Tailwind CLI v3.4.17 into `tailwind/bin/`, which git ignores) and commit
+  the new `static/tailwind.css`. Classes built only at run time go in `safelist` in `tailwind/tailwind.config.js`.
+- No Google Tag Manager / Analytics.
+- Owner dashboard: every `/api/admin/*` call needs the session token; failed owner logins are rate-limited per IP and
+  globally (20 failures per 10 minutes). **Log out** (dashboard header) invalidates every open owner session.
 
 ## Moving existing Chromebook data to Railway (optional)
 
