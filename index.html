@@ -131,6 +131,11 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
     .od-btn-ok { background: #15803d; } .od-btn-ok:hover { background: #16a34a; }
     .od-btn-warn { background: #b45309; } .od-btn-warn:hover { background: #d97706; }
     .od-btn-danger { background: rgba(185, 28, 28, 0.18); border-color: rgba(248, 113, 113, 0.55); color: #fca5a5; } .od-btn-danger:hover { background: #b91c1c; color: #fff; }
+    .od-notify-result { display: block; margin-top: 0.5rem; font-size: 0.85rem; font-weight: 700; color: #e2e8f0; scroll-margin-top: 5rem; }
+    .od-notify-result:empty { display: none; }
+    .od-notify-result[data-kind="ok"] { color: #86efac; }
+    .od-notify-result[data-kind="bad"] { color: #fca5a5; }
+    .od-notify-result[data-kind="busy"] { color: #fde68a; }
     .od-btn-muted { background: #334155; border-color: #475569; color: #e2e8f0; } .od-btn-muted:hover { background: #475569; }
     .od-btn-ghost { background: transparent; border-color: #475569; color: #cbd5e1; } .od-btn-ghost:hover { background: #334155; }
     .od-actions { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; }
@@ -815,6 +820,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       <div class="od-ov-item" id="od-ov-notify"><span class="od-ov-label">Discord alerts</span> <span id="od-ov-notify-state" class="od-sales-state" data-state="">…</span>
         <button type="button" id="od-ov-notify-btn" onclick="toggleDiscordAlerts()" class="od-btn od-btn-muted od-btn-xs">Turn alerts on / off</button>
         <span class="od-ov-help" id="od-ov-notify-hook"></span></div>
+      <p class="od-notify-result" id="od-ov-notify-msg" role="status" aria-live="polite"></p>
     </div>
     <div id="od-attention" class="od-attention" aria-live="polite"></div>
     <p class="od-group-label">At a glance</p>
@@ -1128,13 +1134,15 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
           <div class="od-help" id="od-notify-controls">
             <p class="od-help">Webhook: <span id="od-notify-hook" class="od-sales-state" data-state="">…</span> &nbsp; Alerts: <span id="od-notify-switch" class="od-sales-state" data-state="">…</span>
               <button type="button" id="od-notify-toggle" onclick="toggleDiscordAlerts()" class="od-btn od-btn-muted od-btn-xs">Turn alerts on / off</button>
-              <button type="button" id="od-notify-test" onclick="sendDiscordTest()" class="od-btn od-btn-muted od-btn-xs">Send test message</button>
-              <span id="od-notify-result" aria-live="polite"></span></p>
+              <button type="button" id="od-notify-test" onclick="sendDiscordTest()" class="od-btn od-btn-muted od-btn-xs">Send test message</button></p>
+            <p class="od-notify-result" id="od-notify-result" role="status" aria-live="polite"></p>
             <p class="od-help" id="od-notify-hint" hidden>The switch is disabled until a webhook is configured: set <code>DISCORD_WEBHOOK_URL</code> on Railway (or <code>discord_webhook.txt</code> on the Chromebook) and restart.</p>
             <p class="od-help">The switch turns alerts on or off without changing the webhook. It is on by default once the webhook is configured. <b>Send test message</b> works even when alerts are switched off, so you can check the webhook at any time. From the terminal: <code>venv/bin/python app.py notify status</code>, <code>notify on</code>, <code>notify off</code>, <code>notify-test</code>.</p>
           </div>
         </div>
       </div>
+      <p class="od-help" id="od-owner-key-check" hidden></p>
+      <div id="api-access-settings"></div>
       <div class="od-card" id="od-howto" style="--accent:#f59e0b">
         <div class="od-card-head"><svg class="od-ico" aria-hidden="true"><use href="#od-i-list"/></svg><h3>How to: step-by-step directions</h3><span class="od-card-note">open a task to see the steps</span></div>
         <div class="od-card-body">
@@ -1368,6 +1376,41 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     // Opened as a local file, it falls back to the Chromebook server.
     const API_BASE = ((window.OD_CONFIG && window.OD_CONFIG.apiBase) ||
       (/^https?:$/.test(location.protocol) ? location.origin : "http://localhost:5000")).replace(/\/+$/, "");
+    // t313u: owner "Railway access" choice, saved in this browser only. Empty/invalid = the page's own address, as before.
+    const API_BASE_KEY = "od_api_base";
+    function apiBaseCheck(raw) {
+      let v = String(raw || "").trim().replace(/\/+$/, "");
+      if (!v) return { error: "Enter an address." };
+      if (!/^https?:\/\//i.test(v)) return { error: "The address must start with http:// or https://." };
+      let u;
+      try { u = new URL(v); } catch (e) { return { error: "That is not a valid address." }; }
+      if (u.protocol !== "http:" && u.protocol !== "https:") return { error: "Only http:// or https:// addresses are allowed." };
+      if (!u.hostname) return { error: "That is not a valid address." };
+      if (u.username || u.password) return { error: "Do not put a user name or password in the address." };
+      if (u.search || u.hash) return { error: "Use the plain address, without ? or #." };
+      return { value: (u.origin + u.pathname).replace(/\/+$/, "") };
+    }
+    function apiBaseSaved() {
+      try {
+        const v = localStorage.getItem(API_BASE_KEY);
+        if (!v) return "";
+        const c = apiBaseCheck(v);
+        return c.value || "";
+      } catch (e) { return ""; }
+    }
+    // t313u: a saved choice replaces the default address in every request. fetch is wrapped once, so all calls
+    // built from API_BASE go to the chosen server without changing the API_BASE definition above.
+    const API_BASE_DEFAULT = API_BASE;
+    const API_BASE_ACTIVE = apiBaseSaved() || API_BASE_DEFAULT;
+    if (API_BASE_ACTIVE !== API_BASE_DEFAULT && typeof window.fetch === "function") {
+      const odNativeFetch = window.fetch.bind(window);
+      window.fetch = function (input, init) {
+        if (typeof input === "string" && (input === API_BASE_DEFAULT || input.startsWith(API_BASE_DEFAULT + "/"))) {
+          input = API_BASE_ACTIVE + input.slice(API_BASE_DEFAULT.length);
+        }
+        return odNativeFetch(input, init);
+      };
+    }
 
     const policies = [
       { id: "xanax1", name: "Single Xanax", premiumBase: 1, standardPayout: 36, odxPayout: 42, duration: "2 hours", covers: "1 dose of Xanax only", message: "OD XANAX1", maxClaims: 1, noLoyalty: true, multipliers: [1,2,3], tagline: "One Dose. Small Premium. Big Protection.", idealFor: "Big protection for a small premium. Insure your next Xanax dose for just 1 Xanax and receive up to 42 Xanax if you overdose, helping you recover your losses and get back to training sooner." },
@@ -1775,7 +1818,10 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       const a = src.discord_alerts && typeof src.discord_alerts === "object" ? src.discord_alerts : src;
       const hook = a.webhook_configured !== undefined ? !!a.webhook_configured : !!src.discord_notifications;
       const sw = a.alerts_enabled !== false;
-      return { webhook_configured: hook, alerts_enabled: sw, alerts_active: hook && sw };
+      const ws = a.webhook_status === "invalid" || a.webhook_status === "not_set" || a.webhook_status === "configured"
+        ? a.webhook_status : (hook ? "configured" : "not_set");   // t317u: not set vs set but invalid
+      return { webhook_configured: hook, alerts_enabled: sw, alerts_active: hook && sw, webhook_status: ws,
+               webhook_problem: typeof a.webhook_problem === "string" ? a.webhook_problem : "" };
     }
     function renderDiscordAlerts(st) {
       discordAlerts = discordStateFrom(st);
@@ -1785,15 +1831,16 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       const labelState = active ? "on" : "off";
       const setState = (id, text, state) => { const el = document.getElementById(id); if (el) { el.textContent = text; el.setAttribute("data-state", state); } };
       setState("od-notify-state", label, labelState);
-      setState("od-notify-hook", hook ? "configured" : "not configured", hook ? "on" : "off");
+      setState("od-notify-hook", hook ? "configured" : (st.webhook_status === "invalid" ? "set but not a Discord webhook URL" : "not set"), hook ? "on" : "off");
       setState("od-notify-switch", sw ? "ON" : "OFF", sw ? "on" : "off");
       setState("od-ov-notify-state", label, labelState);
       const oh = document.getElementById("od-ov-notify-hook");
-      if (oh) oh.textContent = hook ? (sw ? "Webhook configured." : "Switched off; the webhook stays configured.") : "Webhook not configured.";
+      if (oh) oh.textContent = hook ? (sw ? "Webhook configured." : "Switched off; the webhook stays configured.")
+        : (st.webhook_status === "invalid" ? "Webhook set but not a Discord webhook URL." : "Webhook not set on this server.");
       [["od-notify-toggle", sw ? "Turn alerts off" : "Turn alerts on"], ["od-ov-notify-btn", sw ? "Turn alerts off" : "Turn alerts on"]].forEach(([id, label]) => {
-        const b = document.getElementById(id); if (b) { b.disabled = !hook; b.textContent = label; b.title = hook ? "" : "Set DISCORD_WEBHOOK_URL first"; }
+        const b = document.getElementById(id); if (b) { b.disabled = false; b.textContent = label; b.title = hook ? "" : "Set DISCORD_WEBHOOK_URL first"; }   // t316u: stays clickable so a click always explains
       });
-      const tb = document.getElementById("od-notify-test"); if (tb) tb.disabled = !hook;
+      const tb = document.getElementById("od-notify-test"); if (tb) tb.disabled = false;   // t316u: never silently disabled
       const hint = document.getElementById("od-notify-hint"); if (hint) hint.hidden = hook;
     }
     async function refreshDiscordAlerts() {   // t300u: one source of truth, re-read on load and Refresh
@@ -1810,35 +1857,58 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       if (adminToken) h["Authorization"] = `Bearer ${adminToken}`;
       return h;
     }
-    function discordResult(text) { const el = document.getElementById("od-notify-result"); if (el) el.textContent = text; }
+    function discordResult(text, kind) {   // t316u: one visible styled line under the Settings buttons and one under the Overview control
+      const k = kind || (/^(Sent|Saved)/.test(text || "") ? "ok" : (/^(Sending|Saving)/.test(text || "") ? "busy" : (text ? "bad" : "")));
+      ["od-notify-result", "od-ov-notify-msg"].forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.hidden = false;
+        el.textContent = text || "";
+        el.setAttribute("data-kind", k);
+      });
+      const vis = ["od-notify-result", "od-ov-notify-msg"].map(id => document.getElementById(id)).find(el => el && el.offsetParent !== null && el.textContent);
+      if (vis) { try { vis.scrollIntoView({ block: "nearest", behavior: "smooth" }); } catch (e) { vis.scrollIntoView(); } }
+    }
+    function discordErrText(e) { return (e && (e.message || e.name)) ? String(e.message || e.name) : String(e); }
     async function toggleDiscordAlerts() {
-      if (!discordAlerts || !discordAlerts.webhook_configured) return;
-      const sw = discordAlerts.alerts_enabled !== false;
-      if (sw && !confirm("Turn Discord alerts OFF? No alert messages will be sent until you turn them on again. The webhook stays configured.")) return;
-      discordResult("Saving…");
       try {
+        if (discordAlerts && !discordAlerts.webhook_configured) {
+          discordResult(discordAlerts.webhook_status === "invalid"
+            ? "Alerts cannot be switched: the Discord webhook set on this server is not a Discord webhook URL" + (discordAlerts.webhook_problem ? " (" + discordAlerts.webhook_problem + ")" : "") + ". In Railway → od-insurance service → Variables, check DISCORD_WEBHOOK_URL, then apply/deploy."
+            : "Alerts cannot be switched: no Discord webhook is set on this server. In Railway → od-insurance service → Variables, add DISCORD_WEBHOOK_URL, then apply/deploy.", "bad");
+          return;
+        }
+        const sw = !discordAlerts || discordAlerts.alerts_enabled !== false;
+        if (sw && !confirm("Turn Discord alerts OFF? No alert messages will be sent until you turn them on again. The webhook stays configured.")) return;
+        discordResult("Saving…", "busy");
         const res = await fetch(`${API_BASE}/api/admin/notify`, { method: "POST", headers: odOwnerHeaders(),   // t306u: owner session token
           body: JSON.stringify({ enabled: !sw }) });
         const data = await res.json().catch(() => ({}));
-        if (res.status === 401) { discordResult("Owner session expired. Validate your API key again."); return; }
-        if (!data.success) { discordResult("Failed: " + (data.error || data.message || "Unknown error")); return; }
+        if (res.status === 401) { discordResult("Not saved: owner session expired. Validate your API key again.", "bad"); return; }
+        if (res.status === 403) { discordResult("Not saved: " + (data.error || "only the owner can change Discord alerts."), "bad"); return; }
+        if (!data.success) { discordResult("Failed (HTTP " + res.status + "): " + (data.error || data.message || "Unknown error"), "bad"); return; }
         discordAlertsSeq++;
         renderDiscordAlerts(data);
-        discordResult(data.changed === false ? "" : (data.notice_sent === false ? "Saved, but the Discord on/off message could not be sent." : "Saved."));
-      } catch (e) { discordResult("Could not reach the server."); }
+        if (data.changed === false) discordResult("No change: alerts were already " + (sw ? "on" : "off") + ".", "ok");
+        else discordResult("Saved: alerts are now " + (data.alerts_enabled === false ? "OFF" : "ON") + "." + (data.notice_sent === false ? " The Discord on/off message could not be sent." : ""), data.notice_sent === false ? "bad" : "ok");
+      } catch (e) { discordResult("Could not reach the server: " + discordErrText(e), "bad"); }
     }
     async function sendDiscordTest() {
-      const tb = document.getElementById("od-notify-test"); if (tb) tb.disabled = true;
-      discordResult("Sending…");
+      const tb = document.getElementById("od-notify-test");
       try {
+        discordResult("Sending…", "busy");
+        if (tb) tb.disabled = false;
         const res = await fetch(`${API_BASE}/api/admin/notify/test`, { method: "POST", headers: odOwnerHeaders(),   // t306u: owner session token
           body: JSON.stringify({}) });
         const data = await res.json().catch(() => ({}));
-        if (res.status === 401) { discordResult("Not sent: owner session expired. Validate your API key again."); }
-        else if (res.status === 403) { discordResult("Not sent: " + (data.error || "only the owner can send a test message.")); }
-        else discordResult(data.message || data.error || (data.success ? "Sent" : "Failed (HTTP " + res.status + ")"));
-      } catch (e) { discordResult("Could not reach the server."); }
-      if (tb && discordAlerts) tb.disabled = !discordAlerts.webhook_configured;
+        if (res.status === 401) { discordResult("Not sent: owner session expired. Validate your API key again.", "bad"); }
+        else if (res.status === 403) { discordResult("Not sent: " + (data.error || "only the owner can send a test message."), "bad"); }
+        else if (res.status === 429) { discordResult(data.message || "Too many test messages. Please wait a minute and try again.", "bad"); }
+        else if (data.result === "not_configured") { discordResult(data.message || "Not configured: set DISCORD_WEBHOOK_URL (or discord_webhook.txt).", "bad"); }
+        else if (data.success) { discordResult(data.message || "Sent", "ok"); }
+        else discordResult(data.message || data.error || ("Failed (HTTP " + res.status + ")"), "bad");
+      } catch (e) { discordResult("Could not reach the server: " + discordErrText(e), "bad"); }
+      if (tb) tb.disabled = false;
     }
 
     async function toggleSales() {
@@ -1846,11 +1916,11 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       try {
         const res = await fetch(`${API_BASE}/api/admin/sales`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: Object.assign({ "Content-Type": "application/json" }, adminToken ? { "Authorization": `Bearer ${adminToken}` } : {}),   // t316u: owner session token, like the Discord controls
           body: JSON.stringify({ api_key: currentApiKey, sales_open: !salesOpen })
         });
         const data = await res.json();
-        if (!data.success) alert("Failed: " + (data.error || "Unknown error"));
+        if (!data.success) alert("Failed: " + (res.status === 401 ? "Owner session expired. Validate your API key again." : (data.error || "Unknown error")));
       } catch (e) {
         alert("Could not reach the server.");
       }
@@ -2869,6 +2939,12 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
 
     function renderDashboard(d) {
       const s = d.summary || {};
+      const okc = document.getElementById("od-owner-key-check");   // t319u: safe owner key diagnostic (never the key)
+      if (okc) {
+        const t = d.summary && typeof d.summary.ownerKeyCheck === "string" ? d.summary.ownerKeyCheck : "";
+        okc.hidden = !t;
+        okc.textContent = t ? "Owner key check: " + t + "." : "";
+      }
       if (typeof renderOwnerStats === "function") renderOwnerStats(d.stats);
       if (dashTab === "uw" && typeof loadUnderwriting === "function") loadUnderwriting();
       // t169u: big number, small label, an icon and an accent colour per tile; a zero value is dimmed.
@@ -3523,6 +3599,144 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         }
       });
     })();
-  </script>
+  
+    // t313u: "Railway access" - choose which server the page talks to (owner-only card; also shown at the top on
+    // localhost / 127.0.0.1 or with ?dev=1 so it can be switched before logging in). The choice is saved in this browser.
+    (function apiAccessBox() {   // own scope: its names stay out of the page and of the test sandboxes
+    const API_PRESETS = [["Local", "http://localhost:5000"], ["Railway", "https://od-insurance-production.up.railway.app"]];
+    function apiAccessMarkup(where) {
+      const id = n => "api-" + n + "-" + where;
+      return `<div class="od-card" style="--accent:#22d3ee" data-api-access="${where}">
+        <div class="od-card-head"><svg class="od-ico" aria-hidden="true"><use href="#od-i-shield"/></svg><h3>Railway access</h3><span class="od-card-note">API address used by this page</span></div>
+        <div class="od-card-body">
+          <p class="od-help">Current API address: <b id="api-current-${where}"></b> <span id="api-source-${where}" class="od-card-note"></span></p>
+          <div class="flex flex-wrap items-center gap-2 mt-2">
+            ${API_PRESETS.map(([label, url]) => `<button type="button" class="od-btn od-btn-muted od-btn-xs" data-api-preset="${url}" onclick="apiAccessPreset('${where}', '${url}')">${label}: ${url}</button>`).join("")}
+            <button type="button" class="od-btn od-btn-muted od-btn-xs" onclick="apiAccessReset('${where}')">Reset to this site</button>
+          </div>
+          <div class="flex flex-wrap items-end gap-2 mt-2">
+            <label class="od-label" style="flex:1 1 18rem">Manual override
+              <input id="api-input-${where}" type="url" class="od-input" placeholder="https://…" autocomplete="off" spellcheck="false">
+            </label>
+            <button type="button" class="od-btn od-btn-primary" onclick="apiAccessSave('${where}')">Save</button>
+            <button type="button" class="od-btn od-btn-muted" onclick="apiAccessTest('${where}')">Test Connection</button>
+          </div>
+          <p class="od-help mt-2" id="api-result-${where}" aria-live="polite"></p>
+          <p class="od-help">Saved in this browser only. Saving reloads the page, and every request then goes to the chosen address. Another server has its own owner login, so validate your key again after switching. An https page cannot reach an http:// address such as http://localhost:5000.</p>
+        </div>
+      </div>`;
+    }
+    function apiAccessShow(where) {
+      const box = document.getElementById(where === "top" ? "api-access-top" : "api-access-settings");
+      if (!box) return;
+      if (!box.querySelector("[data-api-access]")) box.innerHTML = apiAccessMarkup(where);
+      const saved = apiBaseSaved();
+      const cur = document.getElementById(`api-current-${where}`);
+      if (cur) cur.textContent = API_BASE_ACTIVE;
+      const src = document.getElementById(`api-source-${where}`);
+      if (src) src.textContent = saved ? "(saved choice)" : "(this site)";
+      const inp = document.getElementById(`api-input-${where}`);
+      if (inp && !inp.value) inp.value = saved || "";
+      if (where === "top") box.classList.remove("hidden");
+    }
+    function apiAccessResult(where, text, ok) {
+      const el = document.getElementById(`api-result-${where}`);
+      if (!el) return;
+      el.textContent = text;
+      el.style.color = ok === true ? "#86efac" : ok === false ? "#fca5a5" : "";
+    }
+    function apiAccessPreset(where, url) {
+      const inp = document.getElementById(`api-input-${where}`);
+      if (inp) inp.value = url;
+      apiAccessResult(where, `Selected ${url}. Click Save to use it, or Test Connection to check it first.`);
+    }
+    function apiAccessStore(value) {
+      try {
+        if (value) localStorage.setItem(API_BASE_KEY, value); else localStorage.removeItem(API_BASE_KEY);
+        return true;
+      } catch (e) { return false; }
+    }
+    function apiAccessSave(where) {
+      const inp = document.getElementById(`api-input-${where}`);
+      const c = apiBaseCheck(inp ? inp.value : "");
+      if (c.error) { apiAccessResult(where, "Not saved: " + c.error, false); return; }
+      if (location.protocol === "https:" && c.value.startsWith("http://")) {
+        apiAccessResult(where, "Not saved: this page is https, and browsers block https pages from calling http:// addresses. Use an https address.", false);
+        return;
+      }
+      const same = c.value === API_BASE_DEFAULT.replace(/\/+$/, "");
+      if (!apiAccessStore(same ? "" : c.value)) { apiAccessResult(where, "Not saved: this browser does not allow saving settings.", false); return; }
+      apiAccessResult(where, `Saved ${same ? "this site" : c.value}. Reloading…`, true);
+      setTimeout(() => location.reload(), 400);
+    }
+    function apiAccessReset(where) {
+      apiAccessStore("");
+      apiAccessResult(where, "Reset to this site. Reloading…", true);
+      setTimeout(() => location.reload(), 400);
+    }
+    async function apiAccessPing(base, path) {
+      const ctl = typeof AbortController === "function" ? new AbortController() : null;
+      const timer = ctl ? setTimeout(() => ctl.abort(), 8000) : null;
+      try {
+        const res = await fetch(base + path, { cache: "no-store", signal: ctl ? ctl.signal : undefined });
+        let data = null;
+        try { data = await res.json(); } catch (e) { data = null; }
+        return { status: res.status, data };
+      } catch (e) {
+        return { error: e && e.name === "AbortError" ? "timed out after 8 seconds" : "could not connect (server not running, wrong address, blocked by the browser, or no internet)" };
+      } finally { if (timer) clearTimeout(timer); }
+    }
+    async function apiAccessTest(where) {
+      const inp = document.getElementById(`api-input-${where}`);
+      const typed = inp && inp.value.trim() ? inp.value : API_BASE_ACTIVE;
+      const c = apiBaseCheck(typed);
+      if (c.error) { apiAccessResult(where, "Cannot test: " + c.error, false); return; }
+      if (location.protocol === "https:" && c.value.startsWith("http://")) {
+        apiAccessResult(where, `Failed: ${c.value} is http://, and this page is https. Browsers block https pages from calling http:// addresses.`, false);
+        return;
+      }
+      apiAccessResult(where, `Testing ${c.value}…`);
+      let r = await apiAccessPing(c.value, "/healthz");
+      let path = "/healthz";
+      if (!r.error && (r.status === 404 || r.status === 405)) { r = await apiAccessPing(c.value, "/api/stats"); path = "/api/stats"; }
+      if (r.error) { apiAccessResult(where, `Failed: ${c.value} - ${r.error}.`, false); return; }
+      if (r.status >= 200 && r.status < 300 && r.data && typeof r.data === "object") {
+        const bits = [];
+        if (path === "/healthz") {
+          if (r.data.ok === false) { apiAccessResult(where, `Failed: ${c.value} answered, but reports a database problem (ok: false).`, false); return; }
+          if ("poller_running" in r.data) bits.push("poller " + (r.data.poller_running ? "running" : "not running"));
+          if (("owner_" + "key_configured") in r.data) bits.push("owner key " + (r.data["owner_" + "key_configured"] ? "configured" : "missing"));
+        }
+        apiAccessResult(where, `Success: ${c.value}${path} answered HTTP ${r.status}${bits.length ? " (" + bits.join(", ") + ")" : ""}.`, true);
+        return;
+      }
+      if (r.status === 503) { apiAccessResult(where, `Failed: ${c.value}${path} answered HTTP 503 (server up, but its database check failed).`, false); return; }
+      apiAccessResult(where, `Failed: ${c.value}${path} answered HTTP ${r.status}${r.data ? "" : " (not an OD Insurance response)"}.`, false);
+    }
+    (function apiAccessInit() {
+      if (typeof location === "undefined" || typeof document === "undefined" || !document.getElementById) return;   // not a browser page
+      let dev = false;
+      try { dev = new URLSearchParams(location.search).get("dev") === "1"; } catch (e) {}
+      if (dev || location.hostname === "localhost" || location.hostname === "127.0.0.1" || location.hostname === "[::1]") {
+        const header = document.querySelector("header");
+        if (header && !document.getElementById("api-access-top")) {
+          const top = document.createElement("div");
+          top.id = "api-access-top";
+          top.className = "max-w-6xl mx-auto mb-8";
+          header.insertAdjacentElement("afterend", top);
+        }
+        apiAccessShow("top");
+      }
+      const dash = typeof MutationObserver === "function" ? document.getElementById("owner-dashboard") : null;
+      if (dash) {
+        const sync = () => { if (!dash.classList.contains("hidden")) apiAccessShow("settings"); };
+        new MutationObserver(sync).observe(dash, { attributes: true, attributeFilter: ["class"] });
+        sync();
+      }
+    })();
+      // inline onclick handlers in the card need these on window
+      Object.assign(window, { apiAccessPreset, apiAccessReset, apiAccessSave, apiAccessTest });
+    })();
+</script>
 </body>
 </html>

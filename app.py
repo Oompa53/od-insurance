@@ -1189,7 +1189,10 @@ def torn_request(url, params, key, owner_budget=False, budget_timeout=0.0):
         raise TornError(f"Could not reach the Torn API ({type(e).__name__}).")  # never include the URL/key
     if isinstance(data, dict) and "error" in data:
         e = data["error"]
-        raise TornError(f"Torn API error: {e.get('error', e) if isinstance(e, dict) else e}")
+        err = TornError(f"Torn API error: {e.get('error', e) if isinstance(e, dict) else e}")
+        if isinstance(e, dict) and isinstance(e.get("code"), int):
+            err.torn_code = e["code"]   # t319u: kept for plain-language hints; message unchanged
+        raise err
     if not isinstance(data, dict):
         raise TornError("Unexpected response from the Torn API.")
     return data
@@ -1585,12 +1588,77 @@ def format_odx_summary(breakdown):
     return ". ".join(parts) + "."
 
 
+def _clean_owner_key(value):
+    """t319u: trim whitespace, BOM/zero-width characters, surrounding quotes and a pasted 'TORN_OWNER_KEY=' prefix."""
+    v = str(value or "")
+    for ch in ("\ufeff", "\u200b", "\u200c", "\u200d", "\u2060"):
+        v = v.replace(ch, "")
+    v = v.strip()
+    if v.upper().startswith("TORN_OWNER_KEY="):
+        v = v.split("=", 1)[1].strip()
+    for _ in range(2):
+        if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
+            v = v[1:-1]
+            for ch in ("\ufeff", "\u200b"):
+                v = v.replace(ch, "")
+            v = v.strip()
+    return v
+
+
+def _owner_key_raw():
+    """(cleaned key or '', source) where source is 'TORN_OWNER_KEY', 'owner_key.txt' or None. Never logged."""
+    env = _clean_owner_key(os.environ.get("TORN_OWNER_KEY", ""))
+    if env:
+        return env, "TORN_OWNER_KEY"
+    if os.path.exists(OWNER_KEY_FILE):
+        try:
+            with open(OWNER_KEY_FILE, encoding="utf-8-sig") as f:
+                key = _clean_owner_key(f.read())
+        except (OSError, UnicodeDecodeError):
+            return "", "owner_key.txt"
+        if key:
+            return key, "owner_key.txt"
+    return "", None
+
+
 def load_owner_key():
-    key = os.environ.get("TORN_OWNER_KEY", "").strip()
-    if not key and os.path.exists(OWNER_KEY_FILE):
-        with open(OWNER_KEY_FILE, encoding="utf-8") as f:
-            key = f.read().strip()
-    return key or None
+    return _owner_key_raw()[0] or None
+
+
+def owner_key_diagnostic():
+    """t319u: safe description of the owner key: source, length, format check. Never the key or any character of it."""
+    key, source = _owner_key_raw()
+    if not key:
+        return {"source": None, "length": 0, "format_ok": False,
+                "text": "no owner key set (TORN_OWNER_KEY missing or empty, no owner_key.txt)"}
+    fmt = bool(re.fullmatch(r"[A-Za-z0-9]{16}", key))
+    where = f"from {source}"
+    if fmt:
+        text = f"owner key {where}: 16 characters, looks like a Torn key"
+    else:
+        text = f"owner key {where}: {len(key)} characters, not the 16-letter Torn format — re-paste it"
+    return {"source": source, "length": len(key), "format_ok": fmt, "text": text}
+
+
+TORN_KEY_HINTS = {   # t319u
+    2: "wrong or deleted key — re-paste it or create a new one",
+    16: "access level too low — the owner key needs Minimal access",
+    10: "the key's owner is in federal jail",
+    13: "the key's owner is inactive",
+    18: "the key is paused — unpause it in Torn API settings or create a new one",
+}
+
+
+def torn_key_hint(e):
+    code = getattr(e, "torn_code", None)
+    if code in TORN_KEY_HINTS:
+        return f"Torn error {code}: {TORN_KEY_HINTS[code]}"
+    t = _poll_error_type(e)
+    if t == "owner_key_invalid":
+        return "Torn error 2: " + TORN_KEY_HINTS[2]
+    if t == "owner_key_access":
+        return "Torn error 16: " + TORN_KEY_HINTS[16]
+    return None
 
 
 # Xanax market price, for the owner stats only. Source: Torn API v2 `market/206/itemmarket` (item market listings),
@@ -2704,6 +2772,7 @@ def poll_once(blocking=True, overdoses=True):
                 except TornError as e:
                     log.warning("Payment check failed: %s", e)
                     etype = _poll_error_type(e)
+                    _poll_health["hint"] = torn_key_hint(e)   # t319u
                     if etype != "torn_error" or _poll_health["torn_failures"] + 1 >= POLL_ERROR_REPEATS:
                         notify_poller(conn, etype, str(e))
                     else:
@@ -2897,6 +2966,7 @@ def summary(conn, now):
         "owner_key_configured": bool(load_owner_key()),
         "discord_notifications": bool(discord_webhook()[0]),   # t290u: on/off only, never the URL
         "discord_alerts": notify_state(),   # t295u: webhook configured + master switch, never the URL
+        "ownerKeyCheck": owner_key_diagnostic()["text"],   # t319u: safe owner key diagnostic, never the key
         "last_payment_check": int(_last_poll) or None, "last_overdose_check": int(_last_od_poll) or None,
     }
 
@@ -5137,9 +5207,14 @@ def admin_notify_test():
     url, source = discord_webhook()
     if not url:
         log.warning("Discord test message not sent: webhook %s", "invalid (not a Discord webhook URL)" if source == "invalid" else "not configured")
-        return jsonify({"success": False, "result": "not_configured",
-                        "message": "Not configured" + (" (the configured webhook is not a Discord webhook URL: check it starts with https://discord.com/api/webhooks/)" if source == "invalid" else "")
-                                   + ": set DISCORD_WEBHOOK_URL (or discord_webhook.txt)."}), 200
+        if source == "invalid":
+            msg = ("Not sent: the Discord webhook set on this server is not a Discord webhook URL (" + (webhook_problem() or "format problem")
+                   + "). In Railway → od-insurance service → Variables, check DISCORD_WEBHOOK_URL, then apply/deploy.")
+        else:
+            msg = ("Not sent: no Discord webhook is set on this server. In Railway → od-insurance service → Variables, "
+                   "add DISCORD_WEBHOOK_URL, then apply/deploy.")
+        return jsonify({"success": False, "result": "not_configured", "webhook_status": "invalid" if source == "invalid" else "not_set",
+                        "message": msg}), 200
     now = time.time()
     with _notify_lock:
         _notify_test_hits[:] = [t for t in _notify_test_hits if now - t < NOTIFY_TEST_LIMIT[1]]
@@ -6756,6 +6831,10 @@ def _clean_webhook(value):
         if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
             v = v[1:-1].strip()
     v = re.split(r"[?#]", v, maxsplit=1)[0].strip()   # drop ?wait=true or #fragments copied from docs
+    v = v.rstrip("/")                                   # t317u: a trailing slash was accepted before 539f0b4
+    m = re.match(r"^(https://)([^/]+)(/.*)?$", v, re.I)
+    if m:                                               # t317u: scheme and host are case-insensitive
+        v = "https://" + m.group(2).lower() + (m.group(3) or "")
     return v
 
 
@@ -6782,14 +6861,78 @@ def discord_webhook():
     return None, None
 
 
-def log_discord_status():
-    url, source = discord_webhook()
-    if url:
-        log.info("Discord notifications: on (%s)", source)
-    elif source == "invalid":
-        log.warning("Discord notifications: off (the configured webhook is not a Discord webhook URL)")
+def _webhook_raw_source():
+    """t317u: (raw value, where) for the configured webhook, env first then discord_webhook.txt. Never logged."""
+    env = os.environ.get("DISCORD_WEBHOOK_URL", "")
+    if _clean_webhook(env):
+        return env, "DISCORD_WEBHOOK_URL"
+    for folder in dict.fromkeys([BASE_DIR, DATA_DIR]):
+        path = os.path.join(folder, "discord_webhook.txt")
+        try:
+            if os.path.exists(path):
+                with open(path, encoding="utf-8-sig") as f:
+                    val = f.read()
+                if _clean_webhook(val):
+                    return val, "discord_webhook.txt"
+        except OSError:
+            return "", "discord_webhook.txt"
+    return "", None
+
+
+def webhook_problem():
+    """t317u: safe description of why a set value is not accepted (never the value itself)."""
+    raw, where = _webhook_raw_source()
+    v = _clean_webhook(raw)
+    if not v:
+        return None
+    low = v.lower()
+    if low.startswith("http://"):
+        why = "it starts with http:// instead of https://"
+    elif not low.startswith("https://"):
+        why = "it does not start with https://"
     else:
-        log.info("Discord notifications: off")
+        host = low[8:].split("/", 1)[0]
+        if not re.match(r"^(?:(?:ptb|canary)\.)?discord(?:app)?\.com$", host):
+            why = "the host is not discord.com or discordapp.com"
+        elif "/webhooks/" not in low:
+            why = "the path does not contain /api/webhooks/ (a channel link is not a webhook URL)"
+        elif any(ch.isspace() for ch in v):
+            why = "it contains a space or line break in the middle"
+        else:
+            why = "it is not shaped like https://discord.com/api/webhooks/<id>/<token>"
+    return f"{where or 'the configured value'}: {why}"
+
+
+_webhook_last_logged = {"st": None}
+
+
+def _log_webhook_check(st):
+    """t317u: safe log line when the dashboard checks the webhook state and the case changed (never the value)."""
+    if _webhook_last_logged["st"] == st:
+        return
+    _webhook_last_logged["st"] = st
+    if st == "configured":
+        log.info("Discord webhook check: configured")
+    elif st == "invalid":
+        log.warning("Discord webhook check: set but not a Discord webhook URL (%s)", webhook_problem())
+    else:
+        log.info("Discord webhook check: not set (DISCORD_WEBHOOK_URL missing or empty on this server, no discord_webhook.txt)")
+
+
+def webhook_status():
+    """t317u: 'configured', 'not_set' or 'invalid'."""
+    url, source = discord_webhook()
+    return "configured" if url else ("invalid" if source == "invalid" else "not_set")
+
+
+def log_discord_status():
+    st = webhook_status()
+    if st == "configured":
+        log.info("Discord notifications: on (%s)", discord_webhook()[1])
+    elif st == "invalid":
+        log.warning("Discord notifications: off - webhook set but not a Discord webhook URL (%s)", webhook_problem())
+    else:
+        log.info("Discord notifications: off - webhook not set (DISCORD_WEBHOOK_URL missing or empty, no discord_webhook.txt)")
 
 
 def _discord_reason(code):
@@ -6866,7 +7009,10 @@ def notify_state():
     """t295u: state for the owner dashboard (never the URL)."""
     configured = bool(discord_webhook()[0])
     switch = notify_switch_on()
-    return {"webhook_configured": configured, "alerts_enabled": switch, "alerts_active": configured and switch}
+    st = webhook_status()
+    _log_webhook_check(st)
+    return {"webhook_configured": configured, "alerts_enabled": switch, "alerts_active": configured and switch,
+            "webhook_status": st, "webhook_problem": webhook_problem() if st == "invalid" else None}
 
 
 def notify_high_claim_xanax():
@@ -7124,6 +7270,9 @@ def notify_poller(conn, problem, detail=None):
         h["alerted"].add(problem)
         what = _POLL_PROBLEM_TEXT.get(problem, problem)
         extra = f" Last error: {_notify_clean(detail, 200).rstrip('.')}." if detail and problem != "owner_key_missing" else ""
+        if problem in ("owner_key_invalid", "owner_key_access", "owner_key_missing"):   # t319u: safe key diagnostic + plain hint
+            hint = _poll_health.get("hint")
+            extra += (f" {hint}." if hint else "") + f" Check: {owner_key_diagnostic()['text']}."
         rep = " Payments and forwarded events are not being checked until this is fixed." 
         _notify_now("poller", f"Payment/OD poller problem: {what}.{extra}{rep}\n"
                               "Check: venv/bin/python app.py notify-status (owner key: owner_key.txt or TORN_OWNER_KEY)")
@@ -7184,6 +7333,7 @@ def cli_notify(cmd):
         if off:
             print("Alert types disabled (NOTIFY_DISABLE): " + ", ".join(k for k in NOTIFY_KINDS if k in off))
         print(f"High-value claim threshold: {notify_high_claim_xanax()} Xanax (NOTIFY_HIGH_CLAIM_XANAX)")
+        print("Owner key: " + owner_key_diagnostic()["text"])   # t319u: never the key
         return 0
     if not url:
         print("Discord notifications: not configured" + (" (configured value is not a Discord webhook URL)" if source == "invalid" else ""))
@@ -7428,6 +7578,7 @@ OWNER_COMMANDS = {"summary", "stats", "price", "claims", "unmatched", "forwards"
 
 init_db()
 log_discord_status()   # t290u: "Discord notifications: on/off", never the URL
+log.info("Owner key check: %s", owner_key_diagnostic()["text"])   # t319u: source, length, format only; never the key
 
 if __name__ == "__main__":
     if len(sys.argv) >= 2 and sys.argv[1] in ("-h", "--help", "help"):
