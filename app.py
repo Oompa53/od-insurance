@@ -6288,13 +6288,17 @@ def manual_claim():
     data = json_body()
     if data is None:
         return err("Request body must be JSON.")
-    policy_id = to_int(data.get("policy_id"))
-    if policy_id is None:
+    raw_policy_id = data.get("policy_id")
+    policy_id = to_int(raw_policy_id)
+    # t287u: keyless Claim Bot claims may leave the policy ID out; the policy is then matched like a forward.
+    policy_blank = raw_policy_id is None or (isinstance(raw_policy_id, str) and not raw_policy_id.strip())
+    keyless = not str(data.get("api_key") or "").strip()   # t258u: Claim Bot without a key (player ID, policy ID optional)
+    auto_match = keyless and policy_blank
+    if policy_id is None and not auto_match:
         return err("Please select an active policy.")
     event_text = str(data.get("event_text") or "").strip()
     if not event_text:
         return err("Please paste your overdose event.")
-    keyless = not str(data.get("api_key") or "").strip()   # t258u: Claim Bot without a key (player ID + policy ID)
     if keyless:
         player_id = to_int(data.get("player_id"))
         if player_id is None or player_id <= 0:
@@ -6314,7 +6318,17 @@ def manual_claim():
     now = int(time.time())
     conn = db()
     try:
-        row = conn.execute("SELECT * FROM policies WHERE id = ?", (policy_id,)).fetchone()
+        others = []
+        if auto_match:
+            picked = match_keyless_policy(conn, player_id, event_text, now)
+            if picked[0] == "error":
+                return err(picked[1], picked[2])
+            if picked[0] == "already":
+                return jsonify({"success": True, "claim_id": picked[1], "already_filed": True, "message": picked[2]})
+            row, others = picked[1], picked[2]
+            policy_id = row["id"]
+        else:
+            row = conn.execute("SELECT * FROM policies WHERE id = ?", (policy_id,)).fetchone()
         if row is None or row["player_id"] != player_id:
             return err("Policy not found for this player.", 404)
         if keyless:
@@ -6333,6 +6347,13 @@ def manual_claim():
         prefetch_player_faction(player_id, now)
         with conn:
             kind, a, b = file_manual_claim(conn, row, event_text, now, stats=stats, fetch_error=fetch_error)
+            if kind == "ok" and others:   # t287u: several policies matched, so the owner picks the right one
+                ids = ", ".join(f"#{i}" for i in others)
+                conn.execute("UPDATE claims SET status = 'needs_review', note = COALESCE(note, '') || ? WHERE id = ?",
+                             (f" Keyless Claim Bot without a policy ID: more than one of this player's policies covered this "
+                              f"overdose. Filed on policy #{row['id']}; other candidates: {ids}. Check which policy should pay it.",
+                              a))
+                b = f"Claim #{a} submitted and is waiting for review."
     finally:
         conn.close()
     if kind == "error":
@@ -6340,6 +6361,53 @@ def manual_claim():
     if kind == "already":
         return jsonify({"success": True, "claim_id": a, "already_filed": True, "message": b})
     return jsonify({"success": True, "claim_id": a, "message": b})
+
+
+def _player_claim_same_overdose(conn, player_id, parsed):
+    """t287u: a live claim by this player for the same overdose (by time), on any of their policies, if any."""
+    t = parsed.get("od_time") if parsed else None
+    if not t:
+        return None
+    rows = conn.execute("""SELECT * FROM claims WHERE player_id = ? AND status != 'rejected'
+                           AND (od_time IS NOT NULL OR window_start IS NOT NULL) ORDER BY id""", (player_id,)).fetchall()
+    for r in rows:
+        lo, hi = r["window_start"], r["od_time"]
+        if hi and abs(hi - t) <= CLAIM_CLOCK_SLACK:
+            return r
+        if lo is not None and hi is not None and lo - CLAIM_CLOCK_SLACK <= t <= hi + CLAIM_CLOCK_SLACK:
+            return r
+    return None
+
+
+def match_keyless_policy(conn, player_id, event_text, now):
+    """t287u: keyless Claim Bot claim without a policy ID. Picks the player's policy the way forwards do.
+    Returns ("pick", policy_row, other_candidate_ids) | ("already", claim_id, message) | ("error", message, status)."""
+    fmt_problem = check_events_format(event_text)
+    if fmt_problem:
+        return "error", fmt_problem, 400
+    events = parse_overdose_events(event_text)
+    if not events:
+        return "error", NOT_AN_OD_EVENT, 400
+    od = choose_overdose_event(events, None, now)
+    t = od.get("od_time")
+    if t is None:
+        return "error", ("No time was found in your pasted event, so your policy could not be matched. "
+                         "Paste the time-stamped overdose event from your Events page."), 400
+    prior = _player_claim_same_overdose(conn, player_id, od)
+    if prior:
+        return "already", prior["id"], f"Claim #{prior['id']} for this overdose was already filed."
+    rows, cov, cov_drug = _forward_policies(conn, player_id, od.get("drug"), t)
+    if not rows:
+        return "error", "No paid policy found for this player ID.", 404
+    if not cov:
+        return "error", f"No paid policy of yours covered that overdose at {format_tct(t)} TCT.", 409
+    if not cov_drug:
+        name = DRUG_DISPLAY.get(od.get("drug"), od.get("item") or od.get("drug"))
+        return "error", f"That overdose was on {name}, which your policy covering {format_tct(t)} TCT does not cover.", 409
+    usable = [p for p in cov_drug if claimable(p, now)] or cov_drug
+    if len(usable) == 1:
+        return "pick", usable[0], []
+    return "pick", usable[0], [p["id"] for p in usable[1:]]
 
 
 # ----------------------------------------------------------------------------- forwarded events (t276u)

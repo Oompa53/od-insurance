@@ -719,10 +719,10 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     <h2 class="text-2xl font-bold text-sky-400 mb-4">Claim Bot</h2>
     <p class="mb-4 text-sm text-slate-200">Bought with only your player ID? Forward your overdose event to claim: Go to your Torn <a href="https://www.torn.com/page.php?sid=events" target="_blank" rel="noopener" class="text-sky-400 underline">Events</a> page, click the paper plane (Send Event) icon on your overdose event (Desktop: right side of the event • Mobile: tap the event, then tap the paper plane), and forward it to <a href="https://www.torn.com/profiles.php?XID=4504627" target="_blank" rel="noopener" class="text-sky-400 underline">OompaX [4504627]</a>. The Claim Bot below is the backup. Key holders can also file here if auto-claim did not trigger. Paste your time-stamped overdose event log below, and send <a href="https://www.torn.com/profiles.php?XID=4504627" target="_blank" rel="noopener" class="text-sky-400 underline">OompaX [4504627]</a> the event in Torn.<br>
     <strong>Please wait at least 15 minutes from the time of your OD to submit a claim manually.</strong></p>
-    <p id="claim-keyless-note" class="mb-2 text-xs text-slate-400">Backup if you did not forward your event: No Public or Custom API Key? Enter both your Torn player ID and your policy ID.</p>
+    <p id="claim-keyless-note" class="mb-2 text-xs text-slate-400">Backup if you did not forward your event: No Public or Custom API Key? Enter your Torn player ID. Add your policy ID only if you have more than one policy.</p>
     <div id="claim-keyless" class="grid grid-cols-1 md:grid-cols-2 gap-2 mb-4">
       <input id="claim-player-id" type="text" inputmode="numeric" placeholder="Your Torn player ID (if you did not validate a key)" aria-label="Your Torn player ID" class="w-full bg-slate-800 border border-slate-600 rounded p-3 text-sm text-slate-100">
-      <input id="claim-policy-id" type="text" inputmode="numeric" placeholder="Your policy ID (shown after purchase)" aria-label="Your policy ID" class="w-full bg-slate-800 border border-slate-600 rounded p-3 text-sm text-slate-100">
+      <input id="claim-policy-id" type="text" inputmode="numeric" placeholder="Your policy ID (only if you have more than one policy)" aria-label="Your policy ID (only if you have more than one policy)" class="w-full bg-slate-800 border border-slate-600 rounded p-3 text-sm text-slate-100">
     </div>
     <select id="claim-policy" class="w-full bg-slate-800 border border-slate-600 rounded p-3 text-sm mb-4 text-slate-100">
       <option value="">Validate your Public or Custom API Key to load your active policies</option>
@@ -2036,7 +2036,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       const klPolicy = String((document.getElementById("claim-policy-id") || {}).value || "").trim();
       const keylessClaim = (!currentPlayerId || (typeof keylessSession !== "undefined" && keylessSession)) && (klPlayer || klPolicy);
       if (!currentPlayerId && !keylessClaim) {
-        alert("Validate your Public or Custom API Key, or enter your Torn player ID and policy ID.");
+        alert("Validate your Public or Custom API Key, or enter your Torn player ID.");
         return;
       }
       const log = document.getElementById("claim-log").value.trim();
@@ -2046,15 +2046,15 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       }
       const msgEl = document.getElementById("claim-message");
       const policyId = keylessClaim ? klPolicy : document.getElementById("claim-policy").value;
-      if (!policyId || (keylessClaim && (!/^\d+$/.test(klPlayer) || !/^\d+$/.test(klPolicy)))) {
-        msgEl.textContent = keylessClaim ? "Please enter your Torn player ID and policy ID." : "Please select an active policy.";
+      if (keylessClaim ? (!/^\d+$/.test(klPlayer) || (klPolicy && !/^\d+$/.test(klPolicy))) : !policyId) {   // t287u: keyless policy ID is optional
+        msgEl.textContent = keylessClaim ? (klPolicy && /^\d+$/.test(klPlayer) ? "Please enter a valid policy ID, or leave it blank." : "Please enter your Torn player ID.") : "Please select an active policy.";
         return;
       }
       try {
         const res = await fetch(`${API_BASE}/api/claim/manual`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(keylessClaim ? { player_id: parseInt(klPlayer, 10), policy_id: parseInt(policyId, 10), event_text: log }
+          body: JSON.stringify(keylessClaim ? Object.assign({ player_id: parseInt(klPlayer, 10), event_text: log }, klPolicy ? { policy_id: parseInt(klPolicy, 10) } : {})
             : { api_key: currentApiKey, policy_id: parseInt(policyId, 10), event_text: log })
         });
         const data = await res.json();
