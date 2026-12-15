@@ -2896,6 +2896,7 @@ def summary(conn, now):
         "xanax_received": recv_pol + recv_unm, "xanax_paid_out": paid_out, "xanax_refunded": refunded,
         "owner_key_configured": bool(load_owner_key()),
         "discord_notifications": bool(discord_webhook()[0]),   # t290u: on/off only, never the URL
+        "discord_alerts": notify_state(),   # t295u: webhook configured + master switch, never the URL
         "last_payment_check": int(_last_poll) or None, "last_overdose_check": int(_last_od_poll) or None,
     }
 
@@ -5065,6 +5066,92 @@ def sales_status():
     return jsonify({"sales_open": sales_open, "message": "" if sales_open else message})
 
 
+NOTIFY_TEST_LIMIT = (5, 60)      # t295u: at most 5 test messages per minute
+_notify_test_hits = []
+NOTIFY_TEST_TEXT = "OD Insurance test notification: Discord alerts are working."
+
+
+def _owner_problem():
+    problem = require_owner()  # key is never stored or logged
+    if problem and problem[1] == 403 and not isinstance(getattr(g, "key_access_error", None), KeyAccessError):
+        return err("Only the owner can change Discord alerts.", 403)
+    return problem
+
+
+def change_notify_switch(on, via):
+    """t295u: set the master switch. Turning OFF posts 'turned OFF' first; turning ON posts 'turned ON' after.
+    Returns (changed, notice) where notice is the result of the on/off message (None if unchanged/not configured)."""
+    conn = db()
+    try:
+        was = notify_switch_on(conn)
+        url = discord_webhook()[0]
+        notice = None
+        if was == on:
+            return False, None
+        text = f"Discord alerts turned {'ON' if on else 'OFF'} from the {via}."
+        if not on:
+            if url:
+                notice = _discord_post(url, text)   # before disabling
+            with conn:
+                set_notify_switch(conn, False)
+        else:
+            with conn:
+                set_notify_switch(conn, True)
+            if url:
+                notice = _discord_post(url, text)
+        log.info("Discord alerts turned %s from the %s", "ON" if on else "OFF", via)
+        return True, notice
+    finally:
+        conn.close()
+
+
+@app.route("/api/admin/notify", methods=["GET", "POST"])
+def admin_notify():
+    """t295u: owner-only Discord alerts switch. GET: state. POST {enabled: bool}: turn alerts on/off."""
+    data = json_body() if request.method == "POST" else {}
+    if request.method == "POST":
+        if data is None:
+            return err("Request body must be JSON.")
+        if not isinstance(data.get("enabled"), bool):
+            return err("enabled must be true or false.")
+    problem = _owner_problem()
+    if problem:
+        return problem
+    out = {"success": True}
+    if request.method == "POST":
+        changed, notice = change_notify_switch(data["enabled"], "dashboard")
+        out["changed"] = changed
+        if notice is not None:
+            out["notice_sent"] = bool(notice[0])
+    out.update(notify_state())
+    return jsonify(out)
+
+
+@app.post("/api/admin/notify/test")
+def admin_notify_test():
+    """t295u: owner-only test message, sent synchronously (5s timeout), even when the alerts switch is OFF."""
+    problem = _owner_problem()
+    if problem:
+        return problem
+    url, source = discord_webhook()
+    if not url:
+        return jsonify({"success": False, "result": "not_configured",
+                        "message": "Not configured" + (" (the configured webhook is not a Discord webhook URL)" if source == "invalid" else "")
+                                   + ": set DISCORD_WEBHOOK_URL (or discord_webhook.txt)."}), 200
+    now = time.time()
+    with _notify_lock:
+        _notify_test_hits[:] = [t for t in _notify_test_hits if now - t < NOTIFY_TEST_LIMIT[1]]
+        if len(_notify_test_hits) >= NOTIFY_TEST_LIMIT[0]:
+            return jsonify({"success": False, "result": "rate_limited",
+                            "message": "Too many test messages. Please wait a minute and try again."}), 429
+        _notify_test_hits.append(now)
+    ok, detail = _discord_post(url, NOTIFY_TEST_TEXT)
+    if not ok:
+        log.warning("Discord test message failed: %s", detail)
+    return jsonify({"success": ok, "result": "sent" if ok else "failed",
+                    "message": "Sent" if ok else f"Failed ({detail})", "alerts_enabled": notify_switch_on()})
+
+
 @app.post("/api/admin/sales")
 def admin_sales():
     """Owner-only sales switch. Body: {api_key, sales_open: bool, message?} (or an owner session token)."""
@@ -6713,6 +6800,37 @@ def notify_kind_enabled(kind):
     return kind not in notify_disabled_kinds()
 
 
+NOTIFY_SWITCH_KEY = "notify_enabled"   # t295u: master switch in the settings table; missing = ON
+
+
+def notify_switch_on(conn=None):
+    """t295u: the dashboard/CLI master switch for Discord alerts. Default ON. Never raises."""
+    own = conn is None
+    try:
+        if own:
+            conn = db()
+        return str(get_setting(conn, NOTIFY_SWITCH_KEY, "1")).strip() != "0"
+    except Exception:
+        return True
+    finally:
+        if own and conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def set_notify_switch(conn, on):
+    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (NOTIFY_SWITCH_KEY, "1" if on else "0"))
+
+
+def notify_state():
+    """t295u: state for the owner dashboard (never the URL)."""
+    configured = bool(discord_webhook()[0])
+    switch = notify_switch_on()
+    return {"webhook_configured": configured, "alerts_enabled": switch, "alerts_active": configured and switch}
+
+
 def notify_high_claim_xanax():
     """t293u: payout (Xanax) at or above which a new-claim alert is marked HIGH VALUE (env NOTIFY_HIGH_CLAIM_XANAX)."""
     try:
@@ -6727,6 +6845,8 @@ def _notify_queue(conn, kind, ident, content):
         if not discord_webhook()[0]:
             return
         if not notify_kind_enabled(kind):   # t293u: per-type opt-out
+            return
+        if not notify_switch_on(conn):      # t295u: master switch off
             return
         key = (kind, ident)
         with _notify_lock:
@@ -6758,6 +6878,8 @@ def _notify_dispatch(contents):
     def run():
         for kind, content in contents:
             if not notify_kind_enabled(kind):
+                continue
+            if not notify_switch_on():      # t295u: master switch may have been turned off meanwhile
                 continue
             try:
                 ok, detail = _discord_post(url, content)
@@ -6935,7 +7057,7 @@ def _poll_error_type(e):
 def _notify_now(kind, content):
     """Send outside any request transaction (health alerts); never raises."""
     try:
-        if discord_webhook()[0] and notify_kind_enabled(kind):
+        if discord_webhook()[0] and notify_kind_enabled(kind) and notify_switch_on():
             _notify_dispatch([(kind, content)])
     except Exception as e:
         log.warning("Discord notification not sent: %s", type(e).__name__)
@@ -6973,7 +7095,17 @@ def notify_poller(conn, problem, detail=None):
 
 def cli_notify(cmd):
     url, source = discord_webhook()
+    if cmd in ("on", "off"):
+        changed, notice = change_notify_switch(cmd == "on", "CLI")
+        print(f"Discord alerts switch: {'ON' if cmd == 'on' else 'OFF'}" + ("" if changed else " (already)"))
+        if notice is not None:
+            print(f"Discord message 'turned {cmd.upper()}' {'sent' if notice[0] else 'failed'}: {notice[1]}")
+        elif not url:
+            print("Webhook: not configured, so no alerts are sent either way.")
+        return 0
     if cmd == "notify-status":
+        print("Webhook: " + ("configured" if url else ("not configured (configured value is not a Discord webhook URL)" if source == "invalid" else "not configured")))
+        print("Alerts switch: " + ("ON" if notify_switch_on() else "OFF"))
         if url:
             print(f"Discord notifications: on (source: {'DISCORD_WEBHOOK_URL environment variable' if source == 'env' else 'discord_webhook.txt file'})")
         elif source == "invalid":
@@ -7244,6 +7376,10 @@ if __name__ == "__main__":
         sys.exit(cli_confirm(to_int(sys.argv[2])))
     if len(sys.argv) >= 2 and sys.argv[1] in ("notify-test", "notify-status"):
         sys.exit(cli_notify(sys.argv[1]))
+    if len(sys.argv) >= 2 and sys.argv[1] == "notify":   # t295u
+        if len(sys.argv) != 3 or sys.argv[2] not in ("on", "off", "status"):
+            sys.exit("Usage: python app.py notify on|off|status")
+        sys.exit(cli_notify("notify-status" if sys.argv[2] == "status" else sys.argv[2]))
     if len(sys.argv) >= 2 and sys.argv[1] in ("poll", "odcheck"):
         if not load_owner_key():
             sys.exit("No owner key configured (TORN_OWNER_KEY or owner_key.txt).")

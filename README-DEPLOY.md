@@ -119,6 +119,21 @@ All types are on by default. To switch some off, set the environment variable `N
 example `NOTIFY_DISABLE=policy,forward` (Railway: Variables; Chromebook: export it before starting the app).
 `venv/bin/python app.py notify-status` lists the enabled and disabled types.
 
+### Turning alerts on or off, and sending a test (t295u)
+
+- The owner dashboard has a **Discord alerts** switch in **1 · Overview** (next to Policy sales) and in
+  **8 · Settings & Help → Notifications**, with a **Send test message** button. They show
+  **Webhook: configured / not configured** and **Alerts: ON / OFF**.
+- Alerts are **on by default** once the webhook is configured. Turning them off asks for confirmation, keeps the webhook
+  as it is, and stops every alert type. Turning on or off posts a short "Discord alerts turned ON/OFF" message to Discord
+  (the OFF message is sent before alerts are disabled).
+- **Send test message** sends "OD Insurance test notification: Discord alerts are working." and shows Sent, Failed (with
+  the reason, never the URL) or Not configured. It works even when alerts are switched off. At most 5 tests per minute.
+- If no webhook is configured, the switch and the test button are disabled.
+- Terminal (in `~/od-insurance`): `venv/bin/python app.py notify status`, `venv/bin/python app.py notify on`,
+  `venv/bin/python app.py notify off`, `venv/bin/python app.py notify-test`. On Railway, use the dashboard buttons.
+- `NOTIFY_DISABLE` still switches off individual alert types on top of the main switch.
+
 ## Notes
 
 - Railway's `railway.json` (Config as Code) is deprecated and can't be used by new services, so the start command

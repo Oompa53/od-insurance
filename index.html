@@ -809,6 +809,9 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       <div class="od-ov-item"><span class="od-ov-label">Policy sales</span> <span id="od-sales-state" class="od-sales-state" data-state="">…</span>
         <button type="button" id="od-sales-btn" onclick="toggleSales()" class="od-btn od-btn-muted od-btn-xs">Pause / resume sales</button>
         <span class="od-ov-help">Same switch as the Sales button in the page header. Paused sales block new purchases only; existing policies, payments and claims keep working.</span></div>
+      <div class="od-ov-item" id="od-ov-notify"><span class="od-ov-label">Discord alerts</span> <span id="od-ov-notify-state" class="od-sales-state" data-state="">…</span>
+        <button type="button" id="od-ov-notify-btn" onclick="toggleDiscordAlerts()" class="od-btn od-btn-muted od-btn-xs">Turn alerts on / off</button>
+        <span class="od-ov-help" id="od-ov-notify-hook"></span></div>
     </div>
     <div id="od-attention" class="od-attention" aria-live="polite"></div>
     <p class="od-group-label">At a glance</p>
@@ -1117,7 +1120,15 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
           <p class="od-help">Policy sales: <span id="od-sales-state-2" class="od-sales-state" data-state="">…</span> <button type="button" onclick="toggleSales()" class="od-btn od-btn-muted od-btn-xs">Pause / resume sales</button>. Pausing blocks new purchases only. From the terminal in ~/od-insurance: <code>venv/bin/python app.py sales status</code>, <code>venv/bin/python app.py sales off</code>, <code>venv/bin/python app.py sales on</code>.</p>
           <p class="od-help">Referral enrollment, the pilot end date and the weekly referral payout are in <button type="button" class="od-linkbtn" onclick="odGo('od-sec-referrals')">5 · Referrals</button>.</p>
           <p class="od-help">The Xanax price of a paid claim is set in <button type="button" class="od-linkbtn" onclick="odGo('owner-stats')">Owner stats</button> (Overview). <b>Check payments &amp; ODs now</b> at the top runs the automatic checks straight away; otherwise they run on their own schedule.</p>
-          <p class="od-help" id="od-notify-line">Notifications: Discord alerts <span id="od-notify-state" class="od-sales-state" data-state="">…</span>. Setup: create a webhook in your Discord channel (Edit Channel → Integrations → Webhooks → New Webhook → Copy Webhook URL). On the Chromebook, save it in <code>discord_webhook.txt</code> in ~/od-insurance and run <code>chmod 600 discord_webhook.txt</code>; on Railway, add the variable <code>DISCORD_WEBHOOK_URL</code>. Restart the app, then check with <code>venv/bin/python app.py notify-test</code>. Alerts are sent for: new policies purchased (when paid, including unmatched payments credited to a policy), new claims filed (marked HIGH VALUE for large payouts, and OVERDOSE X REVIEW when held for an Overdose X check), every new forwarded event (a forward that files a new claim sends one combined claim alert), new unmatched payments, refunds owed, payment poller / owner key problems (at most once an hour, plus a recovery message) and sales paused or resumed. Alert types can be switched off with the <code>NOTIFY_DISABLE</code> variable; <code>venv/bin/python app.py notify-status</code> lists which are on.</p>
+          <p class="od-help" id="od-notify-line">Notifications: Discord alerts <span id="od-notify-state" class="od-sales-state" data-state="">…</span>. Setup: create a webhook in your Discord channel (Edit Channel → Integrations → Webhooks → New Webhook → Copy Webhook URL). On the Chromebook, save it in <code>discord_webhook.txt</code> in ~/od-insurance and run <code>chmod 600 discord_webhook.txt</code>; on Railway, add the variable <code>DISCORD_WEBHOOK_URL</code>. Restart the app. Alerts are sent for: new policies purchased (when paid, including unmatched payments credited to a policy), new claims filed (marked HIGH VALUE for large payouts, and OVERDOSE X REVIEW when held for an Overdose X check), every new forwarded event (a forward that files a new claim sends one combined claim alert), new unmatched payments, refunds owed, payment poller / owner key problems (at most once an hour, plus a recovery message) and sales paused or resumed. Alert types can be switched off with the <code>NOTIFY_DISABLE</code> variable; <code>venv/bin/python app.py notify-status</code> lists which are on.</p>
+          <div class="od-help" id="od-notify-controls">
+            <p class="od-help">Webhook: <span id="od-notify-hook" class="od-sales-state" data-state="">…</span> &nbsp; Alerts: <span id="od-notify-switch" class="od-sales-state" data-state="">…</span>
+              <button type="button" id="od-notify-toggle" onclick="toggleDiscordAlerts()" class="od-btn od-btn-muted od-btn-xs">Turn alerts on / off</button>
+              <button type="button" id="od-notify-test" onclick="sendDiscordTest()" class="od-btn od-btn-muted od-btn-xs">Send test message</button>
+              <span id="od-notify-result" aria-live="polite"></span></p>
+            <p class="od-help" id="od-notify-hint" hidden>The switch is disabled until a webhook is configured: set <code>DISCORD_WEBHOOK_URL</code> on Railway (or <code>discord_webhook.txt</code> on the Chromebook) and restart.</p>
+            <p class="od-help">The switch turns alerts on or off without changing the webhook. It is on by default once the webhook is configured. <b>Send test message</b> works even when alerts are switched off, so you can check the webhook at any time. From the terminal: <code>venv/bin/python app.py notify status</code>, <code>notify on</code>, <code>notify off</code>, <code>notify-test</code>.</p>
+          </div>
         </div>
       </div>
       <div class="od-card" id="od-howto" style="--accent:#f59e0b">
@@ -1748,6 +1759,52 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       if (toggle) { toggle.textContent = `Sales: ${salesOpen ? "ON" : "OFF"}`; toggle.setAttribute("data-state", salesOpen ? "on" : "off"); }
       if (typeof odSyncSales === "function") odSyncSales();   // t289u: owner dashboard overview
       renderPolicies();
+    }
+
+
+    // t295u: Discord alerts switch and test button (owner only; the webhook URL is never sent to the browser)
+    let discordAlerts = null;
+    function renderDiscordAlerts(st) {
+      discordAlerts = st;
+      const hook = !!st.webhook_configured, sw = st.alerts_enabled !== false, active = hook && sw;
+      const setState = (id, text, state) => { const el = document.getElementById(id); if (el) { el.textContent = text; el.setAttribute("data-state", state); } };
+      setState("od-notify-state", active ? "ON" : "OFF", active ? "on" : "off");
+      setState("od-notify-hook", hook ? "configured" : "not configured", hook ? "on" : "off");
+      setState("od-notify-switch", sw ? "ON" : "OFF", sw ? "on" : "off");
+      setState("od-ov-notify-state", active ? "ON" : "OFF", active ? "on" : "off");
+      const oh = document.getElementById("od-ov-notify-hook");
+      if (oh) oh.textContent = hook ? (sw ? "Webhook configured." : "Switched off; the webhook stays configured.") : "Webhook not configured.";
+      [["od-notify-toggle", sw ? "Turn alerts off" : "Turn alerts on"], ["od-ov-notify-btn", sw ? "Turn alerts off" : "Turn alerts on"]].forEach(([id, label]) => {
+        const b = document.getElementById(id); if (b) { b.disabled = !hook; b.textContent = label; b.title = hook ? "" : "Set DISCORD_WEBHOOK_URL first"; }
+      });
+      const tb = document.getElementById("od-notify-test"); if (tb) tb.disabled = !hook;
+      const hint = document.getElementById("od-notify-hint"); if (hint) hint.hidden = hook;
+    }
+    function discordResult(text) { const el = document.getElementById("od-notify-result"); if (el) el.textContent = text; }
+    async function toggleDiscordAlerts() {
+      if (!discordAlerts || !discordAlerts.webhook_configured) return;
+      const sw = discordAlerts.alerts_enabled !== false;
+      if (sw && !confirm("Turn Discord alerts OFF? No alert messages will be sent until you turn them on again. The webhook stays configured.")) return;
+      discordResult("Saving…");
+      try {
+        const res = await fetch(`${API_BASE}/api/admin/notify`, { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ api_key: currentApiKey, enabled: !sw }) });
+        const data = await res.json();
+        if (!data.success) { discordResult("Failed: " + (data.error || "Unknown error")); return; }
+        renderDiscordAlerts(data);
+        discordResult(data.changed === false ? "" : (data.notice_sent === false ? "Saved, but the Discord on/off message could not be sent." : "Saved."));
+      } catch (e) { discordResult("Could not reach the server."); }
+    }
+    async function sendDiscordTest() {
+      const tb = document.getElementById("od-notify-test"); if (tb) tb.disabled = true;
+      discordResult("Sending…");
+      try {
+        const res = await fetch(`${API_BASE}/api/admin/notify/test`, { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ api_key: currentApiKey }) });
+        const data = await res.json();
+        discordResult((data.message || (data.success ? "Sent" : "Failed")) + (data.result === "sent" && data.alerts_enabled === false ? " (alerts are switched off; the test is sent anyway)" : ""));
+      } catch (e) { discordResult("Could not reach the server."); }
+      if (tb && discordAlerts) tb.disabled = !discordAlerts.webhook_configured;
     }
 
     async function toggleSales() {
@@ -2772,8 +2829,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         tile("Refunds owed", s.refunds_owed, `${s.refunds_owed_xanax} Xanax`, "undo", "red"),
         tile("Unmatched payments", s.unmatched_open, `${s.unmatched_open_xanax} Xanax` + (s.unmatched_new ? ` · ${s.unmatched_new} new` : ""), "inbox", "pink")
       ].join("");
-      const nEl = document.getElementById("od-notify-state");   // t290u: on/off only
-      if (nEl) { const on = !!s.discord_notifications; nEl.textContent = on ? "ON" : "OFF"; nEl.setAttribute("data-state", on ? "on" : "off"); }
+      renderDiscordAlerts(s.discord_alerts || { webhook_configured: !!s.discord_notifications, alerts_enabled: true, alerts_active: !!s.discord_notifications });   // t295u
       document.getElementById("dash-status").textContent =
         (s.owner_key_configured ? "" : "No owner key on the server: payments and overdoses are not detected automatically. ") +
         `Last payment check: ${fmtTime(s.last_payment_check)}. Last overdose check: ${fmtTime(s.last_overdose_check)}.`;
