@@ -602,6 +602,7 @@ def init_db():
         backfill_payout_versions_t214u(conn)
         backfill_odx_source(conn)
         init_referral_schema(conn)
+        init_testimonial_schema(conn)   # t340u
         ensure_snapshot_guards(conn)
         expire_due_policies(conn, int(time.time()))   # t202u: persist anything that lapsed while the app was down
         expire_unpaid(conn, int(time.time()))        # t204u: sunset registrations left unpaid for 24h while down
@@ -3429,6 +3430,12 @@ def report_spec():
         ("policies", "Policies list", "Searchable policies list."),
         ("payments", "Payments list", "Searchable policy payments (pending and received)."),
         ("unmatched", "Unmatched-payments list", "Searchable unmatched-payments list."),
+        ("faction_referrals", "Referrals by faction",
+         "Referred customers grouped by their faction (from their newest policy; no faction or unknown is its own group): "
+         "referred customers (referral recorded in the date range), their paid policies and premiums, referral "
+         "commissions credited on those policies, referral rewards paid and still queued (by the receiving player's "
+         "faction), and claims paid on their policies. Test, rejected, refunded and unpaid policies are excluded. "
+         "The date range applies to each item's own date; empty = all time."),
     ]
 
 
@@ -4024,6 +4031,10 @@ def build_report(conn, name, flt, now):
             "refunds": sum(r["refunds"] for r in rows),
             "net": sum(r["net"] for r in rows),
         }
+    elif name == "faction_referrals":   # t340u
+        cols = list(FACTION_REPORT_COLUMNS)
+        rows = faction_referral_rows(conn, use.get("date_from"), use.get("date_to"))
+        totals = faction_referral_totals(rows)
     else:
         raise FilterError(f"Unknown report {name!r}.")
 
@@ -5065,6 +5076,7 @@ RATE_LIMIT_ENABLED = os.environ.get("RATE_LIMIT", "1").strip() != "0"
 RATE_LIMIT_MESSAGE = "Too many requests. Please wait a minute and try again."
 # bucket -> (max requests, window seconds), counted per client IP
 RATE_LIMITS = {
+    "testimonial": (10, 60), # t340u: /api/testimonials/submit
     "auth": (30, 60),        # /api/validate-key, /api/admin/login, /api/referral/me, /api/referral/dashboard
     "player": (120, 60),     # /api/history, /api/loyalty (key verified with Torn on every call)
     "register": (20, 60),    # /api/register
@@ -5077,6 +5089,7 @@ RATE_LIMITS = {
 OWNER_AUTH_FAIL_LIMIT = (20, 600)
 # bucket -> (max, window), counted per VERIFIED player id (after the key check, before any owner-key Torn call)
 PLAYER_RATE_LIMITS = {
+    "testimonial": (5, 3600),   # t340u
     "register": (10, 600),
     "claim": (10, 600),
 }
@@ -5085,6 +5098,7 @@ RATE_LIMIT_PATHS = (
     ("/api/referral/me", "auth"), ("/api/referral/dashboard", "auth"),
     ("/api/history", "player"), ("/api/loyalty", "player"), ("/api/loyalty/progress", "player"),
     ("/api/register", "register"), ("/api/claim/manual", "claim"),
+    ("/api/testimonials/submit", "testimonial"),
 )
 
 
@@ -8056,8 +8070,11 @@ def daily_summary_text(conn, now=None):
              f"Unmatched payments open: {d['unmatched_open']} ({_fmt_x(d['unmatched_open_xanax'])} Xanax)",
              reserve_line(d["reserve"]),
              f"Policies expiring: {d['expiring_24h']} in the next 24h, {d['expiring_48h']} in 24-48h",
-             backup_line(conn),
-             "Details: owner dashboard, or venv/bin/python app.py summary"]
+             backup_line(conn)]
+    waiting = testimonials_pending_count(conn)   # t340u
+    if waiting:
+        lines.append(f"Testimonials waiting for review: {waiting}")
+    lines.append("Details: owner dashboard, or venv/bin/python app.py summary")
     return "\n".join(lines)
 
 
@@ -8537,6 +8554,12 @@ CLI_USAGE = """Usage: python app.py <command>
   referral-payouts                 referral sweep + weekly payout job (queue whole-Xanax payouts; the poller runs it at Sunday 00:00 UTC; or by cron
                                    if the web process is not running; the background poller also runs it weekly)
   referral-report                  referral program metrics
+  faction-report [days]            referred customers, policies, premiums, commissions, rewards and claims by faction
+                                   (last N days; nothing = all time). Dashboard: Reports > Referrals by faction
+  testimonials [pending|approved|rejected|all]
+                                   list customer testimonials (default: waiting for review)
+  testimonial approve|reject|delete <id>
+                                   only approved testimonials are shown on the site
   reports                          list owner reports and CSV exports
   backup [folder]                  copy the database now (SQLite online backup) into DATA_DIR/backups or [folder];
                                    keeps the newest BACKUP_KEEP copies (default 14)
@@ -8655,6 +8678,316 @@ def cli_dupes():
     return 0
 
 
+
+# ---- t340u: referrals by faction (owner report + CLI) ----------------------------------------------------------------
+FACTION_UNKNOWN_LABEL = "No faction / unknown"
+FACTION_REPORT_COLUMNS = ("faction_id", "faction_name", "referred_customers", "policies", "premiums_xanax",
+                          "commissions_credited_xanax", "rewards_paid_xanax", "rewards_queued_xanax",
+                          "claims_paid", "claims_paid_xanax")
+
+
+def player_factions(conn):
+    """{player_id: (faction_id, faction_name)} from each player's newest policy that recorded a faction lookup.
+    faction_id 0 (no faction) or no lookup at all = (None, None), reported as its own group."""
+    out = {}
+    for r in conn.execute("SELECT player_id, faction_id, faction_name FROM policies WHERE faction_id IS NOT NULL ORDER BY id"):
+        fid = int(r["faction_id"] or 0)
+        out[r["player_id"]] = (fid, r["faction_name"] or f"Faction {fid}") if fid > 0 else (None, None)
+    return out
+
+
+def _in_range(col, date_from, date_to, params):
+    sql = ""
+    if date_from is not None:
+        sql += f" AND {col} >= ?"
+        params.append(int(date_from))
+    if date_to is not None:
+        sql += f" AND {col} <= ?"
+        params.append(int(date_to))
+    return sql
+
+
+def faction_referral_rows(conn, date_from=None, date_to=None):
+    facs = player_factions(conn)
+    groups = {}
+
+    def g(player_id):
+        fid, name = facs.get(player_id, (None, None))
+        row = groups.get(fid)
+        if row is None:
+            row = groups[fid] = {"faction_id": fid, "faction_name": name or FACTION_UNKNOWN_LABEL, "referred_customers": 0,
+                                 "policies": 0, "premiums_xanax": 0, "_comm": 0, "rewards_paid_xanax": 0,
+                                 "rewards_queued_xanax": 0, "claims_paid": 0, "claims_paid_xanax": 0}
+        return row
+
+    params = []
+    for r in conn.execute("SELECT referred_id FROM referrals WHERE 1 = 1" + _in_range("registered_at", date_from, date_to, params), params):
+        g(r["referred_id"])["referred_customers"] += 1
+    params = []
+    for r in conn.execute(f"""SELECT p.player_id, p.premium FROM policies p JOIN referrals rf ON rf.referred_id = p.player_id
+                              WHERE {REFERRAL_GENUINE_PAID_SQL}""" + _in_range("p.paid_at", date_from, date_to, params), params):
+        row = g(r["player_id"])
+        row["policies"] += 1
+        row["premiums_xanax"] += int(r["premium"] or 0)
+    params = []
+    for r in conn.execute("SELECT referred_id, amount_hundredths FROM referral_commissions WHERE status = 'credited'"
+                          + _in_range("created_at", date_from, date_to, params), params):
+        g(r["referred_id"])["_comm"] += int(r["amount_hundredths"] or 0)
+    params = []
+    for r in conn.execute("SELECT player_id, amount_xanax FROM referral_rewards WHERE status = 'paid'"
+                          + _in_range("paid_at", date_from, date_to, params), params):
+        g(r["player_id"])["rewards_paid_xanax"] += int(r["amount_xanax"] or 0)
+    params = []
+    for r in conn.execute("SELECT player_id, amount_xanax FROM referral_rewards WHERE status = 'queued'"
+                          + _in_range("created_at", date_from, date_to, params), params):
+        g(r["player_id"])["rewards_queued_xanax"] += int(r["amount_xanax"] or 0)
+    params = []
+    for r in conn.execute("""SELECT p.player_id, c.payout FROM claims c JOIN policies p ON p.id = c.policy_id
+                             JOIN referrals rf ON rf.referred_id = p.player_id
+                             WHERE c.status = 'paid' AND p.test_mode = 0""" + _in_range("c.paid_at", date_from, date_to, params), params):
+        row = g(r["player_id"])
+        row["claims_paid"] += 1
+        row["claims_paid_xanax"] += int(r["payout"] or 0)
+    rows = []
+    for row in groups.values():
+        row["commissions_credited_xanax"] = fmt_hundredths(row.pop("_comm"))
+        rows.append({k: row[k] for k in FACTION_REPORT_COLUMNS})
+    rows.sort(key=lambda r: (r["faction_id"] is None, -r["premiums_xanax"], -r["referred_customers"], str(r["faction_name"]).lower()))
+    return rows
+
+
+def faction_referral_totals(rows):
+    comm = sum(int(round(float(r["commissions_credited_xanax"]) * 100)) for r in rows)
+    out = {"factions": len(rows)}
+    for k in ("referred_customers", "policies", "premiums_xanax", "rewards_paid_xanax", "rewards_queued_xanax",
+              "claims_paid", "claims_paid_xanax"):
+        out[k] = sum(r[k] for r in rows)
+    out["commissions_credited_xanax"] = fmt_hundredths(comm)
+    return out
+
+
+def cli_faction_report(args):
+    """python app.py faction-report [days]   (no days = all time)"""
+    if len(args) > 1 or (args and (not args[0].isdigit() or int(args[0]) <= 0)):
+        print("Usage: python app.py faction-report [days]   (days = a whole number, e.g. 30; nothing = all time)")
+        return 1
+    now = int(time.time())
+    conn = db()
+    try:
+        flt = {"date_from": now - int(args[0]) * 86400 if args else None, "date_to": None, "limit": None}
+        report = build_report(conn, "faction_referrals", dict(parse_admin_filters({}, now=now), **flt), now)
+    finally:
+        conn.close()
+    print(("Last %s days" % args[0]) if args else "All time")
+    print(format_report_text(report), end="")
+    return 0
+
+
+# ---- t340u: customer testimonials ---------------------------------------------------------------------------------
+# A customer with a verified Public or Custom key and at least one genuine paid policy may send one short plain-text
+# testimonial at a time. Only the player id, the Torn name (from Torn, not from the form) and the show-name choice are
+# stored, never the key. Nothing is public until the owner approves it. Public text is HTML-escaped by the server.
+TESTIMONIAL_MIN_CHARS = 10
+TESTIMONIAL_MAX_CHARS = 300
+TESTIMONIAL_PUBLIC_LIMIT = 12
+TESTIMONIAL_STATUSES = ("pending", "approved", "rejected")
+TESTIMONIAL_NEEDS_KEY = "Validate your Public or Custom API Key to send a testimonial."
+TESTIMONIAL_NOT_ELIGIBLE = "Testimonials can be sent once you have bought at least one policy."
+TESTIMONIAL_PENDING = "You already have a testimonial waiting for review."
+TESTIMONIAL_THANKS = "Thank you! Your testimonial will appear after review."
+
+
+def init_testimonial_schema(conn):
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS testimonials (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            player_id   INTEGER NOT NULL,
+            player_name TEXT,
+            show_name   INTEGER NOT NULL DEFAULT 0,
+            text        TEXT NOT NULL,
+            status      TEXT NOT NULL DEFAULT 'pending',   -- pending / approved / rejected
+            created_at  INTEGER NOT NULL,
+            reviewed_at INTEGER
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_testimonial_pending ON testimonials(player_id) WHERE status = 'pending';
+        CREATE INDEX IF NOT EXISTS idx_testimonial_status ON testimonials(status, created_at);
+    """)
+
+
+def clean_testimonial_text(raw):
+    """(text, None) or (None, error). Plain text only: control characters removed, whitespace collapsed, no links."""
+    if not isinstance(raw, str):
+        return None, f"Write your testimonial ({TESTIMONIAL_MIN_CHARS}-{TESTIMONIAL_MAX_CHARS} characters)."
+    text = re.sub(r"[\x00-\x1f\x7f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]", " ", raw)
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) < TESTIMONIAL_MIN_CHARS or len(text) > TESTIMONIAL_MAX_CHARS:
+        return None, f"Write your testimonial ({TESTIMONIAL_MIN_CHARS}-{TESTIMONIAL_MAX_CHARS} characters)."
+    if re.search(r"https?://|www\.|\[url|<\s*a\s", text, re.I):
+        return None, "Links are not allowed in testimonials."
+    return text, None
+
+
+def testimonial_eligible(conn, player_id):
+    return conn.execute(f"""SELECT 1 FROM policies p WHERE p.player_id = ? AND {REFERRAL_GENUINE_PAID_SQL} LIMIT 1""",
+                        (player_id,)).fetchone() is not None
+
+
+def testimonials_pending_count(conn):
+    try:
+        return conn.execute("SELECT COUNT(*) FROM testimonials WHERE status = 'pending'").fetchone()[0]
+    except sqlite3.OperationalError:
+        return 0
+
+
+def public_testimonials(conn, limit=TESTIMONIAL_PUBLIC_LIMIT):
+    rows = conn.execute("""SELECT id, player_name, show_name, text, created_at FROM testimonials WHERE status = 'approved'
+                           ORDER BY COALESCE(reviewed_at, created_at) DESC, id DESC LIMIT ?""", (int(limit),)).fetchall()
+    return [{"id": r["id"], "text": html.escape(r["text"], quote=True),
+             "name": html.escape(r["player_name"], quote=True) if r["show_name"] and r["player_name"] else None,
+             "date": datetime.datetime.fromtimestamp(r["created_at"], datetime.timezone.utc).strftime("%Y-%m-%d")}
+            for r in rows]
+
+
+def testimonial_action(conn, tid, action, now=None):
+    """approve / reject / delete. Returns (ok, message)."""
+    now = int(now if now is not None else time.time())
+    row = conn.execute("SELECT * FROM testimonials WHERE id = ?", (tid,)).fetchone()
+    if row is None:
+        return False, f"Testimonial #{tid} not found."
+    if action == "delete":
+        conn.execute("DELETE FROM testimonials WHERE id = ?", (tid,))
+        return True, f"Testimonial #{tid} deleted."
+    status = {"approve": "approved", "reject": "rejected"}.get(action)
+    if status is None:
+        return False, "Action must be approve, reject or delete."
+    conn.execute("UPDATE testimonials SET status = ?, reviewed_at = ? WHERE id = ?", (status, now, tid))
+    return True, f"Testimonial #{tid} {status}."
+
+
+def list_testimonials(conn, status="pending", limit=200):
+    if status not in TESTIMONIAL_STATUSES + ("all",):
+        raise ValueError("status must be pending, approved, rejected or all")
+    where, params = ("", []) if status == "all" else ("WHERE status = ?", [status])
+    rows = conn.execute(f"SELECT * FROM testimonials {where} ORDER BY id DESC LIMIT ?", params + [int(limit)]).fetchall()
+    return [{"id": r["id"], "player_id": r["player_id"], "player_name": r["player_name"], "show_name": bool(r["show_name"]),
+             "text": r["text"], "status": r["status"], "created_at": r["created_at"], "reviewed_at": r["reviewed_at"]}
+            for r in rows]
+
+
+@app.get("/api/testimonials")
+def testimonials_public():
+    """Approved testimonials only (text and name HTML-escaped here). Empty list = the page hides the section."""
+    conn = db()
+    try:
+        return jsonify({"testimonials": public_testimonials(conn)})
+    finally:
+        conn.close()
+
+
+@app.post("/api/testimonials/submit")
+def testimonial_submit():
+    """Body: {api_key, text, show_name}. The key is verified with Torn and never stored or logged."""
+    data = json_body()
+    if data is None:
+        return err("Request body must be JSON.")
+    key = data.get("api_key")
+    if not isinstance(key, str) or not key.strip():
+        return err(TESTIMONIAL_NEEDS_KEY, 401)
+    try:
+        player_id, name, _odx, _faction = torn_user(key)
+    except TornError as e:
+        return err(str(e), torn_error_status(e))
+    limited = rate_limit_player("testimonial", player_id)
+    if limited:
+        return limited
+    text, problem = clean_testimonial_text(data.get("text"))
+    if problem:
+        return err(problem)
+    show = parse_bool(data.get("show_name"))
+    now = int(time.time())
+    conn = db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        if not testimonial_eligible(conn, player_id):
+            conn.rollback()
+            return err(TESTIMONIAL_NOT_ELIGIBLE, 403)
+        if conn.execute("SELECT 1 FROM testimonials WHERE player_id = ? AND status = 'pending'", (player_id,)).fetchone():
+            conn.rollback()
+            return err(TESTIMONIAL_PENDING, 409)
+        cur = conn.execute("INSERT INTO testimonials (player_id, player_name, show_name, text, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)",
+                           (player_id, str(name or "")[:60] or None, int(show), text, now))
+        conn.commit()
+    except sqlite3.IntegrityError:
+        conn.rollback()
+        return err(TESTIMONIAL_PENDING, 409)
+    finally:
+        conn.close()
+    log.info("Testimonial #%s received from player %s (waiting for review)", cur.lastrowid, player_id)
+    return jsonify({"success": True, "message": TESTIMONIAL_THANKS})
+
+
+@app.route("/api/admin/testimonials", methods=["GET", "POST"])
+def admin_testimonials():
+    problem = require_owner()
+    if problem:
+        return problem
+    status = str(request.args.get("status") or "pending").strip().lower()
+    conn = db()
+    try:
+        try:
+            items = list_testimonials(conn, status)
+        except ValueError as e:
+            return err(str(e))
+        return jsonify({"success": True, "status": status, "items": items, "pending": testimonials_pending_count(conn)})
+    finally:
+        conn.close()
+
+
+@app.post("/api/admin/testimonials/<int:tid>/<action>")
+def admin_testimonial_action(tid, action):
+    problem = require_owner()
+    if problem:
+        return problem
+    if action not in ("approve", "reject", "delete"):
+        return err("Not found", 404)
+    conn = db()
+    try:
+        with conn:
+            ok, msg = testimonial_action(conn, tid, action)
+    finally:
+        conn.close()
+    if ok:
+        log.info("Testimonial #%s: %s (dashboard)", tid, action)
+    return jsonify({"success": ok, "message": msg}), (200 if ok else 404)
+
+
+def cli_testimonials(cmd, args):
+    conn = db()
+    try:
+        if cmd == "testimonials":
+            status = args[0] if args else "pending"
+            try:
+                items = list_testimonials(conn, status)
+            except ValueError:
+                print("Usage: python app.py testimonials [pending|approved|rejected|all]")
+                return 1
+            if not items:
+                print(f"No {status if status != 'all' else ''} testimonials.".replace("  ", " "))
+            for t in items:
+                who = (t["player_name"] or "?") + f" [{t['player_id']}]" + (" (name shown)" if t["show_name"] else " (name hidden)")
+                print(f"#{t['id']}  {t['status']}  {format_tct(t['created_at'])} TCT  {who}\n    {t['text']}")
+            return 0
+        if len(args) != 2 or args[0] not in ("approve", "reject", "delete") or not args[1].isdigit():
+            print("Usage: python app.py testimonial approve|reject|delete <id>")
+            return 1
+        with conn:
+            ok, msg = testimonial_action(conn, int(args[1]), args[0])
+        print(msg)
+        return 0 if ok else 1
+    finally:
+        conn.close()
+
+
 OWNER_COMMANDS = {"summary", "stats", "price", "claims", "unmatched", "forwards", "refunds", "overdoses", "pay", "reject", "deny", "approve",
                   "refund-unmatched", "ignore-unmatched", "credit-unmatched", "refunded", "reports", "report"}
 
@@ -8715,6 +9048,10 @@ if __name__ == "__main__":
         sys.exit(cli_reserve(sys.argv[2:]))
     if len(sys.argv) >= 2 and sys.argv[1] in ("daily-status", "daily-summary"):
         sys.exit(cli_daily(sys.argv[1], sys.argv[2:]))
+    if len(sys.argv) >= 2 and sys.argv[1] == "faction-report":   # t340u
+        sys.exit(cli_faction_report(sys.argv[2:]))
+    if len(sys.argv) >= 2 and sys.argv[1] in ("testimonials", "testimonial"):   # t340u
+        sys.exit(cli_testimonials(sys.argv[1], sys.argv[2:]))
     if len(sys.argv) >= 2 and sys.argv[1] in ("referral-payouts", "referral-report"):
         sys.exit(cli_referral(sys.argv[1:]))
     if len(sys.argv) >= 2 and sys.argv[1] in OWNER_COMMANDS:

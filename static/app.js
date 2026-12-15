@@ -748,7 +748,7 @@
       currentPlayerId = parseInt(raw, 10);
       currentApiKey = null;
       keylessSession = true;
-      renderPolicyReminders([]);   // t339u: policy history (and its reminders) needs a validated key
+      renderPolicyReminders([]); updateTestimonialForm([]);   // t339u: policy history (and its reminders) needs a validated key
       hasOdx = false;
       odxMode = null;
       odxDeclared = false;
@@ -764,7 +764,7 @@
       loadSalesStatus();
       const h = document.getElementById("policy-history");
       if (h) h.innerHTML = `<p class="text-slate-400">Validate your Public or Custom API Key to load history.</p>`;
-      renderPolicyReminders([]);   // t339u
+      renderPolicyReminders([]); updateTestimonialForm([]);   // t339u
       fillClaimPolicies([]);
       loadLoyalty();
     }
@@ -818,7 +818,7 @@
     }
 
     async function loadHistory() {
-      if (!currentPlayerId || (typeof keylessSession !== "undefined" && keylessSession)) { renderPolicyReminders([]); return; }
+      if (!currentPlayerId || (typeof keylessSession !== "undefined" && keylessSession)) { renderPolicyReminders([]); updateTestimonialForm([]); return; }
       const el = document.getElementById("policy-history");
       try {
         // t198u: the server requires the validated key (POST body, never the URL) to return this player's policies.
@@ -831,6 +831,7 @@
         }
         const history = await res.json();
         renderPolicyReminders(history);   // t339u
+        updateTestimonialForm(history);   // t340u
         if (!history || history.length === 0) {
           el.innerHTML = `<p class="text-slate-400">No policies found.</p>`;
           fillClaimPolicies([]);
@@ -1280,6 +1281,7 @@
       if (stTab) stTab.className = "od-tab" + (tab === "settings" ? " od-tab-on" : "");
       if (tab === "settings" && typeof odSyncSales === "function") odSyncSales();
       if (tab === "settings" && typeof loadDaily === "function") loadDaily();   // t337u
+      if (tab === "settings" && typeof loadTestimonialsAdmin === "function") loadTestimonialsAdmin();   // t340u
       if (typeof discordAlerts !== "undefined" && discordAlerts && typeof renderDiscordAlerts === "function") renderDiscordAlerts(discordAlerts);   // t300u: both places from the shared state
       if (tab === "reports") loadReportList();
       if (tab === "uw") loadUnderwriting();
@@ -2546,6 +2548,168 @@
       // inline onclick handlers in the card need these on window
       Object.assign(window, { apiAccessPreset, apiAccessReset, apiAccessSave, apiAccessTest });
     })();
+
+
+    // ---- t340u: policy comparison (display only) -------------------------------------------------------------------
+    // Every number comes from the card catalog above (policies, costOf, getDurationHours): nothing is copied here, so the
+    // comparison can never drift from the cards or from what sendPremium() sends. The server's prices are unchanged.
+    var COMPARE_SLOTS = 3;
+    var compareChoice = Array.from({ length: COMPARE_SLOTS }, () => ({ id: "", mult: 1, prev: "" }));
+    function comparePayout(p, m, odx) {
+      if (p.tiers) {
+        const a = p.tiers.map(t => t[odx ? 1 : 0] * m);
+        return { text: `${a[0]}-${a[a.length - 1]} Xanax (by Xanax dose)`, min: a[0], max: a[a.length - 1] };
+      }
+      if (p.isFullJump) {
+        const x = (odx ? p.odxPayout : p.standardPayout) * m, e = (odx ? p.ecstasyOdxPayout : p.ecstasyPayout) * m;
+        return { text: `Xanax ${x} / Ecstasy ${e}`, min: Math.min(x, e), max: Math.max(x, e) };
+      }
+      const v = (odx ? p.odxPayout : p.standardPayout) * m;
+      return { text: `${v} Xanax`, min: v, max: v };
+    }
+    function compareSelectClass() { return "w-full bg-slate-800 border border-slate-600 rounded p-2 text-sm text-slate-100"; }
+    function renderComparePickers() {
+      const box = document.getElementById("compare-pickers");
+      if (!box || typeof policies === "undefined") return;
+      box.innerHTML = compareChoice.map((c, i) => {
+        const p = policies.find(x => x.id === c.id);
+        const opts = `<option value="">Choose a policy</option>` + policies.map(x => `<option value="${esc(x.id)}" ${x.id === c.id ? "selected" : ""}>${esc(x.name)}</option>`).join("");
+        const mults = p ? p.multipliers.map(m => `<option value="${m}" ${m === c.mult ? "selected" : ""}>${esc(coverageLabel(m))} (${costOf(p, m)} Xanax)</option>`).join("") : `<option value="">-</option>`;
+        return `
+          <div class="bg-slate-800/50 rounded p-3">
+            <label class="block text-xs text-slate-400 mb-1" for="compare-policy-${i}">Policy ${i + 1}</label>
+            <select id="compare-policy-${i}" class="${compareSelectClass()}" data-change="compareChanged">${opts}</select>
+            <label class="block text-xs text-slate-400 mt-2 mb-1" for="compare-mult-${i}">Coverage</label>
+            <select id="compare-mult-${i}" class="${compareSelectClass()}" data-change="compareChanged" ${p ? "" : "disabled"}>${mults}</select>
+          </div>`;
+      }).join("");
+      renderCompareTable();
+    }
+    function compareChanged() {
+      compareChoice.forEach((c, i) => {
+        const ps = document.getElementById("compare-policy-" + i), ms = document.getElementById("compare-mult-" + i);
+        const id = ps ? ps.value : "";
+        const p = policies.find(x => x.id === id);
+        const m = ms ? Number(ms.value) : NaN;
+        c.id = p ? p.id : "";
+        c.mult = p ? (id === c.prev && p.multipliers.includes(m) ? m : lowestTier(p)) : 1;
+        c.prev = c.id;
+      });
+      renderComparePickers();
+    }
+    function compareColumns() {
+      return compareChoice.map(c => ({ p: policies.find(x => x.id === c.id), m: c.mult })).filter(x => x.p && x.p.multipliers.includes(x.m));
+    }
+    function renderCompareTable() {
+      const box = document.getElementById("compare-table");
+      if (!box) return;
+      const cols = compareColumns();
+      if (cols.length < 2) { box.innerHTML = `<p class="text-sm text-slate-400">Pick at least 2 policies to compare.</p>`; return; }
+      const facts = cols.map(({ p, m }) => {
+        const cost = costOf(p, m), std = comparePayout(p, m, false), odx = comparePayout(p, m, true);
+        const dose = p.maxDoses || p.doseCap;
+        const days = getDurationHours(p) / 24;
+        const toCover = Math.ceil(cost / std.min);
+        return [
+          `${cost} Xanax`, coverageLabel(m), p.duration, String(p.maxClaims), dose ? `${dose} doses` : "-",
+          std.text, odx.text, `${(cost / days).toFixed(2)} Xanax`, `${std.max * p.maxClaims} Xanax`,
+          `${toCover} claim${toCover === 1 ? "" : "s"}${toCover > p.maxClaims ? " (more than the claims allowed)" : ""}`
+        ];
+      });
+      const labels = ["Premium", "Coverage", "Duration", "Claims allowed", "Dose limit", "Standard payout per claim",
+        "ODX payout per claim", "Premium per day", "Most it can pay out (Standard)", "Claims needed to cover the premium (Standard)"];
+      const head = cols.map(({ p }) => `<th class="pb-2 pr-3 text-left text-white">${esc(p.name)}</th>`).join("");
+      const body = labels.map((l, r) => `<tr class="border-b border-slate-700"><th class="py-2 pr-3 text-left font-normal text-slate-400">${l}</th>${facts.map(f => `<td class="py-2 pr-3">${esc(f[r])}</td>`).join("")}</tr>`).join("");
+      box.innerHTML = `<table class="w-full text-sm text-slate-200" data-compare-cols="${cols.length}"><thead><tr class="border-b border-slate-600"><th class="pb-2 pr-3"></th>${head}</tr></thead><tbody>${body}</tbody></table>`;
+    }
+
+    // ---- t340u: customer testimonials ----------------------------------------------------------------------------
+    // Public list: approved testimonials only. Text and name are HTML-escaped by the server (/api/testimonials), so
+    // they are inserted as-is. The section stays hidden when there are none.
+    async function loadTestimonials() {
+      const sec = document.getElementById("testimonials"), list = document.getElementById("testimonials-list");
+      if (!sec || !list) return;
+      let items = [];
+      try {
+        const res = await fetch(`${API_BASE}/api/testimonials`);
+        const d = await res.json();
+        items = res.ok && d && Array.isArray(d.testimonials) ? d.testimonials : [];
+      } catch (e) { items = []; }
+      if (!items.length) { list.innerHTML = ""; sec.classList.add("hidden"); return; }
+      list.innerHTML = items.map(t => `
+        <figure class="bg-slate-800/50 rounded p-3" data-testimonial="${Number(t.id)}">
+          <blockquote class="text-slate-200">&ldquo;${t.text}&rdquo;</blockquote>
+          <figcaption class="text-xs text-slate-400 mt-2">&mdash; ${t.name || "Verified customer"}, ${esc(t.date)}</figcaption>
+        </figure>`).join("");
+      sec.classList.remove("hidden");
+    }
+    // The form shows for a validated Public or Custom key with at least one paid policy (the server checks both again).
+    function updateTestimonialForm(history) {
+      const wrap = document.getElementById("testimonial-form-wrap");
+      if (!wrap) return;
+      const keyed = !!currentApiKey && !(typeof keylessSession !== "undefined" && keylessSession);
+      const paid = (Array.isArray(history) ? history : []).some(p => p && p.paid_at && ["active", "expired", "replaced", "claimed"].includes(p.status));
+      wrap.classList.toggle("hidden", !(keyed && paid));
+    }
+    var testimonialBusy = false;
+    async function submitTestimonial() {
+      const out = document.getElementById("testimonial-result");
+      const txt = document.getElementById("testimonial-text"), show = document.getElementById("testimonial-show-name");
+      const say = (msg, ok) => { if (out) { out.textContent = msg; out.className = "text-sm mt-2 " + (ok ? "text-green-400" : "text-amber-300"); } };
+      if (!currentApiKey || (typeof keylessSession !== "undefined" && keylessSession)) { say("Validate your Public or Custom API Key to send a testimonial.", false); return; }
+      if (testimonialBusy) return;
+      testimonialBusy = true;
+      say("Sending...", true);
+      try {
+        const res = await fetch(`${API_BASE}/api/testimonials/submit`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ api_key: currentApiKey, text: txt ? txt.value : "", show_name: !!(show && show.checked) })
+        });
+        const d = await res.json().catch(() => ({}));
+        if (res.ok && d.success) {
+          say(d.message || "Thank you! Your testimonial will appear after review.", true);
+          if (txt) txt.value = "";
+          if (show) show.checked = false;
+        } else {
+          say(d.error || "Could not send your testimonial. Please try again.", false);
+        }
+      } catch (e) {
+        say("Could not send your testimonial. Please try again.", false);
+      } finally { testimonialBusy = false; }
+    }
+    // Owner dashboard (Settings tab): review queue.
+    async function loadTestimonialsAdmin() {
+      const list = document.getElementById("od-testimonial-list");
+      if (!adminToken || !list) return;
+      const f = (document.getElementById("od-testimonial-filter") || {}).value || "pending";
+      try {
+        const res = await fetch(`${API_BASE}/api/admin/testimonials?status=${encodeURIComponent(f)}`, { headers: odOwnerHeaders() });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) { list.innerHTML = `<p class="od-help">${esc(d.error || ("HTTP " + res.status))}</p>`; return; }
+        const items = Array.isArray(d.items) ? d.items : [];
+        if (!items.length) { list.innerHTML = `<p class="od-help">No testimonials here.</p>`; return; }
+        const btn = (id, action, label, cls) => `<button type="button" class="od-btn ${cls} od-btn-xs" data-click="testimonialAction" data-args='[${Number(id)}, "${action}"]'>${label}</button>`;
+        const rows = items.map(t => `<tr>
+            <td>#${Number(t.id)}</td><td>${esc(t.player_name || "?")} [${Number(t.player_id)}]</td><td>${t.show_name ? "Name shown" : "Verified customer"}</td>
+            <td>${esc(t.text)}</td><td>${esc(t.status)}</td><td>${fmtTime(t.created_at)}</td>
+            <td class="whitespace-nowrap">${t.status !== "approved" ? btn(t.id, "approve", "Approve", "od-btn-ok") : ""} ${t.status !== "rejected" ? btn(t.id, "reject", "Reject", "od-btn-muted") : ""} ${btn(t.id, "delete", "Delete", "od-btn-danger")}</td>
+          </tr>`).join("");
+        list.innerHTML = `<table class="od-table"><thead><tr><th>ID</th><th>Player</th><th>On the site</th><th>Testimonial</th><th>Status</th><th>Sent</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table>`;
+      } catch (e) { list.innerHTML = `<p class="od-help">Could not load testimonials.</p>`; }
+    }
+    async function testimonialAction(id, action) {
+      if (action === "delete" && !confirm(`Delete testimonial #${id}? This cannot be undone.`)) return;
+      const out = document.getElementById("od-testimonial-result");
+      try {
+        const res = await fetch(`${API_BASE}/api/admin/testimonials/${Number(id)}/${encodeURIComponent(action)}`, { method: "POST", headers: odOwnerHeaders(), body: "{}" });
+        const d = await res.json().catch(() => ({}));
+        if (out) out.textContent = d.message || d.error || ("HTTP " + res.status);
+      } catch (e) { if (out) out.textContent = "Could not reach the server."; }
+      loadTestimonialsAdmin();
+      loadTestimonials();
+    }
+    renderComparePickers();   // t340u: after the declarations above (the catalog and COVERAGE_LABELS load earlier)
+    loadTestimonials();
 
     // ---- t327u: strict Content-Security-Policy support ----------------------------------------------------------------
     // The page has no inline scripts or inline event handlers. Buttons, forms and checkboxes name a global function in
