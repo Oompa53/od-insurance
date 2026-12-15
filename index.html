@@ -250,6 +250,8 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
     .od-privacy-ico { flex: 0 0 auto; width: 1.35rem; height: 1.35rem; margin-top: 0.1rem; color: #38bdf8; }
     .od-privacy-text { flex: 1 1 auto; min-width: 0; }
     .od-privacy-text p { margin: 0; }
+    .od-privacy-title { font-weight: 700; color: #e2e8f0; margin-bottom: 0.25rem !important; }   /* t321u */
+    .od-privacy-text p + p { margin-top: 0.25rem; }
     .od-privacy-tag { margin-top: 0.4rem !important; color: #cbd5e1; letter-spacing: 0.01em; }
     .od-keyrow { box-sizing: border-box; width: 100%; max-width: 44rem; margin-left: auto; margin-right: auto;
       padding: 0.75rem 1rem 0.9rem; border: 1px solid #334155; border-top: 1px solid rgba(56, 189, 248, 0.18); border-left: 3px solid #38bdf8;
@@ -752,7 +754,10 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
   <div id="privacy-note-claimbot" class="od-privacy">
     <svg class="od-privacy-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3l7 3v5c0 4.6-3 8.3-7 10-4-1.7-7-5.4-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>
     <div class="od-privacy-text">
-    <p>A Custom API Key (Basic, Profile, Perks) is only needed for the Overdose X perk bonus. A Public API Key is needed for the referral program. Otherwise, you can use a Public API Key or just your player ID. TCP&amp;C only requests the API permissions necessary to administer your insurance coverage.  No other data is used or accessible through your key.  Your API key is not saved from session to session.</p>
+    <!-- t321u: privacy statement replaced with the owner's text -->
+    <p class="od-privacy-title">Your Privacy Matters</p>
+    <p>No API key is required to purchase standard insurance coverage. Optional API access enables automatic claim detection, referral benefits and Overdose X verification, depending on the permissions provided.</p>
+    <p>TCP&amp;C uses API information solely for administering your insurance coverage and associated customer benefits.</p>
     <p class="od-privacy-tag italic">Your training. Your finances. Your business.</p>
     </div>
   </div>
@@ -3308,7 +3313,10 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     privacyDiv.innerHTML = `<div id="privacy-note" class="od-privacy od-privacy-header">
         <svg class="od-privacy-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3l7 3v5c0 4.6-3 8.3-7 10-4-1.7-7-5.4-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>
         <div class="od-privacy-text">
-        <p>A Custom API Key (Basic, Profile, Perks) is only needed for the Overdose X perk bonus. A Public API Key is needed for the referral program. Otherwise, you can use a Public API Key or just your player ID. TCP&amp;C only requests the API permissions necessary to administer your insurance coverage.  No other data is used or accessible through your key.  Your API key is not saved from session to session.</p>
+        <!-- t321u: privacy statement replaced with the owner's text -->
+        <p class="od-privacy-title">Your Privacy Matters</p>
+        <p>No API key is required to purchase standard insurance coverage. Optional API access enables automatic claim detection, referral benefits and Overdose X verification, depending on the permissions provided.</p>
+        <p>TCP&amp;C uses API information solely for administering your insurance coverage and associated customer benefits.</p>
         <p class="od-privacy-tag italic">Your training. Your finances. Your business.</p>
         </div>
       </div>`;

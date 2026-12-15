@@ -1642,7 +1642,7 @@ def owner_key_diagnostic():
 
 TORN_KEY_HINTS = {   # t319u
     2: "wrong or deleted key — re-paste it or create a new one",
-    16: "access level too low — the owner key needs Minimal access",
+    16: "access level too low — the owner key needs Limited Access (the payment/OD checks read your events)",   # t323u: events needs Limited; Minimal is only enough to log in
     10: "the key's owner is in federal jail",
     13: "the key's owner is inactive",
     18: "the key is paused — unpause it in Torn API settings or create a new one",
