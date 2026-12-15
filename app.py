@@ -2824,6 +2824,10 @@ def poller_loop():
             poll_once()
         except Exception:  # keep the thread alive
             log.exception("Payment poller error")
+        try:
+            daily_tick()   # t337u: reserve reading/alert, daily backup, daily summary (only in the poller process)
+        except Exception:
+            log.exception("Daily jobs error")
         time.sleep(POLL_INTERVAL)
 
 
@@ -7202,7 +7206,8 @@ def _notify_clean(text, limit=120):
     return text if len(text) <= limit else text[:limit - 1] + "…"
 
 
-NOTIFY_KINDS = ("policy", "claim", "forward", "unmatched", "refund", "poller", "sales", "referral")   # t293u, t303u
+NOTIFY_KINDS = ("policy", "claim", "forward", "unmatched", "refund", "poller", "sales", "referral",   # t293u, t303u
+                "backup", "reserve", "summary")   # t337u: daily backup failures, reserve threshold, daily summary
 
 
 def notify_disabled_kinds():
@@ -7577,6 +7582,687 @@ def cli_notify(cmd):
     return 0 if ok else 1
 
 
+# ----------------------------------------------------------------------------- daily jobs (t337u, batch A)
+# Daily automatic backup, reserve threshold warnings and the daily Discord business summary. They run from the
+# background poller loop (poller_loop -> daily_tick), so only the one process that holds the poller file lock runs
+# them; each daily job also claims its day in the settings table inside BEGIN IMMEDIATE, so even a second process
+# could not run the same job twice in one day. Tests and CLI commands never start the loop.
+DAILY_SETTINGS = {
+    # key: (kind, default, label)
+    "reserve_threshold": ("int", "1000", "Reserve warning threshold (Xanax in inventory)"),
+    "reserve_alerts_enabled": ("bool", "1", "Discord alert when the reserve falls below the threshold"),
+    "reserve_source": ("choice", "auto", "Where the reserve figure comes from: auto, inventory, manual, ledger"),
+    "reserve_manual_count": ("count", "", "Xanax count you entered by hand (adjusted by the app's records since)"),
+    "backup_auto_enabled": ("bool", "1", "Automatic daily database backup"),
+    "backup_time": ("time", "03:30", "Daily backup time (TCT = UTC, HH:MM)"),
+    "summary_enabled": ("bool", "1", "Daily Discord business summary"),
+    "summary_time": ("time", "00:05", "Daily summary time (TCT = UTC, HH:MM)"),
+}
+RESERVE_SOURCES = ("auto", "inventory", "manual", "ledger")
+RESERVE_INVENTORY_REFRESH = 900       # Torn caches /user/inventory for 15 minutes per category
+RESERVE_INVENTORY_MAX_AGE = 2 * 3600  # an inventory reading older than this is not used
+RESERVE_REMINDER_EVERY = 86400        # while below the threshold: at most one reminder a day
+BACKUP_RETRY_AFTER = 3600             # a failed automatic backup is retried after an hour
+_daily_lock = threading.Lock()
+_daily_hits = []                      # dashboard "run now" buttons: shared limit
+DAILY_NOW_LIMIT = (3, 60)
+
+
+def _set_setting(conn, key, value):
+    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, None if value is None else str(value)))
+
+
+def daily_setting(conn, key):
+    """Typed value of a DAILY_SETTINGS key (default when missing or unreadable)."""
+    kind, default, _ = DAILY_SETTINGS[key]
+    raw = get_setting(conn, key, default)
+    raw = default if raw is None else str(raw).strip()
+    if kind == "bool":
+        return raw != "0"
+    if kind == "int":
+        v = to_int(raw)
+        return v if v is not None and v >= 0 else int(default)
+    if kind == "count":
+        v = to_int(raw)
+        return v if v is not None and v >= 0 else None
+    if kind == "time":
+        return raw if _parse_hhmm(raw) is not None else default
+    if kind == "choice":
+        return raw if raw in RESERVE_SOURCES else default
+    return raw
+
+
+def _parse_hhmm(text):
+    m = re.match(r"^\s*(\d{1,2}):(\d{2})\s*$", str(text or ""))
+    if not m:
+        return None
+    h, mi = int(m.group(1)), int(m.group(2))
+    return h * 60 + mi if 0 <= h <= 23 and 0 <= mi <= 59 else None
+
+
+def set_daily_setting(conn, key, raw, now=None):
+    """Validate and store one daily-jobs setting. Returns (ok, stored value or error message)."""
+    if key not in DAILY_SETTINGS:
+        return False, "Unknown setting. Settings: " + ", ".join(DAILY_SETTINGS)
+    kind = DAILY_SETTINGS[key][0]
+    now = int(now or time.time())
+    if kind == "bool":
+        if isinstance(raw, bool):
+            val = "1" if raw else "0"
+        elif str(raw).strip().lower() in ("1", "on", "true", "yes"):
+            val = "1"
+        elif str(raw).strip().lower() in ("0", "off", "false", "no"):
+            val = "0"
+        else:
+            return False, f"{key} must be on or off."
+    elif kind == "int":
+        v = None if isinstance(raw, bool) else to_int(raw)
+        if v is None or v < 0 or v > 10_000_000:
+            return False, f"{key} must be a whole number of Xanax (0 or more)."
+        val = str(v)
+    elif kind == "count":
+        if raw is None or str(raw).strip().lower() in ("", "clear", "none", "off"):
+            _set_setting(conn, key, "")
+            _set_setting(conn, "reserve_manual_at", "")
+            _set_setting(conn, "reserve_manual_ledger", "")
+            return True, None
+        v = None if isinstance(raw, bool) else to_int(raw)
+        if v is None or v < 0 or v > 10_000_000:
+            return False, f"{key} must be a whole number of Xanax (0 or more), or 'clear'."
+        val = str(v)
+        _set_setting(conn, "reserve_manual_at", now)
+        _set_setting(conn, "reserve_manual_ledger", reserve_ledger(conn)["xanax"])
+    elif kind == "time":
+        mins = _parse_hhmm(raw)
+        if mins is None:
+            return False, f"{key} must be a time HH:MM (00:00 to 23:59, TCT/UTC)."
+        val = f"{mins // 60:02d}:{mins % 60:02d}"
+    else:
+        val = str(raw or "").strip().lower()
+        if val not in RESERVE_SOURCES:
+            return False, f"{key} must be one of: " + ", ".join(RESERVE_SOURCES) + "."
+    _set_setting(conn, key, val)
+    return True, daily_setting(conn, key)
+
+
+def _utc_day(ts):
+    return datetime.datetime.fromtimestamp(int(ts), datetime.timezone.utc).strftime("%Y-%m-%d")
+
+
+def _minute_of_day(ts):
+    d = datetime.datetime.fromtimestamp(int(ts), datetime.timezone.utc)
+    return d.hour * 60 + d.minute
+
+
+def _daily_due(now, hhmm, last_day):
+    """True once today's scheduled time (TCT/UTC) has passed and the job has not run today."""
+    return last_day != _utc_day(now) and _minute_of_day(now) >= (_parse_hhmm(hhmm) or 0)
+
+
+def _claim_daily(conn, key, now):
+    """Atomically mark job 'key' as done for today. True only for the one caller that claims it."""
+    today = _utc_day(now)
+    started = not conn.in_transaction
+    if started:
+        conn.execute("BEGIN IMMEDIATE")
+    try:
+        if get_setting(conn, key) == today:
+            if started:
+                conn.execute("ROLLBACK")
+            return False
+        _set_setting(conn, key, today)
+        if started:
+            conn.execute("COMMIT")
+        return True
+    except Exception:
+        if started and conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
+
+
+# ---- reserve ------------------------------------------------------------------------------------------------------
+def reserve_ledger(conn):
+    """The app's own Xanax ledger: received (premiums + uncredited Xanax payments) minus claims paid, refunds and referral
+    rewards paid. It does not know the owner's starting stock or other uses, so it is an estimate, not the inventory."""
+    s = summary(conn, int(time.time()))
+    try:
+        rewards = conn.execute("SELECT COALESCE(SUM(amount_xanax), 0) FROM referral_rewards WHERE status = 'paid'").fetchone()[0]
+    except sqlite3.Error:
+        rewards = 0
+    received, paid, refunded = int(s["xanax_received"] or 0), int(s["xanax_paid_out"] or 0), int(s["xanax_refunded"] or 0)
+    return {"xanax": received - paid - refunded - int(rewards or 0), "received": received, "paid_out": paid,
+            "refunded": refunded, "referral_rewards_paid": int(rewards or 0)}
+
+
+def _parse_inventory_xanax(data):
+    """Xanax (item 206) the key's owner holds, from a v2 /user/inventory response. Faction-owned (loaned) items are not
+    counted. Returns (count, number of items in the page)."""
+    inv = data.get("inventory") if isinstance(data, dict) else None
+    items = inv.get("items") if isinstance(inv, dict) else inv
+    if not isinstance(items, list):
+        raise TornError("Unexpected inventory response from the Torn API.")
+    total = 0
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        if to_int(it.get("id")) == XANAX_ITEM_ID and not it.get("faction_owned"):
+            total += max(0, to_int(it.get("amount")) or 0)
+    return total, len(items)
+
+
+def fetch_owner_xanax_inventory():
+    """Read the owner's Xanax count with the owner key: Torn API v2 GET /user/inventory?cat=Drug (documented as
+    'Requires minimal access key', cached by Torn for 15 minutes). Raises TornError (never containing the key)."""
+    key = load_owner_key()
+    if not key:
+        raise TornError("No owner key configured (TORN_OWNER_KEY or owner_key.txt).")
+    total, offset = 0, 0
+    for _ in range(8):
+        data = torn_request(f"{TORN_V2}/user/inventory", {"cat": "Drug", "limit": 250, "offset": offset}, key,
+                            owner_budget=True, budget_timeout=5)
+        n, count = _parse_inventory_xanax(data)
+        total += n
+        if count < 250:
+            break
+        offset += 250
+    return total
+
+
+def refresh_reserve_inventory(conn, now=None, force=False):
+    """Read the owner's Xanax inventory from Torn at most every 15 minutes (force: now). Stores the result or the safe
+    error text in settings. Returns True if a reading was stored."""
+    now = int(now or time.time())
+    last_try = to_int(get_setting(conn, "reserve_inventory_tried_at", "0")) or 0
+    if not force and now - last_try < RESERVE_INVENTORY_REFRESH:
+        return False
+    with conn:
+        _set_setting(conn, "reserve_inventory_tried_at", now)
+    try:
+        count = fetch_owner_xanax_inventory()
+    except Exception as e:   # TornError texts never include the key
+        msg = str(e) if isinstance(e, TornError) else f"{type(e).__name__}"
+        hint = torn_key_hint(e) if isinstance(e, TornError) else None
+        with conn:
+            _set_setting(conn, "reserve_inventory_error", (msg + (f" ({hint})" if hint else ""))[:300])
+            _set_setting(conn, "reserve_inventory_error_at", now)
+        log.info("Reserve: Torn inventory not read: %s", msg)
+        return False
+    with conn:
+        _set_setting(conn, "reserve_inventory", count)
+        _set_setting(conn, "reserve_inventory_at", now)
+        _set_setting(conn, "reserve_inventory_error", "")
+    return True
+
+
+def reserve_status(conn, now=None):
+    """Current reserve vs the threshold, and where the figure comes from.
+    auto = Torn inventory (fresh reading) -> manual count adjusted by the ledger since it was entered -> ledger only."""
+    now = int(now or time.time())
+    thr = daily_setting(conn, "reserve_threshold")
+    pref = daily_setting(conn, "reserve_source")
+    ledger = reserve_ledger(conn)
+    inv = to_int(get_setting(conn, "reserve_inventory", ""))
+    inv_at = to_int(get_setting(conn, "reserve_inventory_at", "")) or None
+    inv_err = get_setting(conn, "reserve_inventory_error", "") or None
+    inv_err_at = to_int(get_setting(conn, "reserve_inventory_error_at", "")) or None
+    inv_fresh = inv is not None and inv_at is not None and now - inv_at <= RESERVE_INVENTORY_MAX_AGE
+    manual = daily_setting(conn, "reserve_manual_count")
+    manual_at = to_int(get_setting(conn, "reserve_manual_at", "")) or None
+    manual_ledger = to_int(get_setting(conn, "reserve_manual_ledger", ""))
+    manual_est = None
+    if manual is not None:
+        manual_est = manual + ((ledger["xanax"] - manual_ledger) if manual_ledger is not None else 0)
+    source = None
+    if pref in ("auto", "inventory") and inv_fresh:
+        source = "inventory"
+    elif pref == "auto" and manual_est is not None:
+        source = "manual"
+    elif pref == "manual" and manual_est is not None:
+        source = "manual"
+    elif pref in ("auto", "ledger"):
+        source = "ledger"
+    value = {"inventory": inv, "manual": manual_est, "ledger": ledger["xanax"]}.get(source)
+    as_of = {"inventory": inv_at, "manual": now, "ledger": now}.get(source)
+    labels = {"inventory": "Torn inventory (owner key)", "manual": "your manual count, adjusted by the app's records since",
+              "ledger": "estimate from the app's records (received minus paid out)"}
+    below = None if value is None else value < thr
+    return {"xanax": value, "threshold": thr, "below": below, "gap": None if value is None else value - thr,
+            "source": source, "source_label": labels.get(source, "not available"), "as_of": as_of, "preference": pref,
+            "alerts_enabled": daily_setting(conn, "reserve_alerts_enabled"),
+            "alert_state": get_setting(conn, "reserve_alert_state", "ok") or "ok",
+            "inventory": {"xanax": inv, "read_at": inv_at, "fresh": inv_fresh, "error": inv_err, "error_at": inv_err_at},
+            "manual": {"count": manual, "entered_at": manual_at, "estimate": manual_est},
+            "ledger": ledger}
+
+
+def _fmt_x(n):
+    return f"{int(n):,}" if n is not None else "?"
+
+
+def reserve_line(st):
+    if st["xanax"] is None:
+        return f"Reserve: unknown (no reading; threshold {_fmt_x(st['threshold'])} Xanax)"
+    verdict = "BELOW threshold by " + _fmt_x(-st["gap"]) if st["below"] else "OK"
+    return (f"Reserve: {_fmt_x(st['xanax'])} Xanax ({st['source_label']}) vs threshold {_fmt_x(st['threshold'])}: {verdict}")
+
+
+def reserve_check_alert(conn, now=None):
+    """Alert once when the reserve crosses below the threshold, remind at most once a day while it stays below, and
+    re-arm (one 'recovered' line) when it is back at or above the threshold. Returns the alert sent ('below',
+    'reminder', 'recovered') or None. The state moves even when Discord is off, so nothing piles up."""
+    now = int(now or time.time())
+    st = reserve_status(conn, now)
+    if st["xanax"] is None:
+        return None
+    state = st["alert_state"]
+    last = to_int(get_setting(conn, "reserve_alert_at", "0")) or 0
+    sent = None
+    if st["below"]:
+        if state != "below":
+            sent = "below"
+        elif now - last >= RESERVE_REMINDER_EVERY:
+            sent = "reminder"
+        if sent:
+            with conn:
+                _set_setting(conn, "reserve_alert_state", "below")
+                _set_setting(conn, "reserve_alert_at", now)
+            if st["alerts_enabled"]:
+                head = "Reserve LOW" if sent == "below" else "Reminder: reserve still LOW"
+                tip = (" The Torn inventory could not be read, so this is an estimate: set your real count with"
+                       " venv/bin/python app.py setting reserve_manual_count <Xanax>.") if st["source"] == "ledger" else ""
+                _notify_now("reserve", f"{head}: {_fmt_x(st['xanax'])} Xanax, below the {_fmt_x(st['threshold'])} Xanax threshold "
+                                       f"(source: {st['source_label']}).{tip}\nCheck: venv/bin/python app.py reserve")
+    elif state == "below":
+        sent = "recovered"
+        with conn:
+            _set_setting(conn, "reserve_alert_state", "ok")
+            _set_setting(conn, "reserve_alert_at", now)
+        if st["alerts_enabled"]:
+            _notify_now("reserve", f"Reserve recovered: {_fmt_x(st['xanax'])} Xanax, at or above the {_fmt_x(st['threshold'])} "
+                                   f"Xanax threshold (source: {st['source_label']}).")
+    return sent
+
+
+# ---- backups ------------------------------------------------------------------------------------------------------
+def record_backup_result(conn, now, path=None, error=None, auto=False):
+    with conn:
+        if error is None:
+            _set_setting(conn, "backup_last_ok_at", now)
+            _set_setting(conn, "backup_last_ok_day", _utc_day(now))
+            _set_setting(conn, "backup_last_file", os.path.basename(path or ""))
+            try:
+                _set_setting(conn, "backup_last_size", os.path.getsize(path))
+            except (OSError, TypeError):
+                pass
+            _set_setting(conn, "backup_last_status", "ok")
+            _set_setting(conn, "backup_last_error", "")
+        else:
+            _set_setting(conn, "backup_last_status", "failed")
+            _set_setting(conn, "backup_last_error", str(error)[:300])
+            _set_setting(conn, "backup_last_failed_at", now)
+        _set_setting(conn, "backup_last_how", "automatic" if auto else "manual")
+
+
+def backup_state(conn):
+    g = lambda k: get_setting(conn, k, "") or None
+    return {"enabled": daily_setting(conn, "backup_auto_enabled"), "time": daily_setting(conn, "backup_time"),
+            "keep": _backup_keep(), "folder": os.path.join(DATA_DIR, "backups"),
+            "last_status": g("backup_last_status"), "last_ok_at": to_int(g("backup_last_ok_at")),
+            "last_file": g("backup_last_file"), "last_size": to_int(g("backup_last_size")),
+            "last_error": g("backup_last_error"), "last_failed_at": to_int(g("backup_last_failed_at")),
+            "last_how": g("backup_last_how")}
+
+
+def _backup_keep():
+    try:
+        return max(1, int(os.environ.get("BACKUP_KEEP", BACKUP_KEEP_DEFAULT)))
+    except ValueError:
+        return BACKUP_KEEP_DEFAULT
+
+
+def backup_line(conn):
+    b = backup_state(conn)
+    if b["last_status"] == "failed":
+        return f"Last backup: FAILED {format_tct(b['last_failed_at'])} TCT ({_notify_clean(b['last_error'], 120)})"
+    if b["last_ok_at"]:
+        size = f", {b['last_size'] / 1048576:.1f} MB" if b["last_size"] else ""
+        return f"Last backup: ok {format_tct(b['last_ok_at'])} TCT ({b['last_how'] or 'manual'}{size})" + ("" if b["enabled"] else "; automatic backups are OFF")
+    return "Last backup: none yet" + ("" if b["enabled"] else " (automatic backups are OFF)")
+
+
+def run_backup(conn, now=None, auto=False):
+    """One backup into DATA_DIR/backups with the result recorded. Returns (ok, path or error text)."""
+    now = int(now or time.time())
+    try:
+        path, removed = backup_database(None)
+    except Exception as e:
+        record_backup_result(conn, now, error=f"{type(e).__name__}: {e}", auto=auto)
+        return False, f"{type(e).__name__}: {e}"
+    record_backup_result(conn, now, path=path, auto=auto)
+    return True, path
+
+
+def daily_backup_tick(conn, now):
+    """The automatic daily backup: once a day after backup_time (TCT), skipped if a backup into DATA_DIR/backups already
+    succeeded today; a failure is retried after an hour and alerted once a day."""
+    if not daily_setting(conn, "backup_auto_enabled"):
+        return None
+    today = _utc_day(now)
+    if get_setting(conn, "backup_last_ok_day") == today:
+        return None
+    if not _daily_due(now, daily_setting(conn, "backup_time"), get_setting(conn, "backup_auto_day")):
+        return None
+    if now < (to_int(get_setting(conn, "backup_retry_after", "0")) or 0):
+        return None
+    if not _claim_daily(conn, "backup_auto_day", now):
+        return None
+    ok, detail = run_backup(conn, now, auto=True)
+    if ok:
+        log.info("Daily backup written: %s", os.path.basename(detail))
+        return "ok"
+    log.warning("Daily backup failed: %s", detail)
+    with conn:
+        _set_setting(conn, "backup_auto_day", "")            # retry later today
+        _set_setting(conn, "backup_retry_after", now + BACKUP_RETRY_AFTER)
+    if get_setting(conn, "backup_fail_alert_day") != today:
+        with conn:
+            _set_setting(conn, "backup_fail_alert_day", today)
+        _notify_now("backup", f"Daily database backup FAILED: {_notify_clean(detail, 300)}\n"
+                              "It is retried in an hour. Check: venv/bin/python app.py backup")
+    return "failed"
+
+
+# ---- daily summary ------------------------------------------------------------------------------------------------
+def daily_summary_data(conn, now=None):
+    now = int(now or time.time())
+    since = now - 86400
+    one = lambda sql, *a: conn.execute(sql, a).fetchone()
+    s = summary(conn, now)
+    sold = one("""SELECT COUNT(*), COALESCE(SUM(premium), 0) FROM policies WHERE paid_at IS NOT NULL AND test_mode = 0
+                  AND paid_at > ? AND paid_at <= ?""", since, now)
+    filed = one("""SELECT COUNT(*) FROM claims c JOIN policies p ON p.id = c.policy_id WHERE p.test_mode = 0
+                   AND c.created_at > ? AND c.created_at <= ?""", since, now)[0]
+    paid = one("""SELECT COUNT(*), COALESCE(SUM(c.payout), 0) FROM claims c JOIN policies p ON p.id = c.policy_id
+                  WHERE p.test_mode = 0 AND c.status = 'paid' AND c.paid_at > ? AND c.paid_at <= ?""", since, now)
+    denied = one("""SELECT COUNT(*) FROM claims c JOIN policies p ON p.id = c.policy_id WHERE p.test_mode = 0
+                    AND c.status = 'rejected' AND c.reviewed_at > ? AND c.reviewed_at <= ?""", since, now)[0]
+    exp = lambda a, b: one("""SELECT COUNT(*) FROM policies WHERE status = 'active' AND test_mode = 0 AND paid_at IS NOT NULL
+                              AND end_time > ? AND end_time <= ?""", a, b)[0]
+    return {"generated_at": now, "window_start": since,
+            "sold_count": sold[0], "sold_premiums_xanax": sold[1], "active_policies": s["active_policies"],
+            "claims_filed": filed, "claims_paid": paid[0], "xanax_paid_out": paid[1], "claims_denied": denied,
+            "claims_to_pay": s["claims_to_pay"], "claims_to_pay_xanax": s["claims_to_pay_xanax"],
+            "claims_needing_review": s["claims_needing_review"],
+            "unmatched_open": s["unmatched_open"], "unmatched_open_xanax": s["unmatched_open_xanax"],
+            "expiring_24h": exp(now, now + 86400), "expiring_48h": exp(now + 86400, now + 172800),
+            "reserve": reserve_status(conn, now), "backup": backup_state(conn)}
+
+
+def daily_summary_text(conn, now=None):
+    d = daily_summary_data(conn, now)
+    when = format_tct(d["generated_at"])
+    lines = [f"OD Insurance daily summary - {when} TCT (last 24 hours)",
+             f"New policies sold: {d['sold_count']} ({_fmt_x(d['sold_premiums_xanax'])} Xanax in premiums)",
+             f"Active policies: {d['active_policies']}",
+             f"Claims: {d['claims_filed']} filed, {d['claims_paid']} paid ({_fmt_x(d['xanax_paid_out'])} Xanax paid out), "
+             f"{d['claims_denied']} denied",
+             f"Open claims: {d['claims_to_pay']} to pay ({_fmt_x(d['claims_to_pay_xanax'])} Xanax), "
+             f"{d['claims_needing_review']} need review",
+             f"Unmatched payments open: {d['unmatched_open']} ({_fmt_x(d['unmatched_open_xanax'])} Xanax)",
+             reserve_line(d["reserve"]),
+             f"Policies expiring: {d['expiring_24h']} in the next 24h, {d['expiring_48h']} in 24-48h",
+             backup_line(conn),
+             "Details: owner dashboard, or venv/bin/python app.py summary"]
+    return "\n".join(lines)
+
+
+def send_daily_summary(conn, now=None):
+    """Send the summary now (synchronously). Respects the Discord master switch and NOTIFY_DISABLE=summary.
+    Returns (ok, result code, message)."""
+    url, source = discord_webhook()
+    if not url:
+        return False, "not_configured", ("Not sent: the Discord webhook set on this server is not a Discord webhook URL."
+                                          if source == "invalid" else "Not sent: no Discord webhook is configured.")
+    if not notify_switch_on(conn):
+        return False, "switched_off", "Not sent: Discord alerts are switched OFF (master switch)."
+    if not notify_kind_enabled("summary"):
+        return False, "disabled", "Not sent: the summary alert type is disabled with NOTIFY_DISABLE."
+    ok, detail = _discord_post(url, daily_summary_text(conn, now))
+    if ok:
+        with conn:
+            _set_setting(conn, "summary_last_sent_at", int(now or time.time()))
+        log.info("Daily summary sent (%s)", detail)
+        return True, "sent", f"Summary sent to Discord ({detail})."
+    log.warning("Daily summary failed: %s", detail)
+    return False, "failed", f"Not sent: {detail}"
+
+
+def daily_summary_tick(conn, now):
+    if not daily_setting(conn, "summary_enabled"):
+        return None
+    if get_setting(conn, "summary_day") is None:
+        # First run after installing: no surprise post during the deploy. If today's time has already passed, the first
+        # summary goes out tomorrow (use "Send summary now" to see one straight away).
+        first = _utc_day(now) if _minute_of_day(now) >= (_parse_hhmm(daily_setting(conn, "summary_time")) or 0) else ""
+        with conn:
+            _set_setting(conn, "summary_day", first)
+        if first:
+            return "first_day_skipped"
+    if not _daily_due(now, daily_setting(conn, "summary_time"), get_setting(conn, "summary_day")):
+        return None
+    if not _claim_daily(conn, "summary_day", now):
+        return None
+    ok, code, msg = send_daily_summary(conn, now)
+    return code
+
+
+def daily_tick(now=None):
+    """Called by the poller loop every minute: reserve reading + alert, daily backup, daily summary. Never raises."""
+    if not _daily_lock.acquire(blocking=False):
+        return None
+    out = {}
+    try:
+        now = int(now or time.time())
+        conn = db()
+        try:
+            for name, job in (("reserve", lambda: (refresh_reserve_inventory(conn, now), reserve_check_alert(conn, now))[1]),
+                              ("backup", lambda: daily_backup_tick(conn, now)),
+                              ("summary", lambda: daily_summary_tick(conn, now))):
+                try:
+                    out[name] = job()
+                except Exception:
+                    log.exception("Daily job '%s' failed", name)
+                    out[name] = "error"
+        finally:
+            conn.close()
+    finally:
+        _daily_lock.release()
+    return out
+
+
+def daily_state(conn, now=None):
+    now = int(now or time.time())
+    return {"settings": {k: daily_setting(conn, k) for k in DAILY_SETTINGS},
+            "labels": {k: v[2] for k, v in DAILY_SETTINGS.items()},
+            "reserve": reserve_status(conn, now), "backup": backup_state(conn),
+            "summary": {"enabled": daily_setting(conn, "summary_enabled"), "time": daily_setting(conn, "summary_time"),
+                        "last_day": get_setting(conn, "summary_day") or None,
+                        "last_sent_at": to_int(get_setting(conn, "summary_last_sent_at", ""))},
+            "discord": notify_state(), "now": now}
+
+
+def _daily_owner_problem():
+    problem = require_owner()  # key is never stored or logged
+    if problem and problem[1] == 403 and not isinstance(getattr(g, "key_access_error", None), KeyAccessError):
+        return err("Only the owner can change these settings.", 403)
+    return problem
+
+
+def _daily_now_limited():
+    t = time.time()
+    with _notify_lock:
+        _daily_hits[:] = [x for x in _daily_hits if t - x < DAILY_NOW_LIMIT[1]]
+        if len(_daily_hits) >= DAILY_NOW_LIMIT[0]:
+            return True
+        _daily_hits.append(t)
+    return False
+
+
+@app.get("/api/admin/daily")
+def admin_daily():
+    """Owner-only: daily jobs state (backup, reserve vs threshold, summary)."""
+    problem = _daily_owner_problem()
+    if problem:
+        return problem
+    conn = db()
+    try:
+        return jsonify(dict(daily_state(conn), success=True))
+    finally:
+        conn.close()
+
+
+@app.post("/api/admin/daily/settings")
+def admin_daily_settings():
+    """Owner-only: change daily-jobs settings. Body: {setting: value, ...} (keys of DAILY_SETTINGS)."""
+    data = json_body()
+    problem = _daily_owner_problem()
+    if problem:
+        return problem
+    if not isinstance(data, dict) or not data:
+        return err("Send the settings to change as JSON, e.g. {\"reserve_threshold\": 1000}.")
+    conn = db()
+    try:
+        with conn:
+            for k, v in data.items():
+                ok, res = set_daily_setting(conn, k, v)
+                if not ok:
+                    conn.rollback()
+                    return err(res)
+        log.info("Daily settings changed from the dashboard: %s", ", ".join(sorted(data)))
+        if any(k.startswith("reserve_") for k in data):
+            reserve_check_alert(conn)
+        return jsonify(dict(daily_state(conn), success=True, message="Saved."))
+    finally:
+        conn.close()
+
+
+@app.post("/api/admin/daily/run")
+def admin_daily_run():
+    """Owner-only: run one job now. Body: {"job": "reserve" | "backup" | "summary" | "preview"}."""
+    data = json_body() or {}
+    problem = _daily_owner_problem()
+    if problem:
+        return problem
+    job = data.get("job") if isinstance(data, dict) else None
+    if job not in ("reserve", "backup", "summary", "preview"):
+        return err("job must be reserve, backup, summary or preview.")
+    conn = db()
+    try:
+        if job == "preview":
+            return jsonify({"success": True, "text": daily_summary_text(conn)})
+        if _daily_now_limited():
+            return jsonify({"success": False, "result": "rate_limited", "message": "Too many requests. Please wait a minute and try again."}), 429
+        if job == "reserve":
+            stored = refresh_reserve_inventory(conn, force=True)
+            reserve_check_alert(conn)
+            st = reserve_status(conn)
+            msg = ("Torn inventory read: " + _fmt_x(st["inventory"]["xanax"]) + " Xanax.") if stored else \
+                  ("Torn inventory could not be read: " + (st["inventory"]["error"] or "unknown error") + ". Using: " + st["source_label"] + ".")
+            out = {"success": stored, "message": msg}
+        elif job == "backup":
+            ok, detail = run_backup(conn)
+            out = {"success": ok, "message": ("Backup written: " + os.path.basename(detail)) if ok else ("Backup failed: " + detail)}
+        else:
+            ok, code, msg = send_daily_summary(conn)
+            out = {"success": ok, "result": code, "message": msg}
+        out.update(daily_state(conn))
+        return jsonify(out)
+    finally:
+        conn.close()
+
+
+def cli_setting(args):
+    conn = db()
+    try:
+        if not args:
+            for k in DAILY_SETTINGS:
+                v = daily_setting(conn, k)
+                shown = ("on" if v else "off") if DAILY_SETTINGS[k][0] == "bool" else ("(not set)" if v is None else v)
+                print(f"  {k:<24} {shown:<10} {DAILY_SETTINGS[k][2]}")
+            return 0
+        if len(args) != 2:
+            print("Usage: python app.py setting [<name> <value>]   (python app.py setting  lists them)")
+            return 1
+        with conn:
+            ok, res = set_daily_setting(conn, args[0], args[1])
+        if not ok:
+            print(res)
+            return 1
+        print(f"{args[0]} = {('on' if res else 'off') if DAILY_SETTINGS[args[0]][0] == 'bool' else ('(cleared)' if res is None else res)}")
+        if args[0].startswith("reserve_"):
+            reserve_check_alert(conn)
+            notify_wait()
+        return 0
+    finally:
+        conn.close()
+
+
+def cli_reserve(args):
+    conn = db()
+    try:
+        if args and args[0] == "check":
+            if refresh_reserve_inventory(conn, force=True):
+                print("Torn inventory read.")
+            else:
+                print("Torn inventory not read: " + (get_setting(conn, "reserve_inventory_error", "") or "unknown error"))
+            reserve_check_alert(conn)
+            notify_wait()
+        elif args:
+            print("Usage: python app.py reserve [check]")
+            return 1
+        st = reserve_status(conn)
+        print(reserve_line(st))
+        inv = st["inventory"]
+        print("  Torn inventory: " + (f"{_fmt_x(inv['xanax'])} Xanax, read {format_tct(inv['read_at'])} TCT" if inv["read_at"] else "never read")
+              + (f"; last error {format_tct(inv['error_at'])} TCT: {inv['error']}" if inv["error"] else ""))
+        m = st["manual"]
+        print("  Manual count: " + (f"{_fmt_x(m['count'])} entered {format_tct(m['entered_at'])} TCT, now {_fmt_x(m['estimate'])}" if m["count"] is not None else "not set"))
+        lg = st["ledger"]
+        print(f"  Ledger estimate: {_fmt_x(lg['xanax'])} (received {_fmt_x(lg['received'])} - paid out {_fmt_x(lg['paid_out'])} - "
+              f"refunded {_fmt_x(lg['refunded'])} - referral rewards {_fmt_x(lg['referral_rewards_paid'])})")
+        print(f"  Source setting: {st['preference']}; alerts {'on' if st['alerts_enabled'] else 'off'}; alert state {st['alert_state']}")
+        return 0
+    finally:
+        conn.close()
+
+
+def cli_daily(cmd, args):
+    conn = db()
+    try:
+        if cmd == "daily-summary":
+            if args not in ([], ["preview"], ["send"]):
+                print("Usage: python app.py daily-summary [preview|send]")
+                return 1
+            if args == ["send"]:
+                ok, code, msg = send_daily_summary(conn)
+                print(msg)
+                return 0 if ok else 1
+            print(daily_summary_text(conn))
+            return 0
+        st = daily_state(conn)
+        b, s = st["backup"], st["summary"]
+        print(f"Automatic backup: {'ON' if b['enabled'] else 'OFF'} daily at {b['time']} TCT, keeps {b['keep']} in {b['folder']}")
+        print("  " + backup_line(conn))
+        print(f"Daily summary: {'ON' if s['enabled'] else 'OFF'} at {s['time']} TCT; last sent: "
+              + (format_tct(s["last_sent_at"]) + " TCT" if s["last_sent_at"] else "never"))
+        print(reserve_line(st["reserve"]))
+        print("Discord: webhook " + ("configured" if st["discord"]["webhook_configured"] else "not configured")
+              + ", alerts " + ("ON" if st["discord"]["alerts_enabled"] else "OFF"))
+        return 0
+    finally:
+        conn.close()
+
+
 # ----------------------------------------------------------------------------- CLI
 def cli_confirm(policy_id):
     """Owner fallback: mark a pending/unpaid policy as paid now."""
@@ -7810,6 +8496,13 @@ CLI_USAGE = """Usage: python app.py <command>
   backup [folder]                  copy the database now (SQLite online backup) into DATA_DIR/backups or [folder];
                                    keeps the newest BACKUP_KEEP copies (default 14)
   dupes                            list suspected duplicate claims (read-only)
+  daily-status                     automatic backup, daily summary and reserve status (t337u)
+  daily-summary [preview|send]     print the daily Discord summary, or send it now (respects the alerts switch)
+  reserve [check]                  reserve vs threshold and its source; check = read the Torn inventory now
+  setting [<name> <value>]         list or change: reserve_threshold <Xanax>, reserve_alerts_enabled on|off,
+                                   reserve_source auto|inventory|manual|ledger, reserve_manual_count <Xanax>|clear,
+                                   backup_auto_enabled on|off, backup_time HH:MM, summary_enabled on|off,
+                                   summary_time HH:MM (times are TCT = UTC)
   report <name> [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--csv file]
                                    print (or save) a report; also --q --type --status
                                    --claim-status --date-field --period"""
@@ -7863,6 +8556,18 @@ def backup_database(dest_dir=None, keep=None, now=None):
     return path, removed
 
 
+def _record_cli_backup(path, error):
+    """t337u: a manual backup into DATA_DIR/backups counts as today's backup (the automatic one then skips today)."""
+    try:
+        conn = db()
+        try:
+            record_backup_result(conn, int(time.time()), path=path, error=None if error is None else f"{type(error).__name__}: {error}")
+        finally:
+            conn.close()
+    except Exception:
+        pass
+
+
 def cli_backup(args):
     if len(args) > 1:
         sys.exit("Usage: python app.py backup [destination_folder]")
@@ -7870,7 +8575,11 @@ def cli_backup(args):
         path, removed = backup_database(args[0] if args else None)
     except (sqlite3.Error, OSError, RuntimeError) as e:
         print(f"Backup failed: {e}")
+        if not args:
+            _record_cli_backup(None, e)
         return 1
+    if not args:
+        _record_cli_backup(path, None)
     print(f"Backup written: {path} ({os.path.getsize(path):,} bytes)")
     if removed:
         print("Old backups removed: " + ", ".join(removed))
@@ -7955,6 +8664,12 @@ if __name__ == "__main__":
         sys.exit(cli_backup(sys.argv[2:]))
     if len(sys.argv) >= 2 and sys.argv[1] == "dupes":
         sys.exit(cli_dupes())
+    if len(sys.argv) >= 2 and sys.argv[1] == "setting":   # t337u
+        sys.exit(cli_setting(sys.argv[2:]))
+    if len(sys.argv) >= 2 and sys.argv[1] == "reserve":
+        sys.exit(cli_reserve(sys.argv[2:]))
+    if len(sys.argv) >= 2 and sys.argv[1] in ("daily-status", "daily-summary"):
+        sys.exit(cli_daily(sys.argv[1], sys.argv[2:]))
     if len(sys.argv) >= 2 and sys.argv[1] in ("referral-payouts", "referral-report"):
         sys.exit(cli_referral(sys.argv[1:]))
     if len(sys.argv) >= 2 and sys.argv[1] in OWNER_COMMANDS:

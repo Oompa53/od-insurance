@@ -537,6 +537,96 @@
       if (tb) tb.disabled = false;
     }
 
+    // ---------------------------------------------------------------- t337u: daily jobs (reserve warning, automatic backup, daily summary)
+    let dailyState = null;
+    function odTct(ts) { return ts ? new Date(ts * 1000).toISOString().slice(0, 16).replace("T", " ") + " TCT" : "never"; }
+    function odNum(n) { return n === null || n === undefined ? "?" : Number(n).toLocaleString("en-US"); }
+    function dailyResult(text, kind) {
+      const el = document.getElementById("od-daily-result");
+      if (!el) return;
+      el.hidden = !text;
+      el.textContent = text || "";
+      el.setAttribute("data-kind", kind || "");
+    }
+    function setOnOff(id, on) {
+      const el = document.getElementById(id);
+      if (el) { el.textContent = on ? "ON" : "OFF"; el.setAttribute("data-state", on ? "on" : "off"); }
+    }
+    function renderDaily(d) {
+      if (!d || !d.settings) return;
+      dailyState = d;
+      const s = d.settings, r = d.reserve || {}, b = d.backup || {}, sm = d.summary || {};
+      const rs = document.getElementById("od-reserve-status");
+      if (rs) {
+        let t = r.xanax === null || r.xanax === undefined ? "Reserve: unknown" : ("Reserve: " + odNum(r.xanax) + " Xanax (" + r.source_label + (r.source === "inventory" ? ", read " + odTct(r.as_of) : "") + ")");
+        t += " · threshold " + odNum(s.reserve_threshold) + " Xanax · " + (r.below === null || r.below === undefined ? "no reading" : (r.below ? "BELOW by " + odNum(-r.gap) : "OK"));
+        if (r.inventory && r.inventory.error && r.source !== "inventory") t += " · Torn inventory not read: " + r.inventory.error;
+        rs.textContent = t;
+        rs.setAttribute("data-below", r.below ? "1" : "0");
+      }
+      const th = document.getElementById("od-reserve-threshold"); if (th && document.activeElement !== th) th.value = s.reserve_threshold;
+      const src = document.getElementById("od-reserve-source"); if (src) src.value = s.reserve_source;
+      const mc = document.getElementById("od-reserve-manual"); if (mc && document.activeElement !== mc) mc.value = s.reserve_manual_count === null ? "" : s.reserve_manual_count;
+      setOnOff("od-reserve-alerts", s.reserve_alerts_enabled);
+      setOnOff("od-backup-enabled", s.backup_auto_enabled);
+      setOnOff("od-summary-enabled", s.summary_enabled);
+      const bt = document.getElementById("od-backup-time"); if (bt && document.activeElement !== bt) bt.value = s.backup_time;
+      const st = document.getElementById("od-summary-time"); if (st && document.activeElement !== st) st.value = s.summary_time;
+      const bs = document.getElementById("od-backup-status");
+      if (bs) bs.textContent = b.last_status === "failed" ? ("Last backup: FAILED " + odTct(b.last_failed_at) + " (" + (b.last_error || "unknown error") + ")" + (b.last_ok_at ? "; last good one " + odTct(b.last_ok_at) : ""))
+        : (b.last_ok_at ? ("Last backup: ok " + odTct(b.last_ok_at) + " (" + (b.last_how || "manual") + (b.last_file ? ", " + b.last_file : "") + ")") : "Last backup: none yet");
+      const ss = document.getElementById("od-summary-status");
+      if (ss) ss.textContent = "Daily summary: last sent " + odTct(sm.last_sent_at) + (d.discord && d.discord.alerts_active === false ? " · Discord alerts are off or not configured, so nothing is posted" : "");
+    }
+    async function loadDaily() {
+      if (!adminToken) return;
+      try {
+        const res = await fetch(`${API_BASE}/api/admin/daily`, { headers: odOwnerHeaders() });
+        const d = await res.json().catch(() => ({}));
+        if (res.ok) renderDaily(d);
+      } catch (e) { /* the card keeps its last state */ }
+    }
+    async function dailyPost(path, body) {
+      const res = await fetch(`${API_BASE}${path}`, { method: "POST", headers: odOwnerHeaders(), body: JSON.stringify(body) });
+      const d = await res.json().catch(() => ({}));
+      if (res.status === 401) return { ok: false, msg: "Owner session expired. Validate your API key again." };
+      if (d && d.settings) renderDaily(d);
+      return { ok: res.ok && d.success !== false, msg: d.message || d.error || ("HTTP " + res.status), d };
+    }
+    async function dailySave(key) {
+      const ids = { reserve_threshold: "od-reserve-threshold", reserve_manual_count: "od-reserve-manual", reserve_source: "od-reserve-source", backup_time: "od-backup-time", summary_time: "od-summary-time" };
+      const el = document.getElementById(ids[key]);
+      if (!el) return;
+      let v = String(el.value || "").trim();
+      if (key === "reserve_manual_count" && v === "") v = "clear";
+      dailyResult("Saving…", "busy");
+      try {
+        const r = await dailyPost("/api/admin/daily/settings", { [key]: v });
+        dailyResult(r.ok ? "Saved." : "Not saved: " + r.msg, r.ok ? "ok" : "bad");
+      } catch (e) { dailyResult("Could not reach the server.", "bad"); }
+    }
+    async function dailyToggle(key) {
+      const cur = dailyState && dailyState.settings ? dailyState.settings[key] : true;
+      dailyResult("Saving…", "busy");
+      try {
+        const r = await dailyPost("/api/admin/daily/settings", { [key]: !cur });
+        dailyResult(r.ok ? "Saved: " + (r.d.settings[key] ? "ON" : "OFF") + "." : "Not saved: " + r.msg, r.ok ? "ok" : "bad");
+      } catch (e) { dailyResult("Could not reach the server.", "bad"); }
+    }
+    async function dailyRun(job) {
+      const pre = document.getElementById("od-summary-preview");
+      dailyResult(job === "backup" ? "Backing up…" : (job === "reserve" ? "Reading Torn inventory…" : (job === "summary" ? "Sending…" : "Loading…")), "busy");
+      try {
+        const r = await dailyPost("/api/admin/daily/run", { job });
+        if (job === "preview") {
+          if (pre) { pre.textContent = (r.d && r.d.text) || ""; pre.hidden = !(r.d && r.d.text); }
+          dailyResult(r.ok ? "Preview below (not sent)." : r.msg, r.ok ? "ok" : "bad");
+          return;
+        }
+        dailyResult(r.msg, r.ok ? "ok" : "bad");
+      } catch (e) { dailyResult("Could not reach the server.", "bad"); }
+    }
+
     async function toggleSales() {
       if (!confirm(salesOpen ? "Pause new policy sales? Existing policies, payment checks and claims keep working." : "Resume new policy sales?")) return;   // t289u
       try {
@@ -1116,6 +1206,7 @@
       if (st) st.classList.toggle("hidden", tab !== "settings");
       if (stTab) stTab.className = "od-tab" + (tab === "settings" ? " od-tab-on" : "");
       if (tab === "settings" && typeof odSyncSales === "function") odSyncSales();
+      if (tab === "settings" && typeof loadDaily === "function") loadDaily();   // t337u
       if (typeof discordAlerts !== "undefined" && discordAlerts && typeof renderDiscordAlerts === "function") renderDiscordAlerts(discordAlerts);   // t300u: both places from the shared state
       if (tab === "reports") loadReportList();
       if (tab === "uw") loadUnderwriting();
@@ -1952,7 +2043,7 @@
         <div class="od-privacy-text">
         <!-- t321u: privacy statement replaced with the owner's text -->
         <p class="od-privacy-title">Your Privacy Matters</p>
-        <p>No API key is required to purchase standard insurance coverage. Automatic overdose detection does not need your API key. Optional API access enables referral benefits and Overdose X verification, depending on the permissions provided.</p>
+        <p>No API key is required to purchase standard insurance coverage. Automatic overdose detection does not need your API key. Optional API access enables referral benefits and Overdose X verification.</p>
         <p>TCP&amp;C uses API information solely for administering your insurance coverage and associated customer benefits.</p>
         <p class="od-privacy-tag italic">Your training. Your finances. Your business.</p>
         </div>

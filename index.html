@@ -369,7 +369,7 @@
     <div class="od-privacy-text">
     <!-- t321u: privacy statement replaced with the owner's text -->
     <p class="od-privacy-title">Your Privacy Matters</p>
-    <p>No API key is required to purchase standard insurance coverage. Automatic overdose detection does not need your API key. Optional API access enables referral benefits and Overdose X verification, depending on the permissions provided.</p>
+    <p>No API key is required to purchase standard insurance coverage. Automatic overdose detection does not need your API key. Optional API access enables referral benefits and Overdose X verification.</p>
     <p>TCP&amp;C uses API information solely for administering your insurance coverage and associated customer benefits.</p>
     <p class="od-privacy-tag italic">Your training. Your finances. Your business.</p>
     </div>
@@ -758,6 +758,44 @@
             <p class="od-help" id="od-notify-hint" hidden>The switch is disabled until a webhook is configured: set <code>DISCORD_WEBHOOK_URL</code> on Railway (or <code>discord_webhook.txt</code> on the Chromebook) and restart.</p>
             <p class="od-help">The switch turns alerts on or off without changing the webhook. It is on by default once the webhook is configured. <b>Send test message</b> works even when alerts are switched off, so you can check the webhook at any time. From the terminal: <code>venv/bin/python app.py notify status</code>, <code>notify on</code>, <code>notify off</code>, <code>notify-test</code>.</p>
           </div>
+        </div>
+      </div>
+      <div class="od-card" id="od-daily">
+        <div class="od-card-head"><svg class="od-ico" aria-hidden="true"><use href="#od-i-shield"/></svg><h3>Daily jobs</h3><span class="od-card-note">reserve warning, automatic backup, daily summary</span></div>
+        <div class="od-card-body">
+          <p class="od-help" id="od-reserve-status">Reserve: …</p>
+          <p class="od-help od-daily-row">
+            <label class="od-label">Warn below (Xanax in inventory) <input id="od-reserve-threshold" type="number" min="0" step="1" class="od-input od-daily-num"></label>
+            <button type="button" data-click="dailySave" data-args='["reserve_threshold"]' class="od-btn od-btn-muted od-btn-xs">Save threshold</button>
+            <label class="od-label">Reserve source <select id="od-reserve-source" class="od-input" data-change="dailySave" data-args='["reserve_source"]'>
+              <option value="auto">Auto</option><option value="inventory">Torn inventory only</option><option value="manual">Manual count</option><option value="ledger">App records estimate</option>
+            </select></label>
+          </p>
+          <p class="od-help od-daily-row">
+            <label class="od-label">Manual count (Xanax) <input id="od-reserve-manual" type="number" min="0" step="1" class="od-input od-daily-num"></label>
+            <button type="button" data-click="dailySave" data-args='["reserve_manual_count"]' class="od-btn od-btn-muted od-btn-xs">Save count</button>
+            <button type="button" data-click="dailyRun" data-args='["reserve"]' class="od-btn od-btn-muted od-btn-xs">Check Torn inventory now</button>
+            <button type="button" data-click="dailyToggle" data-args='["reserve_alerts_enabled"]' class="od-btn od-btn-muted od-btn-xs">Reserve alerts: <span id="od-reserve-alerts" class="od-sales-state" data-state="">…</span></button>
+          </p>
+          <p class="od-help">Auto uses your Xanax count from the Torn API (your owner key, read every 15 minutes). If Torn can't be read, it uses your manual count, kept up to date with the premiums received and payouts made since you entered it, and otherwise an estimate from the app's records. A Discord alert is sent once when the reserve drops below the threshold, a reminder at most once a day while it stays below, and one line when it recovers.</p>
+          <p class="od-help" id="od-backup-status">Last backup: …</p>
+          <p class="od-help od-daily-row">
+            <button type="button" data-click="dailyToggle" data-args='["backup_auto_enabled"]' class="od-btn od-btn-muted od-btn-xs">Automatic backup: <span id="od-backup-enabled" class="od-sales-state" data-state="">…</span></button>
+            <label class="od-label">Daily at (TCT) <input id="od-backup-time" type="time" class="od-input"></label>
+            <button type="button" data-click="dailySave" data-args='["backup_time"]' class="od-btn od-btn-muted od-btn-xs">Save time</button>
+            <button type="button" data-click="dailyRun" data-args='["backup"]' class="od-btn od-btn-muted od-btn-xs">Back up now</button>
+          </p>
+          <p class="od-help" id="od-summary-status">Daily summary: …</p>
+          <p class="od-help od-daily-row">
+            <button type="button" data-click="dailyToggle" data-args='["summary_enabled"]' class="od-btn od-btn-muted od-btn-xs">Daily summary: <span id="od-summary-enabled" class="od-sales-state" data-state="">…</span></button>
+            <label class="od-label">Daily at (TCT) <input id="od-summary-time" type="time" class="od-input"></label>
+            <button type="button" data-click="dailySave" data-args='["summary_time"]' class="od-btn od-btn-muted od-btn-xs">Save time</button>
+            <button type="button" data-click="dailyRun" data-args='["preview"]' class="od-btn od-btn-muted od-btn-xs">Preview</button>
+            <button type="button" data-click="dailyRun" data-args='["summary"]' class="od-btn od-btn-muted od-btn-xs">Send summary now</button>
+          </p>
+          <p class="od-notify-result" id="od-daily-result" role="status" aria-live="polite" hidden></p>
+          <pre class="od-daily-preview" id="od-summary-preview" hidden></pre>
+          <p class="od-help">Backups go to the <code>backups</code> folder next to the database (on Railway <code>/data/backups</code>), keeping the newest 14 (<code>BACKUP_KEEP</code>). A failed backup is retried after an hour and sends one Discord alert. The summary and alerts follow the Discord alerts switch above. From the terminal: <code>venv/bin/python app.py daily-status</code>, <code>reserve</code>, <code>reserve check</code>, <code>setting reserve_threshold 1000</code>, <code>daily-summary send</code>.</p>
         </div>
       </div>
       <p class="od-help" id="od-owner-key-check" hidden></p>

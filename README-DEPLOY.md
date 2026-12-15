@@ -74,6 +74,10 @@ python app.py refunds         # refunded <policy_id>
 python app.py sales off       # sales on / sales status
 python app.py backup          # database copy now -> /data/backups (keeps the newest BACKUP_KEEP, default 14)
 python app.py dupes           # read-only list of suspected duplicate claims (same overdose claimed twice)
+python app.py daily-status    # automatic backup, daily summary and reserve status
+python app.py reserve         # reserve vs threshold and where the number comes from; 'reserve check' reads Torn now
+python app.py setting         # list the daily-job settings; e.g. 'setting reserve_threshold 1200'
+python app.py daily-summary   # print today's Discord summary; 'daily-summary send' posts it now
 ```
 
 `approve <id> <drug> <payout>` refuses a payout above 2x the policy's normal payout (top tier if the tier is unknown);
@@ -94,6 +98,35 @@ server and poller are running. Copies are named `od_insurance_v2-YYYYMMDD-HHMMSS
 - Restore: stop the server, copy the backup over `od_insurance_v2.db` (on Railway: `railway volume files upload
   <file> /od_insurance_v2.db --overwrite`), start it again.
 - `backups/` and `*.db` are in `.gitignore`; never commit a backup.
+
+## Daily jobs: automatic backup, reserve warning, daily summary (t337u)
+
+The background poller (the one process that holds the poller lock) also runs three daily jobs. Each job marks its day in
+the database before it runs, so it never runs twice in one day, even across restarts. All times are TCT (= UTC).
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `backup_auto_enabled` | on | Back up the database once a day (same as `python app.py backup`: online backup, integrity check, newest `BACKUP_KEEP` kept in `DATA_DIR/backups`). Skipped if a backup into that folder already succeeded today. A failure is retried after an hour and sends one Discord alert that day. |
+| `backup_time` | `03:30` | When the daily backup runs. |
+| `reserve_threshold` | `1000` | Discord warning when the reserve (Xanax in inventory) is below this: once when it drops below, a reminder at most once a day while it stays below, one line when it recovers. |
+| `reserve_alerts_enabled` | on | Turns the reserve alerts on or off (the dashboard still shows the reserve). |
+| `reserve_source` | `auto` | `auto` = Torn inventory, then your manual count, then the app's records estimate. Or force `inventory`, `manual` or `ledger`. |
+| `reserve_manual_count` | not set | A Xanax count you type in. The app keeps it current by adding premiums received and subtracting payouts, refunds and referral rewards since you entered it. `clear` removes it. |
+| `summary_enabled` | on | One Discord post a day: policies sold (and premiums), active policies, claims filed/paid/denied and Xanax paid out, open and needs-review claims, unmatched payments, reserve vs threshold, policies expiring in 24h / 24-48h, last backup. |
+| `summary_time` | `00:05` | When the summary is posted. |
+
+Change them in the owner dashboard (Settings & Help → Daily jobs) or with `python app.py setting <name> <value>`.
+
+**Where the reserve number comes from.** The app reads your Xanax with the owner key from the Torn API v2
+`GET /user/inventory?cat=Drug` (documented as needing a Minimal key; your Limited key is enough; Torn caches it for
+15 minutes, so the app reads it every 15 minutes, one call). It counts item 206 (Xanax) you own, not faction-loaned items.
+Only your inventory counts: Xanax in a display case, trade, bazaar or faction armory is not included. If Torn can't be read (key problem,
+API change), the dashboard and `python app.py reserve` show the Torn error, and the app falls back to your manual count,
+then to the estimate from its own records (Xanax received minus paid out, refunded and referral rewards), which doesn't
+know your starting stock. Set a manual count if you see the estimate being used.
+
+All three jobs follow the Discord alerts switch (and `NOTIFY_DISABLE` with `backup`, `reserve`, `summary`).
+**Send summary now** (dashboard) and `python app.py daily-summary send` post it straight away.
 
 ## Security settings (t327u)
 
