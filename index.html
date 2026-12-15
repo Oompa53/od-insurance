@@ -118,8 +118,8 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
     .od-title-icon svg.od-ico { width: 1.4rem; height: 1.4rem; }
     .od-title h2 { font-size: 1.6rem; line-height: 1.1; font-weight: 800; color: #e0f2fe; letter-spacing: -0.01em; }
     .od-title p { font-size: 0.75rem; color: #94a3b8; margin-top: 0.15rem; }
-    .od-head-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
-    .od-tabs { display: inline-flex; gap: 0.15rem; padding: 0.2rem; background: #0f172a; border: 1px solid #334155; border-radius: 0.65rem; }
+    .od-head-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; max-width: 100%; min-width: 0; }
+    .od-tabs { display: inline-flex; flex-wrap: wrap; max-width: 100%; gap: 0.15rem; padding: 0.2rem; background: #0f172a; border: 1px solid #334155; border-radius: 0.65rem; }
     .od-tab { padding: 0.35rem 0.95rem; border-radius: 0.5rem; font-size: 0.85rem; font-weight: 700; color: #94a3b8; transition: background 0.15s, color 0.15s; }
     .od-tab:hover { color: #e2e8f0; }
     .od-tab.od-tab-on { background: #0284c7; color: #fff; box-shadow: 0 1px 6px rgba(2, 132, 199, 0.5); }
@@ -1004,6 +1004,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
             <button type="button" onclick="downloadExport(document.getElementById('report-name').value)" class="od-btn od-btn-muted"><svg class="od-ico" aria-hidden="true"><use href="#od-i-download"/></svg>Export CSV</button>
           </div>
           <p id="report-desc" class="od-card-note mb-2"></p>
+          <p id="report-stale" class="od-card-note mb-2" hidden>The selection or filters changed. Click <b>Run report</b> to update the results below.</p>
           <p id="report-totals" class="od-totals mb-3"></p>
         </div>
         <div id="report-table" class="od-table-wrap"></div>
@@ -1123,7 +1124,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
           <p class="od-help">Policy sales: <span id="od-sales-state-2" class="od-sales-state" data-state="">…</span> <button type="button" onclick="toggleSales()" class="od-btn od-btn-muted od-btn-xs">Pause / resume sales</button>. Pausing blocks new purchases only. From the terminal in ~/od-insurance: <code>venv/bin/python app.py sales status</code>, <code>venv/bin/python app.py sales off</code>, <code>venv/bin/python app.py sales on</code>.</p>
           <p class="od-help">Referral enrollment, the pilot end date and the weekly referral payout are in <button type="button" class="od-linkbtn" onclick="odGo('od-sec-referrals')">5 · Referrals</button>.</p>
           <p class="od-help">The Xanax price of a paid claim is set in <button type="button" class="od-linkbtn" onclick="odGo('owner-stats')">Owner stats</button> (Overview). <b>Check payments &amp; ODs now</b> at the top runs the automatic checks straight away; otherwise they run on their own schedule.</p>
-          <p class="od-help" id="od-notify-line">Notifications: Discord alerts <span id="od-notify-state" class="od-sales-state" data-state="">…</span>. Setup: create a webhook in your Discord channel (Edit Channel → Integrations → Webhooks → New Webhook → Copy Webhook URL). On the Chromebook, save it in <code>discord_webhook.txt</code> in ~/od-insurance and run <code>chmod 600 discord_webhook.txt</code>; on Railway, add the variable <code>DISCORD_WEBHOOK_URL</code>. Restart the app. Alerts are sent for: new policies purchased (when paid, including unmatched payments credited to a policy), new claims filed (marked HIGH VALUE for large payouts, and OVERDOSE X REVIEW when held for an Overdose X check), every new forwarded event (a forward that files a new claim sends one combined claim alert), new unmatched payments, refunds owed, payment poller / owner key problems (at most once an hour, plus a recovery message) sales paused or resumed, and a customer creating their referral link for the first time. Alert types can be switched off with the <code>NOTIFY_DISABLE</code> variable; <code>venv/bin/python app.py notify-status</code> lists which are on.</p>
+          <p class="od-help" id="od-notify-line">Notifications: Discord alerts <span id="od-notify-state" class="od-sales-state" data-state="">…</span>. Setup: create a webhook in your Discord channel (Edit Channel → Integrations → Webhooks → New Webhook → Copy Webhook URL). On the Chromebook, save it in <code>discord_webhook.txt</code> in ~/od-insurance and run <code>chmod 600 discord_webhook.txt</code>; on Railway, add the variable <code>DISCORD_WEBHOOK_URL</code>. Restart the app. Alerts are sent for: new policies purchased (when paid, including unmatched payments credited to a policy), new claims filed (marked HIGH VALUE for large payouts, and OVERDOSE X REVIEW when held for an Overdose X check), every new forwarded event (a forward that files a new claim sends one combined claim alert), new unmatched payments, refunds owed, payment poller / owner key problems (at most once an hour, plus a recovery message), sales paused or resumed, and a customer creating their referral link for the first time. Alert types can be switched off with the <code>NOTIFY_DISABLE</code> variable; <code>venv/bin/python app.py notify-status</code> lists which are on.</p>
           <div class="od-help" id="od-notify-controls">
             <p class="od-help">Webhook: <span id="od-notify-hook" class="od-sales-state" data-state="">…</span> &nbsp; Alerts: <span id="od-notify-switch" class="od-sales-state" data-state="">…</span>
               <button type="button" id="od-notify-toggle" onclick="toggleDiscordAlerts()" class="od-btn od-btn-muted od-btn-xs">Turn alerts on / off</button>
@@ -1804,6 +1805,11 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         renderDiscordAlerts(st);
       } catch (e) { /* keep the state from the dashboard payload */ }
     }
+    function odOwnerHeaders() {   // t306u: the Discord controls use the same owner session token as the rest of the dashboard
+      const h = { "Content-Type": "application/json" };
+      if (adminToken) h["Authorization"] = `Bearer ${adminToken}`;
+      return h;
+    }
     function discordResult(text) { const el = document.getElementById("od-notify-result"); if (el) el.textContent = text; }
     async function toggleDiscordAlerts() {
       if (!discordAlerts || !discordAlerts.webhook_configured) return;
@@ -1811,10 +1817,11 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       if (sw && !confirm("Turn Discord alerts OFF? No alert messages will be sent until you turn them on again. The webhook stays configured.")) return;
       discordResult("Saving…");
       try {
-        const res = await fetch(`${API_BASE}/api/admin/notify`, { method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ api_key: currentApiKey, enabled: !sw }) });
-        const data = await res.json();
-        if (!data.success) { discordResult("Failed: " + (data.error || "Unknown error")); return; }
+        const res = await fetch(`${API_BASE}/api/admin/notify`, { method: "POST", headers: odOwnerHeaders(),   // t306u: owner session token
+          body: JSON.stringify({ enabled: !sw }) });
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 401) { discordResult("Owner session expired. Validate your API key again."); return; }
+        if (!data.success) { discordResult("Failed: " + (data.error || data.message || "Unknown error")); return; }
         discordAlertsSeq++;
         renderDiscordAlerts(data);
         discordResult(data.changed === false ? "" : (data.notice_sent === false ? "Saved, but the Discord on/off message could not be sent." : "Saved."));
@@ -1824,10 +1831,12 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       const tb = document.getElementById("od-notify-test"); if (tb) tb.disabled = true;
       discordResult("Sending…");
       try {
-        const res = await fetch(`${API_BASE}/api/admin/notify/test`, { method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ api_key: currentApiKey }) });
-        const data = await res.json();
-        discordResult((data.message || (data.success ? "Sent" : "Failed")) + (data.result === "sent" && data.alerts_enabled === false ? " (alerts are switched off; the test is sent anyway)" : ""));
+        const res = await fetch(`${API_BASE}/api/admin/notify/test`, { method: "POST", headers: odOwnerHeaders(),   // t306u: owner session token
+          body: JSON.stringify({}) });
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 401) { discordResult("Not sent: owner session expired. Validate your API key again."); }
+        else if (res.status === 403) { discordResult("Not sent: " + (data.error || "only the owner can send a test message.")); }
+        else discordResult(data.message || data.error || (data.success ? "Sent" : "Failed (HTTP " + res.status + ")"));
       } catch (e) { discordResult("Could not reach the server."); }
       if (tb && discordAlerts) tb.disabled = !discordAlerts.webhook_configured;
     }
@@ -2519,6 +2528,17 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         sel.innerHTML = reportCatalog.map(r => `<option value="${esc(r.name)}">${esc(r.title)}</option>`).join("");
       } catch (e) {}
     }
+    let reportShownQuery = null;   // t305u: the report + filters the displayed results belong to
+    function reportQueryKey() {
+      const n = (document.getElementById("report-name") || {}).value || "";
+      return n + "?" + filterQuery();
+    }
+    function reportSelectionChanged() {   // t305u: don't leave results of another report/filter on screen as if current
+      const stale = document.getElementById("report-stale");
+      if (!stale) return;
+      const has = !!((document.getElementById("report-table") || {}).innerHTML || "").trim();
+      stale.hidden = !(has && reportShownQuery !== null && reportShownQuery !== reportQueryKey());
+    }
     async function loadReport() {
       fillFilterTypes();
       const name = document.getElementById("report-name").value;
@@ -2536,6 +2556,8 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         const cols = data.columns || [];
         const rows = (data.rows || []).map(r => `<tr>${cols.map(c => `<td>${esc(c === "policy_type" ? policyDisplayName(r[c]) : r[c])}</td>`).join("")}</tr>`);
         document.getElementById("report-table").innerHTML = dashTable(cols, rows, "No rows for this report.");
+        reportShownQuery = reportQueryKey();
+        reportSelectionChanged();
       } catch (e) {
         document.getElementById("report-totals").textContent = "Could not reach the server.";
       }
@@ -2577,6 +2599,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
 
     async function loadDashboard() {
       if (!adminToken) return;
+      if (typeof loadSalesStatus === "function") loadSalesStatus();   // t305u: Refresh also re-reads the sales switch
       fillFilterTypes();
       try {
         const d = await adminFetch("/api/admin/dashboard");
@@ -3239,6 +3262,10 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     `;
     header.appendChild(ownerDiv);
     loadSalesStatus();
+    ["report-name", "report-period", "flt-q", "flt-type", "flt-pstatus", "flt-cstatus", "flt-datefield", "flt-from", "flt-to"].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) { el.addEventListener("change", reportSelectionChanged); el.addEventListener("input", reportSelectionChanged); }
+    });   // t305u
 
     // ---------------------------------------------------------------- t172u: TCP&C Referral Partners
     // Amounts arrive as integer hundredths of a Xanax; shown as e.g. 1.24 Xanax (integer math only).

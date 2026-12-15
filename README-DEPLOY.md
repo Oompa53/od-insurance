@@ -12,7 +12,7 @@ The same files run on the Chromebook (`python app.py`) and on Railway (gunicorn)
 | `DATA_DIR` | `/data` | Where the database lives (`DB_PATH` can name the file directly instead). |
 | `TORN_OWNER_KEY` | OompaX's 16-character **Limited** Torn key | Payment detection (your events) and overdose detection (players' public drug stats). Never logged or sent to the browser. |
 | `ADMIN_SECRET` (optional) | any long random string | Keeps the owner dashboard session valid across restarts. Without it you just validate again after a restart. |
-| `PUBLIC_API_BASE` (optional) | e.g. `https://od-insurance.up.railway.app` | Only if the page is hosted somewhere other than the API. Not needed on Railway: the page calls its own address. |
+| `PUBLIC_API_BASE` (optional) | e.g. `https://www.tornodinsurance.com` | Only if the page is hosted somewhere other than the API. Not needed on Railway: the page calls its own address. |
 | Replicas | 1 | Never scale out: one database file, one poller. |
 | Healthcheck path | `/healthz` | Returns `{"ok": true, "poller_running": true, ...}`. |
 
@@ -43,7 +43,7 @@ railway up                         # upload and build this folder (creates the s
 railway volume add --mount-path /data
 railway variable set DATA_DIR=/data
 printf '%s' 'YOUR_LIMITED_KEY' | railway variable set TORN_OWNER_KEY --stdin
-railway domain                     # generates https://<name>.up.railway.app
+railway domain                     # generates https://<name>.up.railway.app; this service is od-insurance-production.up.railway.app, live site https://www.tornodinsurance.com
 ```
 
 Then set Healthcheck Path `/healthz` in the dashboard (Settings → Deploy) and run `railway up` again.

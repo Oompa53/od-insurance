@@ -5136,21 +5136,33 @@ def admin_notify_test():
         return problem
     url, source = discord_webhook()
     if not url:
+        log.warning("Discord test message not sent: webhook %s", "invalid (not a Discord webhook URL)" if source == "invalid" else "not configured")
         return jsonify({"success": False, "result": "not_configured",
-                        "message": "Not configured" + (" (the configured webhook is not a Discord webhook URL)" if source == "invalid" else "")
+                        "message": "Not configured" + (" (the configured webhook is not a Discord webhook URL: check it starts with https://discord.com/api/webhooks/)" if source == "invalid" else "")
                                    + ": set DISCORD_WEBHOOK_URL (or discord_webhook.txt)."}), 200
     now = time.time()
     with _notify_lock:
         _notify_test_hits[:] = [t for t in _notify_test_hits if now - t < NOTIFY_TEST_LIMIT[1]]
         if len(_notify_test_hits) >= NOTIFY_TEST_LIMIT[0]:
+            log.info("Discord test message not sent: too many test messages in the last minute")
             return jsonify({"success": False, "result": "rate_limited",
                             "message": "Too many test messages. Please wait a minute and try again."}), 429
         _notify_test_hits.append(now)
     ok, detail = _discord_post(url, NOTIFY_TEST_TEXT)
-    if not ok:
+    # t306u: always log the outcome (never the URL), so the Railway log shows what Discord answered.
+    if ok:
+        log.info("Discord test message sent (%s)", detail)
+    else:
         log.warning("Discord test message failed: %s", detail)
-    return jsonify({"success": ok, "result": "sent" if ok else "failed",
-                    "message": "Sent" if ok else f"Failed ({detail})", "alerts_enabled": notify_switch_on()})
+    switch = notify_switch_on()
+    if ok:
+        message = f"Sent ({detail}). Check your Discord channel."
+        if not switch:
+            message += " Alerts are switched off; the test is sent anyway."
+    else:
+        message = f"Failed: {detail}"
+    return jsonify({"success": ok, "result": "sent" if ok else "failed", "detail": detail,
+                    "message": message, "alerts_enabled": switch})
 
 
 @app.post("/api/admin/sales")
@@ -6732,24 +6744,37 @@ _notify_lock = threading.Lock()
 _notify_threads = []
 
 
+DISCORD_WEBHOOK_RE = re.compile(r"^https://(?:(?:ptb|canary)\.)?discord(?:app)?\.com/api/(?:v\d{1,2}/)?webhooks/[^/\s]+(?:/[^/\s]+)*$")
+
+
+def _clean_webhook(value):
+    """t306u: trim whitespace, a UTF-8 BOM, surrounding quotes and a pasted 'DISCORD_WEBHOOK_URL=' prefix."""
+    v = str(value or "").replace("\ufeff", "").strip()
+    if v.upper().startswith("DISCORD_WEBHOOK_URL="):
+        v = v.split("=", 1)[1].strip()
+    for _ in range(2):
+        if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
+            v = v[1:-1].strip()
+    v = re.split(r"[?#]", v, maxsplit=1)[0].strip()   # drop ?wait=true or #fragments copied from docs
+    return v
+
+
 def _valid_webhook(url):
-    url = (url or "").strip()
-    return bool(url) and url.startswith(DISCORD_WEBHOOK_PREFIXES) and len(url) > max(len(p) for p in DISCORD_WEBHOOK_PREFIXES) \
-        and not any(ch.isspace() for ch in url)
+    return bool(DISCORD_WEBHOOK_RE.match(_clean_webhook(url)))
 
 
 def discord_webhook():
     """(url, source) where source is 'env' or 'file'; (None, None) if not configured; (None, 'invalid') if set but not a
-    Discord webhook URL."""
-    env = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
+    Discord webhook URL. t306u: the returned URL is cleaned (whitespace, quotes, BOM, variable-name prefix removed)."""
+    env = _clean_webhook(os.environ.get("DISCORD_WEBHOOK_URL", ""))
     if env:
         return (env, "env") if _valid_webhook(env) else (None, "invalid")
     for folder in dict.fromkeys([BASE_DIR, DATA_DIR]):
         path = os.path.join(folder, "discord_webhook.txt")
         try:
             if os.path.exists(path):
-                with open(path, encoding="utf-8") as f:
-                    val = f.read().strip()
+                with open(path, encoding="utf-8-sig") as f:
+                    val = _clean_webhook(f.read())
                 if val:
                     return (val, "file") if _valid_webhook(val) else (None, "invalid")
         except OSError:
@@ -6767,19 +6792,31 @@ def log_discord_status():
         log.info("Discord notifications: off")
 
 
+def _discord_reason(code):
+    """t306u: plain-language reason for a Discord HTTP status (never includes the URL)."""
+    return {400: "Discord rejected the message", 401: "invalid webhook", 403: "webhook not allowed or blocked",
+            404: "webhook not found (deleted or wrong URL)", 429: "rate limited by Discord, try again shortly"}.get(
+        code, "Discord server error, try again later" if code >= 500 else "unexpected response")
+
+
 def _discord_post(url, content):
     """POST {"content": ...} to the webhook. Returns (ok, detail). Never raises; never includes the URL in detail."""
     body = json.dumps({"content": content[:DISCORD_MAX_CONTENT], "allowed_mentions": {"parse": []}}).encode("utf-8")
     req = urllib.request.Request(url, data=body, method="POST",
-                                 headers={"Content-Type": "application/json", "User-Agent": "od-insurance-notify"})
+                                 headers={"Content-Type": "application/json", "User-Agent": "od-insurance-notify (https://www.tornodinsurance.com)"})
     try:
         with urllib.request.urlopen(req, timeout=DISCORD_TIMEOUT) as resp:
             code = resp.getcode()
         return 200 <= code < 300, f"HTTP {code}"
     except urllib.error.HTTPError as e:
-        return False, "HTTP 429 (rate limited, dropped)" if e.code == 429 else f"HTTP {e.code}"
+        return False, f"HTTP {e.code}: {_discord_reason(e.code)}"
     except Exception as e:
-        return False, type(e).__name__
+        reason = getattr(e, "reason", e)
+        if isinstance(e, TimeoutError) or isinstance(reason, TimeoutError) or "timed out" in str(reason).lower():
+            return False, "network timeout: Discord did not answer in time"
+        if isinstance(e, ValueError) and not isinstance(reason, OSError):
+            return False, "invalid URL format"
+        return False, f"network error ({type(reason).__name__ if reason is not e else type(e).__name__}): could not reach Discord"
 
 
 def _notify_clean(text, limit=120):
@@ -6885,7 +6922,7 @@ def _notify_dispatch(contents):
             try:
                 ok, detail = _discord_post(url, content)
                 if not ok:
-                    log.warning("Discord notification failed: %s", detail)
+                    log.warning("Discord notification failed (%s): %s", kind, detail)
             except Exception as e:
                 log.warning("Discord notification failed: %s", type(e).__name__)
     t = threading.Thread(target=run, name="discord-notify", daemon=True)
