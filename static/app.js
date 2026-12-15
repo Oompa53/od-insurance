@@ -14,7 +14,19 @@
       if (!u.hostname) return { error: "That is not a valid address." };
       if (u.username || u.password) return { error: "Do not put a user name or password in the address." };
       if (u.search || u.hash) return { error: "Use the plain address, without ? or #." };
-      return { value: (u.origin + u.pathname).replace(/\/+$/, "") };
+      const value = (u.origin + u.pathname).replace(/\/+$/, "");
+      if (!apiBaseAllowed().includes(value)) {
+        return { error: "Only this site, Local (http://localhost:5000) or Railway (https://od-insurance-production.up.railway.app) can be used." };
+      }
+      return { value };
+    }
+    // t338: the saved choice must be one of these (the same list the server's connect-src allows), so a value
+    // planted in the browser's saved settings can never send requests, keys or owner tokens anywhere else.
+    function apiBaseAllowed() {
+      const list = [API_BASE, "https://od-insurance-production.up.railway.app", "http://localhost:5000", "http://127.0.0.1:5000"];
+      const cfg = window.OD_CONFIG && window.OD_CONFIG.apiBase;
+      if (cfg) list.push(String(cfg).replace(/\/+$/, ""));
+      return list;
     }
     function apiBaseSaved() {
       try {

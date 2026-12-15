@@ -146,6 +146,24 @@ All three jobs follow the Discord alerts switch (and `NOTIFY_DISABLE` with `back
 - Owner dashboard: every `/api/admin/*` call needs the session token; failed owner logins are rate-limited per IP and
   globally (20 failures per 10 minutes). **Log out** (dashboard header) invalidates every open owner session.
 
+## Running the tests (t338u)
+
+The `tests/` folder is an automatic regression suite: owner-only admin routes, one claim per overdose, the strict
+CSP and security headers, players' keys never stored or logged, the payout override cap, and the daily jobs. It uses a
+temporary database, fake Torn and Discord, and blocks network calls, so it needs no API key, owner key or webhook and
+never touches `od_insurance_v2.db`.
+
+On the Chromebook (once; installs pytest into the existing venv only, production is not affected):
+
+```bash
+cd ~/od-insurance
+venv/bin/pip install -r requirements-dev.txt
+venv/bin/python -m pytest tests
+```
+
+GitHub also runs the same tests on every push and pull request (`.github/workflows/tests.yml`, no secrets used).
+Railway ignores both; `install.sh` and `requirements.txt` are unchanged.
+
 ## Moving existing Chromebook data to Railway (optional)
 
 Stop the Chromebook server, then upload the database to the volume and redeploy:

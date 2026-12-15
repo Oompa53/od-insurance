@@ -322,7 +322,8 @@ if TRUSTED_PROXIES:
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 # t327u: the only files served from static/ (the page's script and styles; strict CSP allows same-origin files only)
 STATIC_FILES = {"app.js": "application/javascript", "od-referrals.js": "application/javascript",
-                "tailwind.css": "text/css", "od-head.css": "text/css", "od-body.css": "text/css"}
+                "tailwind.css": "text/css", "od-head.css": "text/css", "od-body.css": "text/css",
+                "favicon.svg": "image/svg+xml"}
 _poll_lock = threading.Lock()
 _od_lock = threading.RLock()
 _od_pass_lock = threading.Lock()   # one overdose pass at a time (poller vs. "check now")
@@ -4989,7 +4990,7 @@ def require_owner():
     """Owner check for admin routes: a signed session token (Authorization: Bearer ...), or the owner's
     Torn key in the JSON body (verified with Torn, never stored). Returns None if OK, else an error response."""
     auth = request.headers.get("Authorization", "")
-    token = auth[7:].strip() if auth.lower().startswith("bearer ") else request.headers.get("X-Admin-Token")
+    token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""   # t338: Bearer only (X-Admin-Token retired)
     if token:
         if verify_admin_token(token):
             return None
@@ -5144,7 +5145,7 @@ def rate_limit_player(bucket, player_id):
 
 def _has_owner_token():
     auth = request.headers.get("Authorization", "")
-    token = auth[7:].strip() if auth.lower().startswith("bearer ") else request.headers.get("X-Admin-Token")
+    token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""   # t338: Bearer only (X-Admin-Token retired)
     return bool(token) and verify_admin_token(token) is not None
 
 
@@ -5250,6 +5251,14 @@ def static_file(name):
     return resp
 
 
+@app.get("/favicon.ico")
+def favicon():
+    """t338: browsers ask for /favicon.ico on their own; answer with the page icon (same file as static/favicon.svg)."""
+    resp = send_from_directory(STATIC_DIR, "favicon.svg", mimetype="image/svg+xml", max_age=0)
+    resp.headers["Cache-Control"] = "public, max-age=86400"
+    return resp
+
+
 @app.get("/healthz")
 def healthz():
     """t327u: health only. Owner key and poller details are not public (the owner dashboard shows them)."""
@@ -5313,15 +5322,15 @@ def change_notify_switch(on, via):
 @app.route("/api/admin/notify", methods=["GET", "POST"])
 def admin_notify():
     """t295u: owner-only Discord alerts switch. GET: state. POST {enabled: bool}: turn alerts on/off."""
+    problem = _owner_problem()   # t338: owner check first, then the body
+    if problem:
+        return problem
     data = json_body() if request.method == "POST" else {}
     if request.method == "POST":
         if data is None:
             return err("Request body must be JSON.")
         if not isinstance(data.get("enabled"), bool):
             return err("enabled must be true or false.")
-    problem = _owner_problem()
-    if problem:
-        return problem
     out = {"success": True}
     if request.method == "POST":
         changed, notice = change_notify_switch(data["enabled"], "dashboard")
@@ -5377,16 +5386,16 @@ def admin_notify_test():
 @app.post("/api/admin/sales")
 def admin_sales():
     """Owner-only sales switch. Body: {api_key, sales_open: bool, message?} (or an owner session token)."""
+    problem = require_owner()  # key is never stored or logged; t338: owner check first, then the body
+    if problem:
+        if problem[1] == 403 and not isinstance(getattr(g, "key_access_error", None), KeyAccessError):
+            return err("Only the owner can change sales.", 403)
+        return problem
     data = json_body()
     if data is None:
         return err("Request body must be JSON.")
     if not isinstance(data.get("sales_open"), bool):
         return err("sales_open must be true or false.")
-    problem = require_owner()  # key is never stored or logged
-    if problem:
-        if problem[1] == 403 and not isinstance(getattr(g, "key_access_error", None), KeyAccessError):
-            return err("Only the owner can change sales.", 403)
-        return problem
     conn = db()
     with conn:
         was_open, _ = get_sales(conn)
@@ -6002,12 +6011,12 @@ def admin_referral_reward(reward_id, action):
 @app.post("/api/admin/referrals/settings")
 def admin_referral_settings():
     """Body: {enrollment_open?: bool, pilot_end?: 'YYYY-MM-DD'}. Pausing stops NEW enrollment only; earned commissions stay."""
+    problem = require_owner()   # t338: owner check first, then the body
+    if problem:
+        return problem
     data = json_body()
     if data is None:
         return err("Request body must be JSON.")
-    problem = require_owner()
-    if problem:
-        return problem
     eo = data.get("enrollment_open")
     if eo is not None and not isinstance(eo, bool):
         return err("enrollment_open must be true or false.")
@@ -6212,14 +6221,14 @@ AUTH_UNAVAILABLE_MESSAGE = "Could not verify your Custom API Key right now. Plea
 
 def authorize_player_request(requested_pid):
     """Auth for customer-scoped data. Accepts either
-      - the owner's signed session token (Authorization: Bearer ... or X-Admin-Token; HMAC checked with
+      - the owner's signed session token (Authorization: Bearer ...; HMAC checked with
         hmac.compare_digest in verify_admin_token, same as every owner route), or
       - a Torn API key in the JSON body (`api_key`), verified server-side with torn_user (the same check as
         /api/validate-key: Public keys accepted since t222u, player id read from Torn). The key's player must be the requested
         player, or the owner. Keys are never read from the query string, never stored and never logged.
     `requested_pid` None = the player comes from the key alone. Returns (player_id, None) or (None, error response)."""
     auth = request.headers.get("Authorization", "")
-    token = auth[7:].strip() if auth.lower().startswith("bearer ") else request.headers.get("X-Admin-Token")
+    token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""   # t338: Bearer only (X-Admin-Token retired)
     if token:
         if verify_admin_token(token) and requested_pid is not None:
             return requested_pid, None

@@ -1,0 +1,3 @@
+# Test-only dependencies (not used by install.sh or production).
+-r requirements.txt
+pytest>=8,<9
