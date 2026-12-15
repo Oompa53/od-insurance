@@ -748,6 +748,7 @@
       currentPlayerId = parseInt(raw, 10);
       currentApiKey = null;
       keylessSession = true;
+      renderPolicyReminders([]);   // t339u: policy history (and its reminders) needs a validated key
       hasOdx = false;
       odxMode = null;
       odxDeclared = false;
@@ -763,6 +764,7 @@
       loadSalesStatus();
       const h = document.getElementById("policy-history");
       if (h) h.innerHTML = `<p class="text-slate-400">Validate your Public or Custom API Key to load history.</p>`;
+      renderPolicyReminders([]);   // t339u
       fillClaimPolicies([]);
       loadLoyalty();
     }
@@ -816,7 +818,7 @@
     }
 
     async function loadHistory() {
-      if (!currentPlayerId || (typeof keylessSession !== "undefined" && keylessSession)) return;
+      if (!currentPlayerId || (typeof keylessSession !== "undefined" && keylessSession)) { renderPolicyReminders([]); return; }
       const el = document.getElementById("policy-history");
       try {
         // t198u: the server requires the validated key (POST body, never the URL) to return this player's policies.
@@ -828,6 +830,7 @@
           return;
         }
         const history = await res.json();
+        renderPolicyReminders(history);   // t339u
         if (!history || history.length === 0) {
           el.innerHTML = `<p class="text-slate-400">No policies found.</p>`;
           fillClaimPolicies([]);
@@ -860,6 +863,64 @@
       } catch (e) {
         el.innerHTML = `<p class="text-slate-400">Could not load history.</p>`;
       }
+    }
+
+
+    // ---- t339u: renewal reminders + one-click Renew -------------------------------------------------------------------
+    // The server marks history rows that expire soon (last 24h, or the last quarter of a shorter policy) or expired in the
+    // last 48h. Renew is a normal purchase: it selects the same card and coverage (multiplier) at today's price and runs
+    // sendPremium, so /api/register applies every rule (sales pause, policy limits, Overdose X, unpaid 24h sunset).
+    let policyReminderRows = [];
+    let renewInFlight = false;
+    function policyReminderText(p) {
+      if (p.renewal_pending) return "Renewal awaiting payment.";
+      if (p.reminder === "expiring") return `Expires in ${formatTimeLeft(p.end_time)} (ends ${fmtTime(p.end_time)}).`;
+      return `Expired on ${fmtTime(p.end_time)}.`;
+    }
+    function renderPolicyReminders(history) {
+      const box = document.getElementById("policy-reminders");
+      policyReminderRows = (Array.isArray(history) ? history : []).filter(p => p && (p.reminder === "expiring" || p.reminder === "expired"));
+      if (!box) return;
+      if (!policyReminderRows.length) { box.innerHTML = ""; if (box.classList) box.classList.add("hidden"); return; }
+      const rows = policyReminderRows.map(p => {
+        const sold = !!policies.find(x => x.id === p.policy_type);
+        const button = p.renewable && sold
+          ? `<button type="button" class="od-btn od-btn-warn od-btn-xs" data-renew="${Number(p.id)}" data-click="renewPolicy" data-args='[${Number(p.id)}]'>Renew</button>`
+          : "";
+        const extra = !p.renewal_pending && !(p.renewable && sold)
+          ? `<p class="text-xs text-slate-400">No longer sold. Choose a new policy in Select Your Policy.</p>`
+          : "";
+        return `
+          <div class="mt-2 flex flex-wrap items-center justify-between gap-2 bg-slate-800/50 rounded p-3" data-reminder="${esc(p.reminder)}">
+            <div class="text-left">
+              <p class="font-semibold text-white">${esc(policyDisplayName(p.policy_type))} (ID ${Number(p.id)})</p>
+              <p class="text-sm ${p.reminder === "expiring" ? "text-amber-300" : "text-slate-300"}">${esc(policyReminderText(p))}</p>
+              ${extra}
+            </div>
+            ${button}
+          </div>`;
+      }).join("");
+      box.innerHTML = `
+        <p class="text-sm font-semibold text-amber-300">Renewal reminder</p>
+        ${rows}
+        <p class="text-xs text-slate-400 mt-2">Renew starts a new purchase of the same policy at today's price. If the old policy is still active, the new one replaces it when your payment is received.</p>`;
+      if (box.classList) box.classList.remove("hidden");
+    }
+    async function renewPolicy(policyId) {
+      if (renewInFlight) return;
+      const old = policyReminderRows.find(x => Number(x.id) === Number(policyId));
+      const p = old ? policies.find(x => x.id === old.policy_type) : null;
+      if (!old || !old.renewable || !p) return;
+      // Same coverage as before if the card still offers it (else the card's lowest tier); the price is today's.
+      const mult = p.multipliers.includes(Number(old.multiplier)) ? Number(old.multiplier) : (typeof lowestTier === "function" ? lowestTier(p) : 1);
+      selectedPolicyId = p.id;
+      const secId = sectionOfPolicy(p.id);
+      if (secId) { openSections.add(secId); userCollapsed.delete(secId); }
+      setBuyPolicyOpen(true, false);
+      chooseTier(p.id, mult);
+      renderPolicies();
+      renewInFlight = true;
+      try { await sendPremium(p.id); } finally { renewInFlight = false; }
     }
 
     // Dose-capped policies (30-Day Monthly Flex; Weekly / Catastrophic Stack sold since the hard cap): live dose count from the server (dose_cap / doses_used / doses_remaining / end_reason).

@@ -837,6 +837,40 @@ def policy_display_name(code):
     return POLICY_DISPLAY_NAMES.get(code, code)
 
 
+# t339u: on-site renewal reminders in the customer's policy history (display only; renewing is a normal /api/register
+# purchase at today's catalog price, so every purchase rule still applies on the server).
+RENEW_SOON_MAX = 24 * 3600          # "expires soon": the last 24h of cover...
+RENEW_SOON_FRACTION = 4             # ...or the last quarter of a shorter policy (2h Single Xanax: last 30 minutes)
+RENEW_EXPIRED_WINDOW = 48 * 3600    # "expired recently": up to 48h after cover ended
+
+
+def renewal_info(r, st, now, rows):
+    """Reminder fields for one history row. rows = all of this player's policies (to spot a renewal already bought).
+    reminder: 'expiring' | 'expired' | None. renewable: a Renew button may be shown (type still sold, no renewal pending)."""
+    out = {"reminder": None, "renewable": False, "renewal_pending": False}
+    end = int(r["end_time"] or 0)
+    if not end or r["paid_at"] is None or st not in ("active", "expired", "claimed"):
+        return out
+    cfg = POLICIES.get(r["policy_type"]) or {}
+    duration = int((r["duration_hours"] or cfg.get("hours") or 0) * 3600)
+    soon = min(RENEW_SOON_MAX, duration // RENEW_SOON_FRACTION) if duration > 0 else RENEW_SOON_MAX
+    if st == "active" and end - now <= soon:
+        reminder = "expiring"
+    elif st in ("expired", "claimed") and end <= now < end + RENEW_EXPIRED_WINDOW:
+        reminder = "expired"
+    else:
+        return out
+    newer = [status_of(x, now) for x in rows if x["id"] > r["id"] and x["player_id"] == r["player_id"]
+             and x["policy_type"] == r["policy_type"]]
+    if "active" in newer:
+        return out                       # already renewed and covered
+    out["reminder"] = reminder
+    out["renewal_pending"] = "pending" in newer
+    out["renewable"] = (not out["renewal_pending"] and r["policy_type"] in SELLABLE_TYPES
+                        and not cfg.get("retired"))
+    return out
+
+
 def check_rules(conn, player_id, policy_type, now, exclude_id=None):
     """Return an error message if buying/activating policy_type now breaks a rule, else None."""
     rows = conn.execute("SELECT * FROM policies WHERE player_id = ? AND status = 'active'", (player_id,)).fetchall()
@@ -6354,6 +6388,8 @@ def history(player_id=None):
             "status": st, "status_label": status_label_of(r, st, now), "note": rename_policy_display(r["note"]),
             "active": int(st == "active"), "claimable": int(bool(claimable(r, now))),
             **_dose_fields(r, now),
+            "multiplier": _policy_field(r, "multiplier"),   # t339u: Renew pre-selects the same coverage (priced today)
+            **renewal_info(r, st, now, rows),
         })
     return jsonify(out)
 
