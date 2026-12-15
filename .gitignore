@@ -12,3 +12,4 @@ venv/
 __pycache__/
 *.pyc
 *.zip
+discord_webhook.txt

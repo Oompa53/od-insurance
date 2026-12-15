@@ -79,6 +79,30 @@ Stop the Chromebook server, then upload the database to the volume and redeploy:
 railway volume files upload ~/od-insurance/od_insurance_v2.db /od_insurance_v2.db --overwrite
 ```
 
+## Discord notifications (optional, t290u)
+
+The owner can get a Discord message when a new claim is filed (automatic, Claim Bot or forwarded event), when a
+forwarded event needs attention, and when a new unmatched payment arrives. Notifications are off until a webhook
+URL is configured. The URL is never logged and never sent to the browser.
+
+1. In Discord, open your private channel: **Edit Channel → Integrations → Webhooks → New Webhook → Copy Webhook URL**.
+2. **Chromebook:** in `~/od-insurance`, run `nano discord_webhook.txt`, paste the URL, save (Ctrl+O, Enter, Ctrl+X),
+   then `chmod 600 discord_webhook.txt`. Do not paste the URL anywhere else. `discord_webhook.txt` is git-ignored.
+   If the database lives on a data folder (`DATA_DIR`), the file can also be placed there.
+3. **Railway:** open the service → **Variables** → add `DISCORD_WEBHOOK_URL` with the URL as the value → deploy.
+   The environment variable takes priority over the file.
+4. Restart the app (Chromebook) and check:
+   ```bash
+   venv/bin/python app.py notify-status   # on/off and where the setting came from (never the URL)
+   venv/bin/python app.py notify-test     # sends a test message and says whether it worked
+   ```
+   The log shows `Discord notifications: on` or `Discord notifications: off` at startup. The owner dashboard's
+   Settings & Help card shows the same on/off state.
+
+The URL must start with `https://discord.com/api/webhooks/` or `https://discordapp.com/api/webhooks/`. Notifications are
+sent in the background after the change is saved, so a Discord outage never affects claims or payments. If Discord
+answers "too many requests" (429), that message is dropped.
+
 ## Notes
 
 - Railway's `railway.json` (Config as Code) is deprecated and can't be used by new services, so the start command

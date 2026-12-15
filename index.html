@@ -1117,6 +1117,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
           <p class="od-help">Policy sales: <span id="od-sales-state-2" class="od-sales-state" data-state="">…</span> <button type="button" onclick="toggleSales()" class="od-btn od-btn-muted od-btn-xs">Pause / resume sales</button>. Pausing blocks new purchases only. From the terminal in ~/od-insurance: <code>venv/bin/python app.py sales status</code>, <code>venv/bin/python app.py sales off</code>, <code>venv/bin/python app.py sales on</code>.</p>
           <p class="od-help">Referral enrollment, the pilot end date and the weekly referral payout are in <button type="button" class="od-linkbtn" onclick="odGo('od-sec-referrals')">5 · Referrals</button>.</p>
           <p class="od-help">The Xanax price of a paid claim is set in <button type="button" class="od-linkbtn" onclick="odGo('owner-stats')">Owner stats</button> (Overview). <b>Check payments &amp; ODs now</b> at the top runs the automatic checks straight away; otherwise they run on their own schedule.</p>
+          <p class="od-help" id="od-notify-line">Notifications: Discord alerts <span id="od-notify-state" class="od-sales-state" data-state="">…</span>. Setup: create a webhook in your Discord channel (Edit Channel → Integrations → Webhooks → New Webhook → Copy Webhook URL). On the Chromebook, save it in <code>discord_webhook.txt</code> in ~/od-insurance and run <code>chmod 600 discord_webhook.txt</code>; on Railway, add the variable <code>DISCORD_WEBHOOK_URL</code>. Restart the app, then check with <code>venv/bin/python app.py notify-test</code>. Alerts are sent for new claims, forwarded events needing attention and new unmatched payments.</p>
         </div>
       </div>
       <div class="od-card" id="od-howto" style="--accent:#f59e0b">
@@ -2771,6 +2772,8 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         tile("Refunds owed", s.refunds_owed, `${s.refunds_owed_xanax} Xanax`, "undo", "red"),
         tile("Unmatched payments", s.unmatched_open, `${s.unmatched_open_xanax} Xanax` + (s.unmatched_new ? ` · ${s.unmatched_new} new` : ""), "inbox", "pink")
       ].join("");
+      const nEl = document.getElementById("od-notify-state");   // t290u: on/off only
+      if (nEl) { const on = !!s.discord_notifications; nEl.textContent = on ? "ON" : "OFF"; nEl.setAttribute("data-state", on ? "on" : "off"); }
       document.getElementById("dash-status").textContent =
         (s.owner_key_configured ? "" : "No owner key on the server: payments and overdoses are not detected automatically. ") +
         `Last payment check: ${fmtTime(s.last_payment_check)}. Last overdose check: ${fmtTime(s.last_overdose_check)}.`;

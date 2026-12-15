@@ -358,8 +358,37 @@ OWNER_LIMITER = RateLimiter(OWNER_BUDGET_PER_MIN)
 
 
 # ----------------------------------------------------------------------------- database
+class _NotifyConnection(sqlite3.Connection):
+    """t290u: a connection that remembers owner notifications queued inside a transaction and sends them only
+    after that transaction commits (they are dropped on rollback)."""
+    _notify_depth = 0
+
+    def __enter__(self):
+        self._notify_depth += 1
+        return super().__enter__()
+
+    def commit(self):
+        super().commit()
+        _notify_flush(self)
+
+    def rollback(self):
+        _notify_drop(self)
+        super().rollback()
+
+    def __exit__(self, exc_type, exc, tb):
+        # sqlite3's context manager commits/rolls back internally without calling commit()/rollback(), so decide here.
+        self._notify_depth = max(0, self._notify_depth - 1)
+        try:
+            return super().__exit__(exc_type, exc, tb)
+        finally:
+            if exc_type is None and not self.in_transaction and self._notify_depth == 0:
+                _notify_flush(self)
+            elif exc_type is not None:
+                _notify_drop(self)
+
+
 def db():
-    conn = sqlite3.connect(DB_PATH, timeout=15)
+    conn = sqlite3.connect(DB_PATH, timeout=15, factory=_NotifyConnection)
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -2059,6 +2088,8 @@ def process_events(conn, events, now):
                       reason, now))
         done.add(eid)
         log.info("Unmatched payment recorded (event %s): %s", eid, reason)
+        if conn.execute("SELECT changes()").fetchone()[0]:
+            notify_unmatched(conn, eid)   # t290u: new row only; sent after commit
     return activated
 
 
@@ -2397,6 +2428,7 @@ def _file_claim(conn, policy, status, drug, od_count, t0, t1, now, note, stats=N
          json.dumps(breakdown), note, verdict, vjson))
     conn.execute("UPDATE policies SET claims_used = claims_used + 1 WHERE id = ?", (policy["id"],))
     stamp_claim(conn, cur.lastrowid)
+    notify_claim(conn, cur.lastrowid)   # t290u: sent after commit
     return cur.lastrowid
 
 
@@ -2850,6 +2882,7 @@ def summary(conn, now):
         "xanax_owed": to_pay[1] + refunds[1],
         "xanax_received": recv_pol + recv_unm, "xanax_paid_out": paid_out, "xanax_refunded": refunded,
         "owner_key_configured": bool(load_owner_key()),
+        "discord_notifications": bool(discord_webhook()[0]),   # t290u: on/off only, never the URL
         "last_payment_check": int(_last_poll) or None, "last_overdose_check": int(_last_od_poll) or None,
     }
 
@@ -6277,6 +6310,7 @@ def file_manual_claim(conn, policy, event_text, now, stats=None, fetch_error=Non
          payout, json.dumps(breakdown), note, verdict, json.dumps(info)))
     conn.execute("UPDATE policies SET claims_used = claims_used + 1 WHERE id = ?", (policy["id"],))
     stamp_claim(conn, cur.lastrowid)
+    notify_claim(conn, cur.lastrowid)   # t290u: sent after commit
     return "ok", cur.lastrowid, f"Claim #{cur.lastrowid} submitted. Payouts are sent within 8 hours."
 
 
@@ -6469,6 +6503,8 @@ def _record_forward(conn, eid, f, ts, raw, outcome, reason, now, claim_id=None, 
                  (eid, (f or {}).get("sender_id"), (f or {}).get("sender_name"), ts,
                   od.get("od_time") or (f or {}).get("od_time"), od.get("drug"), raw[:2000], outcome, reason,
                   claim_id, policy_id, now))
+    if conn.execute("SELECT changes()").fetchone()[0]:
+        notify_forward(conn, eid, outcome)   # t290u: new row only, needs_review / unmatched; sent after commit
 
 
 def _forward_policies(conn, player_id, drug, od_time):
@@ -6575,6 +6611,197 @@ def list_forwarded(conn, which="open", limit=200):
     rows = conn.execute(f"SELECT * FROM forwarded_events WHERE {where} ORDER BY event_time DESC, id DESC LIMIT ?",
                         (limit,)).fetchall()
     return [{**dict(r), "profile_url": _profile(r["sender_id"]) if r["sender_id"] else None} for r in rows]
+
+
+# ----------------------------------------------------------------------------- Discord owner notifications (t290u)
+# Optional. The webhook URL comes from DISCORD_WEBHOOK_URL or discord_webhook.txt (BASE_DIR, then DATA_DIR).
+# It is never logged and never sent to the browser. Notifications are queued on the DB connection and sent only
+# after the transaction commits, in a background daemon thread, so they never affect a request, the poller or the DB.
+DISCORD_WEBHOOK_PREFIXES = ("https://discord.com/api/webhooks/", "https://discordapp.com/api/webhooks/")
+DISCORD_MAX_CONTENT = 1900
+DISCORD_TIMEOUT = 5
+_notify_sent = set()            # (kind, id) already queued in this process
+_notify_lock = threading.Lock()
+_notify_threads = []
+
+
+def _valid_webhook(url):
+    url = (url or "").strip()
+    return bool(url) and url.startswith(DISCORD_WEBHOOK_PREFIXES) and len(url) > max(len(p) for p in DISCORD_WEBHOOK_PREFIXES) \
+        and not any(ch.isspace() for ch in url)
+
+
+def discord_webhook():
+    """(url, source) where source is 'env' or 'file'; (None, None) if not configured; (None, 'invalid') if set but not a
+    Discord webhook URL."""
+    env = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
+    if env:
+        return (env, "env") if _valid_webhook(env) else (None, "invalid")
+    for folder in dict.fromkeys([BASE_DIR, DATA_DIR]):
+        path = os.path.join(folder, "discord_webhook.txt")
+        try:
+            if os.path.exists(path):
+                with open(path, encoding="utf-8") as f:
+                    val = f.read().strip()
+                if val:
+                    return (val, "file") if _valid_webhook(val) else (None, "invalid")
+        except OSError:
+            return None, "invalid"
+    return None, None
+
+
+def log_discord_status():
+    url, source = discord_webhook()
+    if url:
+        log.info("Discord notifications: on (%s)", source)
+    elif source == "invalid":
+        log.warning("Discord notifications: off (the configured webhook is not a Discord webhook URL)")
+    else:
+        log.info("Discord notifications: off")
+
+
+def _discord_post(url, content):
+    """POST {"content": ...} to the webhook. Returns (ok, detail). Never raises; never includes the URL in detail."""
+    body = json.dumps({"content": content[:DISCORD_MAX_CONTENT], "allowed_mentions": {"parse": []}}).encode("utf-8")
+    req = urllib.request.Request(url, data=body, method="POST",
+                                 headers={"Content-Type": "application/json", "User-Agent": "od-insurance-notify"})
+    try:
+        with urllib.request.urlopen(req, timeout=DISCORD_TIMEOUT) as resp:
+            code = resp.getcode()
+        return 200 <= code < 300, f"HTTP {code}"
+    except urllib.error.HTTPError as e:
+        return False, "HTTP 429 (rate limited, dropped)" if e.code == 429 else f"HTTP {e.code}"
+    except Exception as e:
+        return False, type(e).__name__
+
+
+def _notify_clean(text, limit=120):
+    text = re.sub(r"\s+", " ", str(text if text is not None else "")).strip()
+    text = text.replace("@", "@\u200b")   # no @everyone / @here / role pings even if mentions were allowed
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
+def _notify_queue(conn, kind, ident, content):
+    try:
+        if not discord_webhook()[0]:
+            return
+        key = (kind, ident)
+        with _notify_lock:
+            if key in _notify_sent:
+                return
+            _notify_sent.add(key)
+        if conn.in_transaction or getattr(conn, "_notify_depth", 0) > 0:
+            conn.__dict__.setdefault("_notify_pending", []).append(content)
+        else:
+            _notify_dispatch([content])
+    except Exception as e:
+        log.warning("Discord notification not queued: %s", type(e).__name__)
+
+
+def _notify_flush(conn):
+    pending = conn.__dict__.pop("_notify_pending", None)
+    if pending:
+        _notify_dispatch(pending)
+
+
+def _notify_drop(conn):
+    conn.__dict__.pop("_notify_pending", None)
+
+
+def _notify_dispatch(contents):
+    url = discord_webhook()[0]
+    if not url:
+        return
+    def run():
+        for content in contents:
+            try:
+                ok, detail = _discord_post(url, content)
+                if not ok:
+                    log.warning("Discord notification failed: %s", detail)
+            except Exception as e:
+                log.warning("Discord notification failed: %s", type(e).__name__)
+    t = threading.Thread(target=run, name="discord-notify", daemon=True)
+    with _notify_lock:
+        _notify_threads[:] = [x for x in _notify_threads if x.is_alive()]
+        _notify_threads.append(t)
+    t.start()
+
+
+def notify_wait(timeout=10):
+    """Wait for queued notification threads (tests and CLI)."""
+    end = time.time() + timeout
+    for t in list(_notify_threads):
+        t.join(max(0.0, end - time.time()))
+
+
+_NOTIFY_SOURCE = {"auto": "automatic check", "manual": "Claim Bot (manual)", "forward": "forwarded event",
+                  "manual+auto": "Claim Bot + automatic check", "forward+auto": "forwarded event + automatic check"}
+
+
+def notify_claim(conn, claim_id):
+    try:
+        c = conn.execute("""SELECT c.id, c.policy_id, c.player_id, c.status, c.source, c.drug, c.payout, p.player_name
+                            FROM claims c LEFT JOIN policies p ON p.id = c.policy_id WHERE c.id = ?""", (claim_id,)).fetchone()
+        if c is None:
+            return
+        who = f"{_notify_clean(c['player_name'] or '?', 60)} [{c['player_id']}]"
+        status = {"pending": "pending (to pay)", "needs_review": "needs_review"}.get(c["status"], c["status"])
+        payout = "?" if c["payout"] is None else f"{c['payout']} Xanax"
+        content = (f"New claim #{c['id']}: {who}, policy #{c['policy_id']}, drug {c['drug'] or '?'}, status {status}, "
+                   f"payout {payout}, source {_NOTIFY_SOURCE.get(c['source'], c['source'] or '?')}.\n"
+                   "Review: venv/bin/python app.py claims")
+        _notify_queue(conn, "claim", c["id"], content)
+    except Exception as e:
+        log.warning("Discord claim notification skipped: %s", type(e).__name__)
+
+
+def notify_forward(conn, eid, outcome):
+    try:
+        if outcome not in ("needs_review", "unmatched"):
+            return
+        r = conn.execute("SELECT * FROM forwarded_events WHERE event_id = ?", (str(eid),)).fetchone()
+        if r is None:
+            return
+        who = f"{_notify_clean(r['sender_name'] or '?', 60)}" + (f" [{r['sender_id']}]" if r["sender_id"] else "")
+        content = (f"Forwarded event #{r['id']} ({_notify_clean(r['event_id'], 40)}) from {who}: {outcome}. "
+                   f"Reason: {_notify_clean(r['reason'] or '-', 400)}\n"
+                   "Review: venv/bin/python app.py forwards")
+        _notify_queue(conn, "forward", r["id"], content)
+    except Exception as e:
+        log.warning("Discord forward notification skipped: %s", type(e).__name__)
+
+
+def notify_unmatched(conn, event_id):
+    try:
+        u = conn.execute("SELECT * FROM unmatched_payments WHERE event_id = ?", (str(event_id),)).fetchone()
+        if u is None or u["status"] != "open":
+            return
+        who = f"{_notify_clean(u['sender_name'] or '?', 60)}" + (f" [{u['sender_id']}]" if u["sender_id"] else "")
+        amount = f"{u['qty']}x {u['item'] or '?'}" if u["qty"] else f"? {u['item'] or ''}".strip()
+        content = (f"New unmatched payment #{u['id']}: {amount} from {who}, message \"{_notify_clean(u['message'] or '(none)', 120)}\". "
+                   f"Reason: {_notify_clean(u['reason'] or '-', 300)}\n"
+                   "Review: venv/bin/python app.py unmatched")
+        _notify_queue(conn, "unmatched", u["id"], content)
+    except Exception as e:
+        log.warning("Discord unmatched notification skipped: %s", type(e).__name__)
+
+
+def cli_notify(cmd):
+    url, source = discord_webhook()
+    if cmd == "notify-status":
+        if url:
+            print(f"Discord notifications: on (source: {'DISCORD_WEBHOOK_URL environment variable' if source == 'env' else 'discord_webhook.txt file'})")
+        elif source == "invalid":
+            print("Discord notifications: off (configured value is not a Discord webhook URL)")
+        else:
+            print("Discord notifications: off (not configured)")
+        return 0
+    if not url:
+        print("Discord notifications: not configured" + (" (configured value is not a Discord webhook URL)" if source == "invalid" else ""))
+        return 1
+    ok, detail = _discord_post(url, "OD Insurance test notification: Discord alerts are working.\nReview: venv/bin/python app.py claims")
+    print(f"Discord test notification {'sent' if ok else 'failed'}: {detail}")
+    return 0 if ok else 1
 
 
 # ----------------------------------------------------------------------------- CLI
@@ -6807,6 +7034,7 @@ OWNER_COMMANDS = {"summary", "stats", "price", "claims", "unmatched", "forwards"
                   "refund-unmatched", "ignore-unmatched", "credit-unmatched", "refunded", "reports", "report"}
 
 init_db()
+log_discord_status()   # t290u: "Discord notifications: on/off", never the URL
 
 if __name__ == "__main__":
     if len(sys.argv) >= 2 and sys.argv[1] in ("-h", "--help", "help"):
@@ -6820,6 +7048,8 @@ if __name__ == "__main__":
         if len(sys.argv) != 3 or to_int(sys.argv[2]) is None:
             sys.exit("Usage: python app.py confirm <policy_id>")
         sys.exit(cli_confirm(to_int(sys.argv[2])))
+    if len(sys.argv) >= 2 and sys.argv[1] in ("notify-test", "notify-status"):
+        sys.exit(cli_notify(sys.argv[1]))
     if len(sys.argv) >= 2 and sys.argv[1] in ("poll", "odcheck"):
         if not load_owner_key():
             sys.exit("No owner key configured (TORN_OWNER_KEY or owner_key.txt).")
