@@ -1282,6 +1282,7 @@
       if (tab === "settings" && typeof odSyncSales === "function") odSyncSales();
       if (tab === "settings" && typeof loadDaily === "function") loadDaily();   // t337u
       if (tab === "settings" && typeof loadTestimonialsAdmin === "function") loadTestimonialsAdmin();   // t340u
+      if (tab === "settings" && typeof loadVisitorExclusion === "function") loadVisitorExclusion();   // t341u
       if (typeof discordAlerts !== "undefined" && discordAlerts && typeof renderDiscordAlerts === "function") renderDiscordAlerts(discordAlerts);   // t300u: both places from the shared state
       if (tab === "reports") loadReportList();
       if (tab === "uw") loadUnderwriting();
@@ -1412,7 +1413,8 @@
       document.getElementById("report-desc").textContent = spec ? spec.description : "";
       try {
         const data = await adminFetch("/api/admin/reports/" + encodeURIComponent(n) + "?" + filterQuery());
-        if (data.error) { document.getElementById("report-totals").textContent = data.error; document.getElementById("report-table").innerHTML = ""; return; }
+        if (data.error) { document.getElementById("report-totals").textContent = data.error; document.getElementById("report-table").innerHTML = ""; renderVisitorReport(n, null); return; }
+        renderVisitorReport(n, data);   // t341u
         const tot = data.totals || {};
         document.getElementById("report-totals").textContent = Object.keys(tot).length
           ? "Totals: " + Object.entries(tot).map(([k,v]) => k + " " + (v === null || v === undefined ? "—" : v)).join(" · ") : "";
@@ -2710,6 +2712,90 @@
     }
     renderComparePickers();   // t340u: after the declarations above (the catalog and COVERAGE_LABELS load earlier)
     loadTestimonials();
+
+    // ---- t341u: visitor counter (owner dashboard only) -----------------------------------------------------------
+    var visitorResetArmed = null;   // two-step reset: the "before" date of the first click ("" = all)
+    function visitorResult(text, kind) {
+      const el = document.getElementById("od-visitor-result");
+      if (!el) return;
+      el.hidden = !text;
+      el.textContent = text || "";
+      el.setAttribute("data-kind", kind || "");
+    }
+    function renderVisitorExclusion(d) {
+      if (!d) return;
+      const st = document.getElementById("od-visitor-browser-status");
+      if (st) st.textContent = d.browser_excluded ? "This browser: excluded from the visitor count." : "This browser: counted as a visitor.";
+      const ip = document.getElementById("od-visitor-ip");
+      if (ip) ip.textContent = "Your current IP: " + (d.current_ip || "?") + (d.current_ip_excluded ? " (excluded)" : "");
+      const ips = document.getElementById("od-visitor-ips");
+      if (ips && document.activeElement !== ips) ips.value = d.exclude_ips || "";
+      const ex = document.getElementById("od-visitor-exclude"), inc = document.getElementById("od-visitor-include");
+      if (ex) ex.hidden = !!d.browser_excluded;
+      if (inc) inc.hidden = !d.browser_excluded;
+    }
+    async function visitorCall(path, body) {
+      const res = await fetch(API_BASE + path, { method: body ? "POST" : "GET", headers: odOwnerHeaders(),
+        body: body ? JSON.stringify(body) : undefined });
+      const d = await res.json().catch(() => ({}));
+      if (res.status === 401) return { ok: false, msg: "Owner session expired. Validate your API key again.", d };
+      return { ok: res.ok && d.success !== false, msg: d.message || d.error || ("HTTP " + res.status), d };
+    }
+    async function loadVisitorExclusion() {
+      if (!adminToken || !document.getElementById("od-visitors")) return;
+      try {
+        const r = await visitorCall("/api/admin/visitors/exclusion");
+        if (r.ok) renderVisitorExclusion(r.d);
+      } catch (e) { /* the card keeps its last state */ }
+    }
+    async function visitorExcludeAction(path, body) {
+      visitorResult("Saving…", "busy");
+      try {
+        const r = await visitorCall(path, body || {});
+        if (r.ok) renderVisitorExclusion(r.d);
+        visitorResult(r.ok ? r.msg : "Not saved: " + r.msg, r.ok ? "ok" : "bad");
+      } catch (e) { visitorResult("Could not reach the server.", "bad"); }
+    }
+    function visitorExclude() { return visitorExcludeAction("/api/admin/visitors/exclude"); }
+    function visitorInclude() { return visitorExcludeAction("/api/admin/visitors/include"); }
+    function visitorSaveIps() {
+      const el = document.getElementById("od-visitor-ips");
+      return visitorExcludeAction("/api/admin/visitors/exclude-ips", { ips: el ? String(el.value || "") : "" });
+    }
+    async function visitorReset() {
+      const el = document.getElementById("od-visitor-reset-before");
+      const before = el ? String(el.value || "") : "";
+      const what = before ? ("visitor counts before " + before) : "ALL visitor counts";
+      if (visitorResetArmed !== before) {
+        visitorResetArmed = before;
+        visitorResult("Click Reset visitor counts again to delete " + what + ". This cannot be undone.", "busy");
+        return;
+      }
+      visitorResetArmed = null;
+      await visitorExcludeAction("/api/admin/visitors/reset", { confirm: true, before: before });
+      if ((document.getElementById("report-name") || {}).value === "visitors") loadReport();
+    }
+    function visitorDayStr(daysAgo) {
+      return new Date(Date.now() - daysAgo * 86400000).toISOString().slice(0, 10);
+    }
+    function visitorRange(which) {
+      const f = document.getElementById("flt-from"), t = document.getElementById("flt-to");
+      if (!f || !t) return;
+      if (which === "all") { f.value = ""; t.value = ""; }
+      else { const n = which === "today" ? 0 : (parseInt(which, 10) || 1) - 1; f.value = visitorDayStr(n); t.value = visitorDayStr(0); }
+      loadReport();
+    }
+    function renderVisitorReport(name, data) {
+      const range = document.getElementById("visitor-range"), per = document.getElementById("visitor-periods");
+      const on = name === "visitors";
+      if (range) range.hidden = !on;
+      if (!per) return;
+      const p = on && data && data.periods;
+      per.hidden = !p;
+      if (!p) { per.textContent = ""; return; }
+      const f = (label, x) => label + ": " + odNum(x.page_views) + " views, " + odNum(x.daily_unique_visitors) + " daily unique visitors";
+      per.textContent = [f("Today", p.today), f("Last 7 days", p.last_7_days), f("Last 30 days", p.last_30_days), f("All time", p.all_time)].join(" · ");
+    }
 
     // ---- t327u: strict Content-Security-Policy support ----------------------------------------------------------------
     // The page has no inline scripts or inline event handlers. Buttons, forms and checkboxes name a global function in

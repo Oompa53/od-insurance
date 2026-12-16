@@ -658,12 +658,19 @@
                 <option value="month">Month</option>
               </select>
             </label>
+            <span id="visitor-range" class="od-daily-row" hidden>
+              <button type="button" data-click="visitorRange" data-args='["today"]' class="od-btn od-btn-muted od-btn-xs">Today</button>
+              <button type="button" data-click="visitorRange" data-args='["7"]' class="od-btn od-btn-muted od-btn-xs">7 days</button>
+              <button type="button" data-click="visitorRange" data-args='["30"]' class="od-btn od-btn-muted od-btn-xs">30 days</button>
+              <button type="button" data-click="visitorRange" data-args='["all"]' class="od-btn od-btn-muted od-btn-xs">All time</button>
+            </span>
             <button type="button" data-click="loadReport" class="od-btn od-btn-primary"><svg class="od-ico" aria-hidden="true"><use href="#od-i-chart"/></svg>Run report</button>
             <button type="button" data-click="odDownloadReport" class="od-btn od-btn-muted"><svg class="od-ico" aria-hidden="true"><use href="#od-i-download"/></svg>Export CSV</button>
           </div>
           <p id="report-desc" class="od-card-note mb-2"></p>
           <p id="report-stale" class="od-card-note mb-2" hidden>The selection or filters changed. Click <b>Run report</b> to update the results below.</p>
           <p id="report-totals" class="od-totals mb-3"></p>
+          <p id="visitor-periods" class="od-help mb-2" hidden></p>
         </div>
         <div id="report-table" class="od-table-wrap"></div>
       </div>
@@ -829,6 +836,28 @@
           <p class="od-notify-result" id="od-daily-result" role="status" aria-live="polite" hidden></p>
           <pre class="od-daily-preview" id="od-summary-preview" hidden></pre>
           <p class="od-help">Backups go to the <code>backups</code> folder next to the database (on Railway <code>/data/backups</code>), keeping the newest 14 (<code>BACKUP_KEEP</code>). A failed backup is retried after an hour and sends one Discord alert. The summary and alerts follow the Discord alerts switch above. From the terminal: <code>venv/bin/python app.py daily-status</code>, <code>reserve</code>, <code>reserve check</code>, <code>setting reserve_threshold 1000</code>, <code>daily-summary send</code>.</p>
+        </div>
+      </div>
+      <div class="od-card" id="od-visitors">
+        <div class="od-card-head"><svg class="od-ico" aria-hidden="true"><use href="#od-i-chart"/></svg><h3>Visitors</h3><span class="od-card-note">visitor counter · exclude yourself · reset</span></div>
+        <div class="od-card-body">
+          <p class="od-help">The server counts loads of the main page, per day (TCT). Obvious bots, API calls and static files are not counted. No IP address or full browser name is stored for visitors, and normal visitors get no cookie.</p>
+          <p class="od-help" id="od-visitor-browser-status">This browser: …</p>
+          <p class="od-help od-daily-row">
+            <button type="button" id="od-visitor-exclude" data-click="visitorExclude" class="od-btn od-btn-muted od-btn-xs">Exclude this browser</button>
+            <button type="button" id="od-visitor-include" data-click="visitorInclude" class="od-btn od-btn-muted od-btn-xs">Stop excluding this browser</button>
+          </p>
+          <p class="od-help">Logging in to the owner dashboard excludes that browser for 1 year. Logging out keeps the exclusion. Do this once on each browser or device you use.</p>
+          <p class="od-help" id="od-visitor-ip">Your current IP: …</p>
+          <p class="od-help od-daily-row">
+            <label class="od-label">Excluded IP addresses (comma list) <input id="od-visitor-ips" type="text" class="od-input" autocomplete="off"></label>
+            <button type="button" data-click="visitorSaveIps" class="od-btn od-btn-muted od-btn-xs">Save excluded IPs</button>
+          </p>
+          <p class="od-help od-daily-row">
+            <label class="od-label">Reset counts before (optional) <input id="od-visitor-reset-before" type="date" class="od-input"></label>
+            <button type="button" id="od-visitor-reset" data-click="visitorReset" class="od-btn od-btn-muted od-btn-xs">Reset visitor counts</button>
+          </p>
+          <p class="od-notify-result" id="od-visitor-result" role="status" aria-live="polite" hidden></p>
         </div>
       </div>
       <p class="od-help" id="od-owner-key-check" hidden></p>

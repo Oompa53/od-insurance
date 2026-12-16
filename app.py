@@ -603,6 +603,7 @@ def init_db():
         backfill_odx_source(conn)
         init_referral_schema(conn)
         init_testimonial_schema(conn)   # t340u
+        init_visitor_schema(conn)   # t341u
         ensure_snapshot_guards(conn)
         expire_due_policies(conn, int(time.time()))   # t202u: persist anything that lapsed while the app was down
         expire_unpaid(conn, int(time.time()))        # t204u: sunset registrations left unpaid for 24h while down
@@ -3430,6 +3431,11 @@ def report_spec():
         ("policies", "Policies list", "Searchable policies list."),
         ("payments", "Payments list", "Searchable policy payments (pending and received)."),
         ("unmatched", "Unmatched-payments list", "Searchable unmatched-payments list."),
+        ("visitors", "Visitors",
+         "Page views and daily unique visitors of the main page, per UTC (TCT) day. Obvious bots, the owner (excluded "
+         "browser or IP), API calls and static files are not counted. 'Daily unique visitors' is the sum of each day's "
+         "unique visitors, so someone visiting on several days counts once per day. Use the From / To filters for a "
+         "date range. Exclusion and reset: Settings > Visitors."),
         ("faction_referrals", "Referrals by faction",
          "Referred customers grouped by their faction (from their newest policy; no faction or unknown is its own group): "
          "referred customers (referral recorded in the date range), their paid policies and premiums, referral "
@@ -4031,6 +4037,11 @@ def build_report(conn, name, flt, now):
             "refunds": sum(r["refunds"] for r in rows),
             "net": sum(r["net"] for r in rows),
         }
+    elif name == "visitors":   # t341u
+        cols = list(VISITOR_REPORT_COLUMNS)
+        rows = visitor_rows(conn, use.get("date_from"), use.get("date_to"))
+        totals = {"page_views": sum(r["page_views"] for r in rows),
+                  "daily_unique_visitors": sum(r["daily_unique_visitors"] for r in rows), "days": len(rows)}
     elif name == "faction_referrals":   # t340u
         cols = list(FACTION_REPORT_COLUMNS)
         rows = faction_referral_rows(conn, use.get("date_from"), use.get("date_to"))
@@ -5274,7 +5285,7 @@ def server_error(_e):
 # ----------------------------------------------------------------------------- routes
 @app.get("/")
 def index():
-    return send_from_directory(BASE_DIR, "index.html")
+    return count_visitor(send_from_directory(BASE_DIR, "index.html"))   # t341u: server-side visitor count
 
 
 def public_api_base():
@@ -5479,7 +5490,18 @@ def admin_login():
         record_owner_auth_failure()
         return err(OWNER_PUBLIC_KEY_MESSAGE, 403)
     token, exp = make_admin_token(player_id)
-    return jsonify({"success": True, "token": token, "expires_at": exp})
+    resp = jsonify({"success": True, "token": token, "expires_at": exp})
+    try:   # t341u: a successful owner login also excludes this browser from the visitor count (logout does not clear it)
+        conn = db()
+        try:
+            with conn:
+                if not visitor_cookie_valid(conn, request.cookies.get(VISITOR_COOKIE)):
+                    visitor_set_cookie(resp, visitor_new_owner_token(conn))
+        finally:
+            conn.close()
+    except Exception:
+        log.warning("Visitor counter: could not set the owner exclusion cookie")
+    return resp
 
 
 @app.post("/api/admin/logout")
@@ -6143,7 +6165,7 @@ def admin_reports_index():
 
 @app.route("/api/admin/reports/<name>", methods=["GET", "POST"])
 def admin_report(name):
-    problem = require_owner()
+    problem = _visitor_bearer_only() if name == "visitors" else require_owner()   # t341u: visitors report is Bearer only
     if problem:
         return problem
     now = int(time.time())
@@ -6151,7 +6173,10 @@ def admin_report(name):
     try:
         try:
             flt = parse_admin_filters(request.args, now=now)
-            return jsonify(build_report(conn, name, flt, now))
+            rep = build_report(conn, name, flt, now)
+            if name == "visitors":
+                rep["periods"] = visitor_totals(conn, now)
+            return jsonify(rep)
         except FilterError as e:
             return err(str(e), 404 if "Unknown report" in str(e) else 400)
     finally:
@@ -6160,7 +6185,7 @@ def admin_report(name):
 
 @app.route("/api/admin/export/<name>.csv", methods=["GET", "POST"])
 def admin_export_csv(name):
-    problem = require_owner()
+    problem = _visitor_bearer_only() if name == "visitors" else require_owner()   # t341u
     if problem:
         return problem
     now = int(time.time())
@@ -8074,6 +8099,12 @@ def daily_summary_text(conn, now=None):
     waiting = testimonials_pending_count(conn)   # t340u
     if waiting:
         lines.append(f"Testimonials waiting for review: {waiting}")
+    try:   # t341u
+        v_views, v_unique = visitor_yesterday(conn)
+        if v_views:
+            lines.append(f"Visitors yesterday: {v_views} views, {v_unique} unique")
+    except sqlite3.Error:
+        pass
     lines.append("Details: owner dashboard, or venv/bin/python app.py summary")
     return "\n".join(lines)
 
@@ -8247,10 +8278,21 @@ def cli_setting(args):
     conn = db()
     try:
         if not args:
+            v = get_setting(conn, VISITOR_EXCLUDE_IPS_KEY, "") or ""   # t341u
+            print(f"  {VISITOR_EXCLUDE_IPS_KEY:<24} {(v or '(not set)'):<10} IP addresses not counted as visitors (comma list; '' clears)")
             for k in DAILY_SETTINGS:
                 v = daily_setting(conn, k)
                 shown = ("on" if v else "off") if DAILY_SETTINGS[k][0] == "bool" else ("(not set)" if v is None else v)
                 print(f"  {k:<24} {shown:<10} {DAILY_SETTINGS[k][2]}")
+            return 0
+        if len(args) == 2 and args[0] == VISITOR_EXCLUDE_IPS_KEY:   # t341u
+            ok, res = clean_visitor_exclude_ips("" if args[1].strip().lower() in ("clear", "none") else args[1])
+            if not ok:
+                print(res)
+                return 1
+            with conn:
+                _set_setting(conn, VISITOR_EXCLUDE_IPS_KEY, res)
+            print(f"{VISITOR_EXCLUDE_IPS_KEY} = {res or '(cleared)'}")
             return 0
         if len(args) != 2:
             print("Usage: python app.py setting [<name> <value>]   (python app.py setting  lists them)")
@@ -8560,6 +8602,9 @@ CLI_USAGE = """Usage: python app.py <command>
                                    list customer testimonials (default: waiting for review)
   testimonial approve|reject|delete <id>
                                    only approved testimonials are shown on the site
+  visitors [days]                  visitor counter: daily page views and unique visitors, totals (t341u)
+  visitors reset [--before YYYY-MM-DD] [--yes]
+                                   delete visitor counts (asks for confirmation unless --yes)
   reports                          list owner reports and CSV exports
   backup [folder]                  copy the database now (SQLite online backup) into DATA_DIR/backups or [folder];
                                    keeps the newest BACKUP_KEEP copies (default 14)
@@ -8988,6 +9033,397 @@ def cli_testimonials(cmd, args):
         conn.close()
 
 
+# ---- t341u: server-side visitor counter ------------------------------------------------------------------------------------
+# Counts loads of the main page (GET /) on the server: no JavaScript, no third party, no cookies for normal visitors.
+# Per UTC (TCT) day: page views and daily unique visitors. A unique visitor is recognised within one day by a hash of a
+# daily random salt + client IP (after ProxyFix / TRUSTED_PROXIES) + user agent. Raw IPs and user agents are never stored;
+# the hashes and salts are purged after 2 days. Only the daily totals are kept long-term.
+# The owner is not counted when the browser carries a valid owner-exclusion cookie (set on a successful owner dashboard
+# login, or with "Exclude this browser"), or when the resolved client IP is in the visitor_exclude_ips setting.
+import ipaddress
+
+VISITOR_COOKIE = "od_visitor_skip"
+VISITOR_COOKIE_MAX_AGE = 365 * 86400
+VISITOR_BOT_WORDS = ("bot", "crawl", "spider", "slurp", "curl", "wget", "python-requests", "headless", "monitor", "uptime")
+VISITOR_HASH_KEEP_DAYS = 2
+VISITOR_EXCLUDE_IPS_KEY = "visitor_exclude_ips"
+VISITOR_REPORT_COLUMNS = ("day", "page_views", "daily_unique_visitors")
+
+
+def init_visitor_schema(conn):
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS visitor_days (
+            day TEXT PRIMARY KEY, views INTEGER NOT NULL DEFAULT 0, uniques INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS visitor_salts (day TEXT PRIMARY KEY, salt TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS visitor_hashes (day TEXT NOT NULL, h TEXT NOT NULL, PRIMARY KEY (day, h));
+        CREATE TABLE IF NOT EXISTS visitor_owner_tokens (
+            token_hash TEXT PRIMARY KEY, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
+    """)
+
+
+def _visitor_day(ts):
+    return time.strftime("%Y-%m-%d", time.gmtime(int(ts)))
+
+
+def _visitor_day_shift(day, delta):
+    d = datetime.datetime.strptime(day, "%Y-%m-%d") + datetime.timedelta(days=delta)
+    return d.strftime("%Y-%m-%d")
+
+
+def visitor_is_bot(ua):
+    ua = (ua or "").strip().lower()
+    return not ua or any(w in ua for w in VISITOR_BOT_WORDS)
+
+
+def _visitor_token_hash(token):
+    return hashlib.sha256(("od-visitor-skip|" + token).encode("utf-8")).hexdigest()
+
+
+def visitor_cookie_valid(conn, token, now=None):
+    token = str(token or "")
+    if not token or len(token) > 128:
+        return False
+    now = int(now or time.time())
+    r = conn.execute("SELECT 1 FROM visitor_owner_tokens WHERE token_hash = ? AND expires_at > ?",
+                     (_visitor_token_hash(token), now)).fetchone()
+    return r is not None
+
+
+def visitor_new_owner_token(conn, now=None):
+    """Create a random exclusion token (unrelated to the owner key); only its hash is stored. Returns the token."""
+    now = int(now or time.time())
+    token = _secrets.token_urlsafe(32)
+    conn.execute("DELETE FROM visitor_owner_tokens WHERE expires_at <= ?", (now,))
+    conn.execute("INSERT INTO visitor_owner_tokens (token_hash, created_at, expires_at) VALUES (?, ?, ?)",
+                 (_visitor_token_hash(token), now, now + VISITOR_COOKIE_MAX_AGE))
+    return token
+
+
+def visitor_set_cookie(resp, token):
+    resp.set_cookie(VISITOR_COOKIE, token, max_age=VISITOR_COOKIE_MAX_AGE, httponly=True, secure=bool(request.is_secure),
+                    samesite="Lax", path="/")
+    return resp
+
+
+def visitor_excluded_ips(conn):
+    raw = get_setting(conn, VISITOR_EXCLUDE_IPS_KEY, "") or ""
+    out = []
+    for part in str(raw).split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            out.append(ipaddress.ip_address(part).compressed)
+        except ValueError:
+            continue
+    return out
+
+
+def visitor_ip_excluded(conn, ip):
+    try:
+        me = ipaddress.ip_address(str(ip or "").strip()).compressed
+    except ValueError:
+        return False
+    return me in visitor_excluded_ips(conn)
+
+
+def clean_visitor_exclude_ips(raw):
+    """Validate a comma list of IP addresses. Returns (ok, normalised string or error)."""
+    if raw is None:
+        raw = ""
+    if not isinstance(raw, str):
+        return False, "visitor_exclude_ips must be a comma-separated list of IP addresses."
+    out = []
+    for part in raw.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            v = ipaddress.ip_address(part).compressed
+        except ValueError:
+            return False, "Not an IP address: %s" % part[:60]
+        if v not in out:
+            out.append(v)
+    if len(out) > 50:
+        return False, "At most 50 IP addresses."
+    return True, ", ".join(out)
+
+
+def visitor_purge(conn, today):
+    cutoff = _visitor_day_shift(today, -VISITOR_HASH_KEEP_DAYS)
+    conn.execute("DELETE FROM visitor_hashes WHERE day < ?", (cutoff,))
+    conn.execute("DELETE FROM visitor_salts WHERE day < ?", (cutoff,))
+    conn.execute("DELETE FROM visitor_owner_tokens WHERE expires_at <= ?", (int(time.time()),))
+
+
+def visitor_record(conn, ip, ua, cookie_token=None, now=None):
+    """Count one main-page load unless it is a bot or the owner. Returns True when counted."""
+    now = int(now or time.time())
+    today = _visitor_day(now)
+    if visitor_is_bot(ua):
+        return False
+    if cookie_token and visitor_cookie_valid(conn, cookie_token, now):
+        return False
+    if visitor_ip_excluded(conn, ip):
+        return False
+    salt = conn.execute("SELECT salt FROM visitor_salts WHERE day = ?", (today,)).fetchone()
+    if salt is None:
+        conn.execute("INSERT OR IGNORE INTO visitor_salts (day, salt) VALUES (?, ?)", (today, _secrets.token_hex(16)))
+        salt = conn.execute("SELECT salt FROM visitor_salts WHERE day = ?", (today,)).fetchone()
+    h = hashlib.sha256((salt["salt"] + "|" + str(ip or "") + "|" + str(ua or "")).encode("utf-8")).hexdigest()
+    cur = conn.execute("INSERT OR IGNORE INTO visitor_hashes (day, h) VALUES (?, ?)", (today, h))
+    new = 1 if cur.rowcount == 1 else 0
+    conn.execute("""INSERT INTO visitor_days (day, views, uniques) VALUES (?, 1, ?)
+                    ON CONFLICT(day) DO UPDATE SET views = views + 1, uniques = uniques + ?""", (today, new, new))
+    visitor_purge(conn, today)
+    return True
+
+
+def count_visitor(resp):
+    """Called after GET / is served. Never breaks the page."""
+    try:
+        if request.method != "GET" or resp.status_code != 200:
+            return resp
+        conn = db()
+        try:
+            with conn:
+                visitor_record(conn, client_ip(), request.headers.get("User-Agent", ""),
+                               request.cookies.get(VISITOR_COOKIE))
+        finally:
+            conn.close()
+    except Exception:
+        log.warning("Visitor counter: could not record a page view")   # no IP, no user agent in the log
+    return resp
+
+
+def visitor_rows(conn, date_from=None, date_to=None):
+    sql = "SELECT day, views, uniques FROM visitor_days WHERE 1=1"
+    args = []
+    if date_from is not None:
+        sql += " AND day >= ?"
+        args.append(_visitor_day(date_from))
+    if date_to is not None:
+        sql += " AND day <= ?"
+        args.append(_visitor_day(date_to))
+    sql += " ORDER BY day DESC"
+    return [{"day": r["day"], "page_views": r["views"], "daily_unique_visitors": r["uniques"]}
+            for r in conn.execute(sql, args)]
+
+
+def visitor_totals(conn, now=None):
+    """Totals for today, last 7 days, last 30 days (UTC days, including today) and all time."""
+    now = int(now or time.time())
+    today = _visitor_day(now)
+
+    def span(start):
+        q = "SELECT COALESCE(SUM(views), 0) v, COALESCE(SUM(uniques), 0) u FROM visitor_days"
+        r = conn.execute(q + (" WHERE day >= ?" if start else ""), (start,) if start else ()).fetchone()
+        return {"page_views": r["v"], "daily_unique_visitors": r["u"]}
+
+    return {"today": span(today), "last_7_days": span(_visitor_day_shift(today, -6)),
+            "last_30_days": span(_visitor_day_shift(today, -29)), "all_time": span(None)}
+
+
+def visitor_yesterday(conn, now=None):
+    y = _visitor_day_shift(_visitor_day(int(now or time.time())), -1)
+    r = conn.execute("SELECT views, uniques FROM visitor_days WHERE day = ?", (y,)).fetchone()
+    return (r["views"], r["uniques"]) if r else (0, 0)
+
+
+def visitor_reset(conn, before=None):
+    """Delete visitor counts (all, or days before YYYY-MM-DD). Returns number of days deleted."""
+    if before:
+        n = conn.execute("SELECT COUNT(*) FROM visitor_days WHERE day < ?", (before,)).fetchone()[0]
+        conn.execute("DELETE FROM visitor_days WHERE day < ?", (before,))
+        conn.execute("DELETE FROM visitor_hashes WHERE day < ?", (before,))
+        conn.execute("DELETE FROM visitor_salts WHERE day < ?", (before,))
+    else:
+        n = conn.execute("SELECT COUNT(*) FROM visitor_days").fetchone()[0]
+        conn.execute("DELETE FROM visitor_days")
+        conn.execute("DELETE FROM visitor_hashes")
+        conn.execute("DELETE FROM visitor_salts")
+    return n
+
+
+def _visitor_bearer_only():
+    auth = request.headers.get("Authorization", "")
+    if not auth.lower().startswith("bearer ") or not auth[7:].strip():
+        return err("Owner authentication required.", 401)
+    return require_owner()
+
+
+def _visitor_valid_day(s):
+    try:
+        datetime.datetime.strptime(str(s), "%Y-%m-%d")
+        return len(str(s)) == 10
+    except ValueError:
+        return False
+
+
+def _visitor_exclusion_state(conn):
+    return {"browser_excluded": visitor_cookie_valid(conn, request.cookies.get(VISITOR_COOKIE)),
+            "exclude_ips": ", ".join(visitor_excluded_ips(conn)),
+            "current_ip": client_ip(),
+            "current_ip_excluded": visitor_ip_excluded(conn, client_ip())}
+
+
+@app.get("/api/admin/visitors/exclusion")
+def admin_visitor_exclusion():
+    problem = _visitor_bearer_only()
+    if problem:
+        return problem
+    conn = db()
+    try:
+        return jsonify(dict(_visitor_exclusion_state(conn), success=True))
+    finally:
+        conn.close()
+
+
+@app.post("/api/admin/visitors/exclude")
+def admin_visitor_exclude():
+    """Exclude this browser: sets the exclusion cookie (1 year)."""
+    problem = _visitor_bearer_only()
+    if problem:
+        return problem
+    conn = db()
+    try:
+        token = None
+        with conn:
+            if not visitor_cookie_valid(conn, request.cookies.get(VISITOR_COOKIE)):
+                token = visitor_new_owner_token(conn)
+        resp = jsonify(dict(_visitor_exclusion_state(conn), browser_excluded=True, success=True,
+                            message="This browser is now excluded from the visitor count."))
+        return visitor_set_cookie(resp, token) if token else resp
+    finally:
+        conn.close()
+
+
+@app.post("/api/admin/visitors/include")
+def admin_visitor_include():
+    """Stop excluding this browser: forgets the token and clears the cookie."""
+    problem = _visitor_bearer_only()
+    if problem:
+        return problem
+    conn = db()
+    try:
+        tok = request.cookies.get(VISITOR_COOKIE)
+        with conn:
+            if tok:
+                conn.execute("DELETE FROM visitor_owner_tokens WHERE token_hash = ?", (_visitor_token_hash(str(tok)),))
+        resp = jsonify(dict(_visitor_exclusion_state(conn), browser_excluded=False, success=True,
+                            message="This browser is counted again."))
+        resp.delete_cookie(VISITOR_COOKIE, path="/", httponly=True, secure=bool(request.is_secure), samesite="Lax")
+        return resp
+    finally:
+        conn.close()
+
+
+@app.post("/api/admin/visitors/exclude-ips")
+def admin_visitor_exclude_ips():
+    problem = _visitor_bearer_only()
+    if problem:
+        return problem
+    data = json_body() or {}
+    ok, res = clean_visitor_exclude_ips(data.get("ips", ""))
+    if not ok:
+        return err(res)
+    conn = db()
+    try:
+        with conn:
+            _set_setting(conn, VISITOR_EXCLUDE_IPS_KEY, res)
+        log.info("Visitor counter: excluded IP list changed from the dashboard (%d address(es))",
+                 len(res.split(", ")) if res else 0)
+        return jsonify(dict(_visitor_exclusion_state(conn), success=True, message="Saved."))
+    finally:
+        conn.close()
+
+
+@app.post("/api/admin/visitors/reset")
+def admin_visitor_reset():
+    """Body: {confirm: true, before?: YYYY-MM-DD}. Deletes counts, optionally only days before a date."""
+    problem = _visitor_bearer_only()
+    if problem:
+        return problem
+    data = json_body() or {}
+    if data.get("confirm") is not True:
+        return err("Confirm the reset first.")
+    before = str(data.get("before") or "").strip() or None
+    if before and not _visitor_valid_day(before):
+        return err("The date must be YYYY-MM-DD.")
+    conn = db()
+    try:
+        with conn:
+            n = visitor_reset(conn, before)
+    finally:
+        conn.close()
+    log.info("Visitor counter reset from the dashboard (%d day(s) deleted%s)", n, ", before " + before if before else "")
+    return jsonify({"success": True, "deleted_days": n,
+                    "message": "Visitor counts reset (%d day(s) deleted%s)." % (n, ", before " + before if before else "")})
+
+
+def cli_visitors(args):
+    """python app.py visitors [days] | visitors reset [--before YYYY-MM-DD] [--yes]"""
+    usage = "Usage: python app.py visitors [days]   |   python app.py visitors reset [--before YYYY-MM-DD] [--yes]"
+    now = int(time.time())
+    if args and args[0] == "reset":
+        rest = args[1:]
+        before, yes = None, False
+        while rest:
+            a = rest.pop(0)
+            if a == "--yes":
+                yes = True
+            elif a == "--before" and rest:
+                before = rest.pop(0)
+            else:
+                print(usage)
+                return 1
+        if before and not _visitor_valid_day(before):
+            print("The date must be YYYY-MM-DD.")
+            return 1
+        what = ("visitor counts before " + before) if before else "ALL visitor counts"
+        if not yes:
+            try:
+                ans = input("Delete %s? This cannot be undone. Type yes to confirm: " % what)
+            except EOFError:
+                ans = ""
+            if ans.strip().lower() != "yes":
+                print("Not reset.")
+                return 1
+        conn = db()
+        try:
+            with conn:
+                n = visitor_reset(conn, before)
+        finally:
+            conn.close()
+        print("Visitor counts reset (%d day(s) deleted)." % n)
+        return 0
+    if len(args) > 1 or (args and (not args[0].isdigit() or int(args[0]) <= 0)):
+        print(usage)
+        return 1
+    conn = db()
+    try:
+        flt = None
+        if args:
+            flt = int(datetime.datetime.strptime(_visitor_day_shift(_visitor_day(now), -(int(args[0]) - 1)), "%Y-%m-%d")
+                      .replace(tzinfo=datetime.timezone.utc).timestamp())
+        rows = visitor_rows(conn, flt, None)
+        tot = visitor_totals(conn, now)
+        n_ips = len(visitor_excluded_ips(conn))
+    finally:
+        conn.close()
+    print(("Visitors, last %s day(s) (UTC/TCT days)" % args[0]) if args else "Visitors, all time (UTC/TCT days)")
+    print("  %-12s %10s %22s" % ("day", "page_views", "daily_unique_visitors"))
+    for r in rows:
+        print("  %-12s %10d %22d" % (r["day"], r["page_views"], r["daily_unique_visitors"]))
+    if not rows:
+        print("  (no visits recorded)")
+    print("  %-12s %10d %22d" % ("total", sum(r["page_views"] for r in rows), sum(r["daily_unique_visitors"] for r in rows)))
+    for key, label in (("today", "Today"), ("last_7_days", "Last 7 days"), ("last_30_days", "Last 30 days"), ("all_time", "All time")):
+        print("  %-13s %d views, %d daily unique visitors" % (label + ":", tot[key]["page_views"], tot[key]["daily_unique_visitors"]))
+    print("  Excluded IPs: %d configured" % n_ips)
+    return 0
+
+
 OWNER_COMMANDS = {"summary", "stats", "price", "claims", "unmatched", "forwards", "refunds", "overdoses", "pay", "reject", "deny", "approve",
                   "refund-unmatched", "ignore-unmatched", "credit-unmatched", "refunded", "reports", "report"}
 
@@ -9048,6 +9484,8 @@ if __name__ == "__main__":
         sys.exit(cli_reserve(sys.argv[2:]))
     if len(sys.argv) >= 2 and sys.argv[1] in ("daily-status", "daily-summary"):
         sys.exit(cli_daily(sys.argv[1], sys.argv[2:]))
+    if len(sys.argv) >= 2 and sys.argv[1] == "visitors":   # t341u
+        sys.exit(cli_visitors(sys.argv[2:]))
     if len(sys.argv) >= 2 and sys.argv[1] == "faction-report":   # t340u
         sys.exit(cli_faction_report(sys.argv[2:]))
     if len(sys.argv) >= 2 and sys.argv[1] in ("testimonials", "testimonial"):   # t340u
