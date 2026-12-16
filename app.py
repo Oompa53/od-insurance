@@ -9267,6 +9267,34 @@ def _visitor_exclusion_state(conn):
             "current_ip_excluded": visitor_ip_excluded(conn, client_ip())}
 
 
+def visitor_period_summary(conn, now=None):
+    """t343u: owner Overview tiles. Page views and daily unique visitors for today, this week (from Monday 00:00 TCT)
+    and this month (from the 1st 00:00 TCT). Owner-excluded and bot visits were never counted."""
+    now = int(now or time.time())
+    d = datetime.datetime.fromtimestamp(now, datetime.timezone.utc).date()
+    starts = {"today": d, "week": d - datetime.timedelta(days=d.weekday()), "month": d.replace(day=1)}
+    out = {}
+    for key, start in starts.items():
+        r = conn.execute("SELECT COALESCE(SUM(views), 0) v, COALESCE(SUM(uniques), 0) u FROM visitor_days WHERE day >= ?",
+                         (start.strftime("%Y-%m-%d"),)).fetchone()
+        out[key] = {"views": r["v"], "unique": r["u"], "since": start.strftime("%Y-%m-%d")}
+    out["generated_at"] = now
+    out["updated_tct"] = time.strftime("%H:%M", time.gmtime(now))
+    return out
+
+
+@app.get("/api/admin/visitors/summary")
+def admin_visitor_summary():
+    problem = _visitor_bearer_only()
+    if problem:
+        return problem
+    conn = db()
+    try:
+        return jsonify(dict(visitor_period_summary(conn), success=True))
+    finally:
+        conn.close()
+
+
 @app.get("/api/admin/visitors/exclusion")
 def admin_visitor_exclusion():
     problem = _visitor_bearer_only()

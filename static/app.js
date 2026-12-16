@@ -1363,7 +1363,7 @@
         const res = await fetch(`${API_BASE}/api/admin/export/${encodeURIComponent(name)}.csv${qs ? "?" + qs : ""}`, {
           headers: { "Authorization": `Bearer ${adminToken}` }
         });
-        if (res.status === 401) { document.getElementById("dash-message").textContent = "Owner session expired. Validate your API key again."; adminToken = null; return; }
+        if (res.status === 401) { odSessionExpired(); return; }   // t343u
         if (!res.ok) {
           let msg = "Export failed.";
           try { const j = await res.json(); msg = j.error || msg; } catch (e) {}
@@ -1385,12 +1385,24 @@
     async function loadReportList() {
       fillFilterTypes();
       if (reportCatalog.length) return;
+      // t343u: never leave the list silently empty. An expired owner session (30 minutes, or any server restart or
+      // redeploy) or a failed request now says so in the Reports card, and the list is fetched again next time.
+      const desc = document.getElementById("report-desc");
       try {
         const data = await adminFetch("/api/admin/reports");
-        reportCatalog = data.reports || [];
+        const list = data && Array.isArray(data.reports) ? data.reports : [];
+        if (!list.length) {
+          if (desc) desc.textContent = !adminToken ? OD_SESSION_EXPIRED
+            : "Could not load the report list" + (data && data.error ? ": " + data.error : ".") + " Open Reports again to retry.";
+          return;
+        }
+        reportCatalog = list;
         const sel = document.getElementById("report-name");
         sel.innerHTML = reportCatalog.map(r => `<option value="${esc(r.name)}">${esc(r.title)}</option>`).join("");
-      } catch (e) {}
+        if (desc) desc.textContent = "";
+      } catch (e) {
+        if (desc) desc.textContent = "Could not load the report list. Check the connection, then open Reports again.";
+      }
     }
     let reportShownQuery = null;   // t305u: the report + filters the displayed results belong to
     function reportQueryKey() {
@@ -1429,6 +1441,7 @@
     }
     function hideDashboard() {
       adminToken = null;
+      if (typeof stopVisitorTiles === "function") stopVisitorTiles();   // t343u
       document.getElementById("owner-dashboard").classList.add("hidden");
     }
 
@@ -1442,7 +1455,10 @@
         if (!data.success) { hideDashboard(); return; }
         adminToken = data.token;
         document.getElementById("owner-dashboard").classList.remove("hidden");
+        const dm = document.getElementById("dash-message"); if (dm && dm.textContent === OD_SESSION_EXPIRED) dm.textContent = "";   // t343u
         loadDashboard();
+        startVisitorTiles();   // t343u: Overview visitor counter, refreshed every 60 s while the dashboard is open
+        if (dashTab === "reports") loadReportList();
       } catch (e) {
         hideDashboard();
       }
@@ -1465,15 +1481,50 @@
         body: body ? JSON.stringify(body) : undefined
       });
       const data = await res.json();
-      if (res.status === 401) {
-        document.getElementById("dash-message").textContent = "Owner session expired. Validate your API key again.";
-        adminToken = null;
-      }
+      if (res.status === 401) odSessionExpired();   // t343u
       return data;
+    }
+    // ---- t343u: expired owner session + visitor counter at the top of the Overview ----------------------------------
+    var OD_SESSION_EXPIRED = "Owner session expired. Validate your API key again.";
+    function odSessionExpired() {
+      adminToken = null;
+      const m = document.getElementById("dash-message"); if (m) m.textContent = OD_SESSION_EXPIRED;
+      const d = document.getElementById("report-desc"); if (d && !reportCatalog.length) d.textContent = OD_SESSION_EXPIRED;
+      const u = document.getElementById("od-visit-updated"); if (u) u.textContent = OD_SESSION_EXPIRED;
+      stopVisitorTiles();
+    }
+    var visitorTilesTimer = null;
+    function stopVisitorTiles() { if (visitorTilesTimer) { clearInterval(visitorTilesTimer); visitorTilesTimer = null; } }
+    function startVisitorTiles() {
+      stopVisitorTiles();
+      loadVisitorTiles();
+      visitorTilesTimer = setInterval(() => {
+        const dash = document.getElementById("owner-dashboard");
+        if (!adminToken || !dash || dash.classList.contains("hidden")) { stopVisitorTiles(); return; }
+        loadVisitorTiles();
+      }, 60000);
+    }
+    function setVisitTile(key, v) {
+      const n = document.getElementById("od-visits-" + key), u = document.getElementById("od-visits-" + key + "-unique");
+      if (n) { n.textContent = Number(v.views || 0).toLocaleString("en-US"); n.parentElement.setAttribute("data-zero", String(!v.views)); }
+      if (u) u.textContent = Number(v.unique || 0).toLocaleString("en-US") + " unique";
+    }
+    async function loadVisitorTiles() {
+      const upd = document.getElementById("od-visit-updated");
+      if (!adminToken || !document.getElementById("od-visit-tiles")) return;
+      try {
+        const res = await fetch(`${API_BASE}/api/admin/visitors/summary`, { headers: odOwnerHeaders() });
+        const d = await res.json().catch(() => ({}));
+        if (res.status === 401) { odSessionExpired(); return; }
+        if (!res.ok || !d.today) { if (upd) upd.textContent = "Visitor counts could not be loaded."; return; }
+        setVisitTile("today", d.today); setVisitTile("week", d.week); setVisitTile("month", d.month);
+        if (upd) upd.textContent = "Updated " + d.updated_tct + " TCT";
+      } catch (e) { if (upd) upd.textContent = "Visitor counts could not be loaded."; }
     }
 
     async function loadDashboard() {
       if (!adminToken) return;
+      if (typeof loadVisitorTiles === "function") loadVisitorTiles();   // t343u: Overview (re)load refreshes the visitor counter
       if (typeof loadSalesStatus === "function") loadSalesStatus();   // t305u: Refresh also re-reads the sales switch
       fillFilterTypes();
       try {
