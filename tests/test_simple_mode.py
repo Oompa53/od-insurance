@@ -389,6 +389,9 @@ def test_owner_full_page_wording_matches_customer_page():
         assert s in HTML, s
     assert 'class="od-simple-only" id="rule-simple-pay"' not in HTML
     assert "#optional-odx > div > p:not(#odx-simple-note) { display: none !important; }" in CSS
+    # the customer page must show the same ODX note (the old :not(.od-simple-only) selector hid it)
+    assert "html.od-simple #optional-odx > div > p:not(#odx-simple-note)" in CSS
+    assert "#optional-odx > div > p:not(.od-simple-only)" not in CSS
     assert "#rule-api-key-odx, #unmatched-payments-rules li:first-child," in CSS
 
 

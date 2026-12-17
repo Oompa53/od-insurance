@@ -119,7 +119,7 @@ html.od-simple #customer-status, html.od-simple #policy-history-section, html.od
 html.od-simple #claimbot-api-box, html.od-simple #claim-policy, html.od-simple #claim-keyless-note, html.od-simple #odx-declare,
 html.od-simple #quick-nav a[href="#policy-history-section"], html.od-simple #quick-nav a[href="#referrals"],
 html.od-simple #rule-api-key-odx, html.od-simple #unmatched-payments-rules li:first-child,
-html.od-simple #optional-odx > div > p:not(.od-simple-only) { display: none !important; }
+html.od-simple #optional-odx > div > p:not(#odx-simple-note) { display: none !important; }
 /* t347u: honeypot field for the open testimonial form (off screen; people never see it) */
 .od-hp { position: absolute; left: -10000px; top: auto; width: 1px; height: 1px; overflow: hidden; }
 .od-owner-entry { margin-top: 1rem; font-size: 0.75rem; }
