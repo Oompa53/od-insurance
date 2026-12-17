@@ -583,6 +583,25 @@
           <div id="dash-refunds" class="od-table-wrap"></div>
         </div>
       </div>
+      <div id="od-sec-hj-refunds" class="od-card">
+        <div class="od-card-head">
+          <svg class="od-ico" aria-hidden="true"><use href="#od-i-undo"/></svg><h3>Happy Jump Refunds</h3><span id="dash-hj-refunds-count" class="od-count" title="rows shown"></span>
+          <div class="od-card-tools">
+            <label class="od-label">Show <select id="hj-refund-filter" class="od-input" data-change="loadHjRefunds">
+              <option value="eligible">Eligible</option>
+              <option value="paid">Paid</option>
+              <option value="voided">Voided</option>
+              <option value="all">All</option>
+            </select></label>
+            <button type="button" id="hj-refund-sweep" data-click="sweepHjRefunds" class="od-btn od-btn-ghost od-btn-xs">Check for eligible refunds</button>
+          </div>
+        </div>
+        <div class="od-card-body od-flush">
+          <p class="od-help">Every paid Happy Jump policy gets a 2 Xanax refund once its coverage ends, whether or not a claim was filed. Nothing is sent automatically: send the Xanax in Torn yourself, then click <b>Mark Paid</b>. The Claim column shows whether a claim was also filed on the policy. <span id="dash-hj-refunds-summary"></span></p>
+          <p id="dash-hj-refunds-message" class="od-help" role="status"></p>
+          <div id="dash-hj-refunds" class="od-table-wrap"></div>
+        </div>
+      </div>
       <p class="od-group-label od-step" id="od-sec-payments">4 · Payments &amp; policies</p>
       <div id="od-sec-pending" class="ods-6233687a od-card">
         <div class="od-card-head">

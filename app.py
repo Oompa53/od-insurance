@@ -614,6 +614,7 @@ def init_db():
         init_referral_schema(conn)
         init_testimonial_schema(conn)   # t340u
         init_visitor_schema(conn)   # t341u
+        init_hj_refund_schema(conn)   # t368u
         ensure_snapshot_guards(conn)
         expire_due_policies(conn, int(time.time()))   # t202u: persist anything that lapsed while the app was down
         expire_unpaid(conn, int(time.time()))        # t204u: sunset registrations left unpaid for 24h while down
@@ -2893,6 +2894,7 @@ def poll_once(blocking=True, overdoses=True):
                     referral_tick(conn, now)   # t172u: commission sweep every cycle, weekly payout job
             except Exception:
                 log.exception("Referral sweep failed")
+            sweep_hj_refunds_safely(now)   # t368u: queue Happy Jump refunds for policies whose coverage ended
         finally:
             conn.close()
     finally:
@@ -9779,6 +9781,306 @@ def cli_visitors(args):
     return 0
 
 
+
+# ----------------------------------------------------------------------------- t368u/t369u: Happy Jump refunds
+# Every paid Happy Jump policy (policy_type 'fulljump') whose coverage has ended on or after the cutoff becomes
+# eligible for a Happy Jump refund (default 2 Xanax), whether or not a claim was filed on it (t369u: "all happy jump
+# policies"). The framework only records eligibility and the owner's decisions: nothing is ever sent automatically,
+# and the owner sends the Xanax in Torn and then marks the refund paid here.
+
+HJ_REFUND_STATUSES = ("eligible", "paid", "voided")
+HJ_REFUND_DEFAULT_XANAX = 2
+HJ_REFUND_AUDIT_PREFIX = "HJ refund audit: "
+
+
+def init_hj_refund_schema(conn):
+    """Safe on new and existing databases (CREATE TABLE IF NOT EXISTS; settings inserted only when missing)."""
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS policy_refunds (
+            id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            policy_id    INTEGER UNIQUE NOT NULL,
+            player_id    TEXT NOT NULL,
+            player_name  TEXT,
+            policy_type  TEXT NOT NULL,
+            amount_xanax INTEGER NOT NULL DEFAULT 2,
+            status       TEXT NOT NULL DEFAULT 'eligible',   -- eligible / paid / voided
+            reason       TEXT,
+            created_at   INTEGER NOT NULL,
+            resolved_at  INTEGER,
+            resolved_by  TEXT,
+            note         TEXT
+        )""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_policy_refunds_status ON policy_refunds(status, created_at)")
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS policy_refund_audit (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            refund_id  INTEGER,
+            policy_id  INTEGER,
+            action     TEXT NOT NULL,      -- queued / paid / voided / sweep
+            actor      TEXT,
+            note       TEXT,
+            created_at INTEGER NOT NULL
+        )""")
+    conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('happy_jump_refund_enabled', 'on')")
+    conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('happy_jump_refund_xanax', ?)",
+                 (str(HJ_REFUND_DEFAULT_XANAX),))
+    # Cutoff = first migration time: Happy Jump policies that already expired before it are not queued retroactively;
+    # every Happy Jump policy still open at migration is included once it expires.
+    conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('happy_jump_refund_cutoff_ts', ?)",
+                 (str(int(time.time())),))
+
+
+def hj_refund_settings(conn):
+    enabled = str(get_setting(conn, "happy_jump_refund_enabled", "on") or "on").strip().lower() in ("on", "1", "true", "yes")
+    amount = to_int(get_setting(conn, "happy_jump_refund_xanax", str(HJ_REFUND_DEFAULT_XANAX)))
+    if amount is None or amount <= 0:
+        amount = HJ_REFUND_DEFAULT_XANAX
+    cutoff = to_int(get_setting(conn, "happy_jump_refund_cutoff_ts", None))
+    return {"enabled": enabled, "amount_xanax": amount, "cutoff_ts": cutoff}
+
+
+def _hj_refund_audit(conn, refund_id, policy_id, action, actor, note, now):
+    conn.execute("""INSERT INTO policy_refund_audit (refund_id, policy_id, action, actor, note, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?)""", (refund_id, policy_id, action, actor, note, now))
+    log.info("%s%s refund #%s policy #%s by %s%s", HJ_REFUND_AUDIT_PREFIX, action, refund_id, policy_id, actor,
+             (": " + note) if note else "")
+
+
+def _hj_claim_info(conn, policy_id):
+    rows = conn.execute("SELECT id, status FROM claims WHERE policy_id = ? ORDER BY id", (policy_id,)).fetchall()
+    live = [r for r in rows if r["status"] != "rejected"]
+    pick = (live or rows)
+    status = pick[-1]["status"] if pick else None
+    return {"has_claim": bool(rows),
+            "has_active_claim": bool(live),
+            "claim_status": status,
+            "claim_status_label": CLAIM_STATUS_LABELS.get(status, status) if status else None,
+            "claim_statuses": [r["status"] for r in rows],
+            "claim_ids": [r["id"] for r in rows]}
+
+
+def hj_refund_row(conn, r):
+    d = dict(r)
+    d.update(_hj_claim_info(conn, r["policy_id"]))
+    p = conn.execute("SELECT status, end_time, paid_at FROM policies WHERE id = ?", (r["policy_id"],)).fetchone()
+    d["policy_status"] = p["status"] if p else None
+    d["policy_end_time"] = p["end_time"] if p else None
+    d["profile_url"] = _profile(r["player_id"])
+    return d
+
+
+def list_hj_refunds(conn, status="eligible"):
+    status = (status or "eligible").strip().lower()
+    if status not in HJ_REFUND_STATUSES + ("all",):
+        raise ValueError("status must be eligible, paid, voided or all")
+    if status == "all":
+        rows = conn.execute("SELECT * FROM policy_refunds ORDER BY id DESC").fetchall()
+    else:
+        rows = conn.execute("SELECT * FROM policy_refunds WHERE status = ? ORDER BY id DESC", (status,)).fetchall()
+    counts = {s: 0 for s in HJ_REFUND_STATUSES}
+    for r in conn.execute("SELECT status, COUNT(*) AS n FROM policy_refunds GROUP BY status"):
+        counts[r["status"]] = r["n"]
+    owed = conn.execute("SELECT COALESCE(SUM(amount_xanax), 0) FROM policy_refunds WHERE status = 'eligible'").fetchone()[0]
+    cfg = hj_refund_settings(conn)
+    return {"status": status, "refunds": [hj_refund_row(conn, r) for r in rows],
+            "counts": counts, "eligible_xanax_owed": int(owed or 0),
+            "settings": cfg}
+
+
+def sweep_happy_jump_refunds(now=None, actor="sweep"):
+    """Queue one 'eligible' refund for every paid Happy Jump policy whose coverage ended on/after the cutoff and that
+    has no refund row yet. Claims on the policy do not block it (t369u). Idempotent. Never raises to callers that
+    catch; returns the number newly queued."""
+    now = int(now if now is not None else time.time())
+    conn = db()
+    queued = []
+    try:
+        with conn:
+            cfg = hj_refund_settings(conn)
+            if not cfg["enabled"] or cfg["cutoff_ts"] is None:
+                return 0
+            rows = conn.execute("""
+                SELECT p.* FROM policies p
+                 WHERE p.policy_type = 'fulljump' AND p.paid_at IS NOT NULL
+                   AND p.status IN ('active', 'expired') AND COALESCE(p.replaced, 0) = 0
+                   AND COALESCE(p.test_mode, 0) = 0 AND p.refund_status IS NULL
+                   AND p.end_time IS NOT NULL AND p.end_time > 0 AND p.end_time <= ? AND p.end_time >= ?
+                   AND NOT EXISTS (SELECT 1 FROM policy_refunds r WHERE r.policy_id = p.id)
+                 ORDER BY p.id""", (now, cfg["cutoff_ts"])).fetchall()
+            for p in rows:
+                info = _hj_claim_info(conn, p["id"])
+                reason = "Happy Jump coverage ended" + (
+                    " (claim on policy: %s)" % ", ".join(info["claim_statuses"]) if info["has_claim"] else " (no claim)")
+                cur = conn.execute("""INSERT OR IGNORE INTO policy_refunds
+                        (policy_id, player_id, player_name, policy_type, amount_xanax, status, reason, created_at)
+                        VALUES (?, ?, ?, ?, ?, 'eligible', ?, ?)""",
+                                   (p["id"], str(p["player_id"]), p["player_name"], p["policy_type"],
+                                    cfg["amount_xanax"], reason, now))
+                if cur.rowcount != 1:
+                    continue
+                rid = cur.lastrowid
+                queued.append(rid)
+                _hj_refund_audit(conn, rid, p["id"], "queued", actor, reason, now)
+                notify_hj_refund(conn, rid)
+    finally:
+        conn.close()
+    if queued:
+        log.info("Happy Jump refunds: %d newly queued", len(queued))
+    return len(queued)
+
+
+def sweep_hj_refunds_safely(now=None):
+    try:
+        return sweep_happy_jump_refunds(now)
+    except Exception:
+        log.exception("Happy Jump refund sweep failed")
+        return 0
+
+
+def notify_hj_refund(conn, refund_id):
+    """Discord alert (respects the master switch) that a Happy Jump refund is ready for the owner to send in Torn."""
+    try:
+        r = conn.execute("SELECT * FROM policy_refunds WHERE id = ?", (refund_id,)).fetchone()
+        if r is None:
+            return
+        info = _hj_claim_info(conn, r["policy_id"])
+        who = f"{_notify_clean(r['player_name'] or '?', 60)} [{r['player_id']}]"
+        claim = ("claim on policy: " + ", ".join(info["claim_statuses"])) if info["has_claim"] else "no claim on policy"
+        content = (f"Happy Jump refund ready: refund #{r['id']}, policy #{r['policy_id']}, {who}, "
+                   f"{r['amount_xanax']} Xanax ({claim}). Send it in Torn yourself, then mark it paid: "
+                   "Owner Dashboard > Happy Jump Refunds, or venv/bin/python app.py refund-pay " + str(r["id"]))
+        _notify_queue(conn, "refund", ("hj", r["id"]), content)
+    except Exception as e:
+        log.warning("Discord Happy Jump refund notification skipped: %s", type(e).__name__)
+
+
+def resolve_hj_refund(refund_id, action, note=None, by="owner", now=None):
+    """action 'pay' -> paid, 'void' -> voided. Only an 'eligible' refund can be resolved (never paid twice).
+    Claims on the policy do not block payment (t369u); the owner sees the claim indicator first.
+    Returns (ok, message, row or None)."""
+    now = int(now if now is not None else time.time())
+    new_status = {"pay": "paid", "void": "voided"}[action]
+    note = (str(note).strip()[:500] or None) if note is not None else None
+    conn = db()
+    try:
+        with conn:
+            r = conn.execute("SELECT * FROM policy_refunds WHERE id = ?", (refund_id,)).fetchone()
+            if r is None:
+                return False, f"Happy Jump refund #{refund_id} not found.", None
+            if r["status"] != "eligible":
+                return False, (f"Happy Jump refund #{refund_id} is already {r['status']}; only an eligible refund "
+                               "can be marked paid or voided."), hj_refund_row(conn, r)
+            cur = conn.execute("""UPDATE policy_refunds SET status = ?, resolved_at = ?, resolved_by = ?,
+                                         note = COALESCE(?, note) WHERE id = ? AND status = 'eligible'""",
+                               (new_status, now, "owner", note, refund_id))
+            if cur.rowcount != 1:
+                return False, f"Happy Jump refund #{refund_id} was changed by another request.", None
+            _hj_refund_audit(conn, refund_id, r["policy_id"], new_status, by, note, now)
+            r = conn.execute("SELECT * FROM policy_refunds WHERE id = ?", (refund_id,)).fetchone()
+            return True, f"Happy Jump refund #{refund_id} marked {new_status}.", hj_refund_row(conn, r)
+    finally:
+        conn.close()
+
+
+@app.route("/api/admin/refunds", methods=["GET"])
+def admin_hj_refunds():
+    problem = _visitor_bearer_only()
+    if problem:
+        return problem
+    conn = db()
+    try:
+        try:
+            return jsonify(list_hj_refunds(conn, request.args.get("status", "eligible")))
+        except ValueError as e:
+            return err(str(e))
+    finally:
+        conn.close()
+
+
+def _hj_refund_note():
+    data = json_body() or {}
+    return data.get("note")
+
+
+@app.post("/api/admin/refunds/<int:refund_id>/pay")
+def admin_hj_refund_pay(refund_id):
+    problem = _visitor_bearer_only()
+    if problem:
+        return problem
+    ok, msg, row = resolve_hj_refund(refund_id, "pay", _hj_refund_note(), by="owner")
+    if not ok:
+        return jsonify({"error": msg, "refund": row}), (404 if row is None and "not found" in msg else 409)
+    return jsonify({"success": True, "message": msg, "refund": row})
+
+
+@app.post("/api/admin/refunds/<int:refund_id>/void")
+def admin_hj_refund_void(refund_id):
+    problem = _visitor_bearer_only()
+    if problem:
+        return problem
+    ok, msg, row = resolve_hj_refund(refund_id, "void", _hj_refund_note(), by="owner")
+    if not ok:
+        return jsonify({"error": msg, "refund": row}), (404 if row is None and "not found" in msg else 409)
+    return jsonify({"success": True, "message": msg, "refund": row})
+
+
+@app.post("/api/admin/refunds/sweep")
+def admin_hj_refund_sweep():
+    problem = _visitor_bearer_only()
+    if problem:
+        return problem
+    n = sweep_happy_jump_refunds(actor="owner")
+    conn = db()
+    try:
+        data = list_hj_refunds(conn, "eligible")
+    finally:
+        conn.close()
+    data.update({"success": True, "queued": n, "message": f"{n} Happy Jump refund(s) newly queued."})
+    return jsonify(data)
+
+
+def cli_hj_refunds(cmd, args):
+    """refunds <eligible|paid|voided|all> | refund-pay <id> [note] | refund-void <id> [note] | refund-sweep"""
+    if cmd == "refund-sweep":
+        n = sweep_happy_jump_refunds(actor="cli")
+        print(f"{n} Happy Jump refund(s) newly queued.")
+        cmd, args = "refunds", ["eligible"]
+    if cmd in ("refund-pay", "refund-void"):
+        rid = to_int(args[0]) if args else None
+        if rid is None:
+            print(f"Usage: python app.py {cmd} <refund_id> [note]")
+            return 2
+        ok, msg, _ = resolve_hj_refund(rid, "pay" if cmd == "refund-pay" else "void", " ".join(args[1:]) or None, by="cli")
+        print(msg)
+        return 0 if ok else 1
+    status = (args[0] if args else "eligible").lower()
+    conn = db()
+    try:
+        try:
+            data = list_hj_refunds(conn, status)
+        except ValueError as e:
+            print(str(e))
+            return 2
+        cfg = data["settings"]
+        c = data["counts"]
+        print(f"Happy Jump refunds ({data['status']}): eligible {c['eligible']}, paid {c['paid']}, voided {c['voided']}; "
+              f"{data['eligible_xanax_owed']} Xanax owed on eligible refunds. Framework "
+              f"{'ON' if cfg['enabled'] else 'OFF'}, {cfg['amount_xanax']} Xanax each, cutoff {_ts(cfg['cutoff_ts'])}.")
+        if not data["refunds"]:
+            print("  (none)")
+        for r in data["refunds"]:
+            claim = ("claim: " + ", ".join(r["claim_statuses"])) if r["has_claim"] else "no claim"
+            line = (f"refund #{r['id']:<5} {r['status']:8} policy #{r['policy_id']:<5} {r['player_name'] or '?'} "
+                    f"[{r['player_id']}] {r['amount_xanax']} Xanax  eligible {_ts(r['created_at'])}  {claim}")
+            if r["resolved_at"]:
+                line += f"  {r['status']} {_ts(r['resolved_at'])} by {r['resolved_by']}"
+            if r["note"]:
+                line += f"  note: {r['note']}"
+            print(line)
+    finally:
+        conn.close()
+    return 0
+
 OWNER_COMMANDS = {"summary", "stats", "price", "claims", "unmatched", "forwards", "refunds", "overdoses", "pay", "reject", "deny", "approve",
                   "refund-unmatched", "ignore-unmatched", "credit-unmatched", "refunded", "reports", "report"}
 
@@ -9847,6 +10149,10 @@ if __name__ == "__main__":
         sys.exit(cli_testimonials(sys.argv[1], sys.argv[2:]))
     if len(sys.argv) >= 2 and sys.argv[1] in ("referral-payouts", "referral-report"):
         sys.exit(cli_referral(sys.argv[1:]))
+    if len(sys.argv) >= 2 and sys.argv[1] in ("refund-pay", "refund-void", "refund-sweep"):   # t368u
+        sys.exit(cli_hj_refunds(sys.argv[1], sys.argv[2:]))
+    if len(sys.argv) >= 3 and sys.argv[1] == "refunds" and sys.argv[2] in ("eligible", "paid", "voided", "all", "hj"):   # t368u
+        sys.exit(cli_hj_refunds("refunds", ["eligible"] if sys.argv[2] == "hj" else sys.argv[2:3]))
     if len(sys.argv) >= 2 and sys.argv[1] in OWNER_COMMANDS:
         sys.exit(cli_owner(sys.argv[1:]))
     if len(sys.argv) >= 2:

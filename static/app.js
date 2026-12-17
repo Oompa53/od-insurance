@@ -1536,7 +1536,8 @@
 
     async function loadDashboard() {
       if (!adminToken) return;
-      if (typeof loadVisitorTiles === "function") loadVisitorTiles();   // t343u: Overview (re)load refreshes the visitor counter
+      if (typeof loadVisitorTiles === "function") loadVisitorTiles();
+      if (typeof loadHjRefunds === "function") loadHjRefunds();   // t368u   // t343u: Overview (re)load refreshes the visitor counter
       if (typeof loadSalesStatus === "function") loadSalesStatus();   // t305u: Refresh also re-reads the sales switch
       fillFilterTypes();
       try {
@@ -2146,6 +2147,62 @@
 
     function toggleClosedUnmatched(on) { showClosedUnmatched = !!on; loadDashboard(); }
     async function markUnmatchedSeen() { await dashAct("/api/admin/unmatched/seen", {}); }
+
+    // t368u: Happy Jump Refunds (owner dashboard only)
+    async function loadHjRefunds() {
+      if (!adminToken) return;
+      const sel = document.getElementById("hj-refund-filter");
+      const status = sel ? sel.value : "eligible";
+      const box = document.getElementById("dash-hj-refunds");
+      if (!box) return;
+      try {
+        const d = await adminFetch("/api/admin/refunds?status=" + encodeURIComponent(status));
+        if (d.error) { document.getElementById("dash-hj-refunds-message").textContent = d.error; return; }
+        const rows = d.refunds || [];
+        const cnt = document.getElementById("dash-hj-refunds-count"); if (cnt) cnt.textContent = String(rows.length);
+        const c = d.counts || {};
+        document.getElementById("dash-hj-refunds-summary").textContent =
+          "Eligible: " + (c.eligible || 0) + " (" + (d.eligible_xanax_owed || 0) + " Xanax owed) · Paid: " + (c.paid || 0) + " · Voided: " + (c.voided || 0);
+        const claimLabel = s => s === "rejected" ? "denied" : s === "pending" ? "to pay" : s === "needs_review" ? "needs review" : s;
+        box.innerHTML = dashTable(
+          ["Refund", "Player", "Policy", { label: "Xanax", right: true }, "Eligible since", "Claim", "Status", ""],
+          rows.map(r => "<tr>" +
+            "<td>#" + esc(r.id) + "</td>" +
+            "<td>" + playerLink(r.player_id, r.player_name) + "</td>" +
+            "<td>ID " + esc(r.policy_id) + "</td>" +
+            "<td class=\"od-r od-num od-strong\">" + esc(r.amount_xanax) + "</td>" +
+            "<td class=\"od-nowrap\">" + fmtTime(r.created_at) + "</td>" +
+            "<td>" + (r.has_claim ? esc((r.claim_statuses || []).map(claimLabel).join(", ")) : "No claim") + "</td>" +
+            "<td>" + esc(r.status) + (r.note ? "<div class=\"od-sub\">" + esc(r.note) + "</div>" : "") + "</td>" +
+            "<td><div class=\"od-actions\">" + (r.status === "eligible" ? actBtn("Mark Paid", ["hjRefundAction", r.id, "pay"], "bg-green-700 hover:bg-green-600") + actBtn("Void", ["hjRefundAction", r.id, "void"], "bg-slate-600 hover:bg-slate-500") : "") + "</div></td>" +
+          "</tr>"), "No Happy Jump refunds in this view.");
+      } catch (e) {
+        document.getElementById("dash-hj-refunds-message").textContent = "Could not reach the server.";
+      }
+    }
+
+    async function hjRefundAction(refundId, action) {
+      const verb = action === "pay" ? "Mark this Happy Jump refund as paid? Only do this after you sent the Xanax in Torn." : "Void this Happy Jump refund?";
+      if (!confirm(verb)) return;
+      const note = prompt("Optional note:") || "";
+      try {
+        const d = await adminFetch("/api/admin/refunds/" + refundId + "/" + action, { note });
+        document.getElementById("dash-hj-refunds-message").textContent = d.message || d.error || "";
+      } catch (e) {
+        document.getElementById("dash-hj-refunds-message").textContent = "Could not reach the server.";
+      }
+      loadHjRefunds();
+    }
+
+    async function sweepHjRefunds() {
+      try {
+        const d = await adminFetch("/api/admin/refunds/sweep", {});
+        document.getElementById("dash-hj-refunds-message").textContent = d.message || d.error || "";
+      } catch (e) {
+        document.getElementById("dash-hj-refunds-message").textContent = "Could not reach the server.";
+      }
+      loadHjRefunds();
+    }
 
     async function refundAction(policyId) {
       if (!confirm(`Mark policy #${policyId} as refunded?`)) return;
