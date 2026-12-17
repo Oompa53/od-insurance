@@ -118,7 +118,6 @@ html.od-simple header .od-keyrow, html.od-simple #privacy-note, html.od-simple #
 html.od-simple #customer-status, html.od-simple #policy-history-section, html.od-simple #referrals,
 html.od-simple #claimbot-api-box, html.od-simple #claim-policy, html.od-simple #claim-keyless-note, html.od-simple #odx-declare,
 html.od-simple #quick-nav a[href="#policy-history-section"], html.od-simple #quick-nav a[href="#referrals"],
-html.od-simple #how-it-works .space-y-6 > div:nth-child(1), html.od-simple #how-it-works .space-y-6 > div:nth-child(2),
 html.od-simple #rule-api-key-odx, html.od-simple #unmatched-payments-rules li:first-child,
 html.od-simple #optional-odx > div > p:not(.od-simple-only) { display: none !important; }
 /* t347u: honeypot field for the open testimonial form (off screen; people never see it) */
@@ -126,3 +125,6 @@ html.od-simple #optional-odx > div > p:not(.od-simple-only) { display: none !imp
 .od-owner-entry { margin-top: 1rem; font-size: 0.75rem; }
 .od-owner-entry a { color: #64748b; text-decoration: none; }
 .od-owner-entry a:hover, .od-owner-entry a:focus { color: #94a3b8; text-decoration: underline; }
+/* t366u: the owner/full page shows the same Key Rules, Overdose X and Loyalty wording as the customer page */
+#rule-api-key-odx, #unmatched-payments-rules li:first-child,
+#optional-odx > div > p:not(#odx-simple-note) { display: none !important; }
