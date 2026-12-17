@@ -7,6 +7,21 @@ import sys
 
 from conftest import A, ROOT, TMP, player_key, sent
 from helpers import make_policy
+import pytest
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _full_page_mode():
+    """These are the verified (full page) testimonial rules: simple_mode off. tests/test_simple_mode.py covers simple mode."""
+    conn = A.db()
+    with conn:
+        A._set_setting(conn, "simple_mode", "0")
+    conn.close()
+    yield
+    conn = A.db()
+    with conn:
+        conn.execute("DELETE FROM settings WHERE key = 'simple_mode'")
+    conn.close()
 
 HTML = (ROOT / "index.html").read_text(encoding="utf-8")
 JS = (ROOT / "static" / "app.js").read_text(encoding="utf-8")

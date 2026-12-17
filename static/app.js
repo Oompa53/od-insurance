@@ -1,5 +1,11 @@
     // Same origin as the page (Flask serves it) unless PUBLIC_API_BASE is set on the server (config.js).
     // Opened as a local file, it falls back to the Chromebook server.
+    // t345u: simple customer page (server setting simple_mode; config.js puts "od-simple" on <html>). /?owner=1 opens the
+    // full page in this view so the owner can validate their key and sign in to the dashboard.
+    try { if (new URLSearchParams(location.search).get("owner") === "1") document.documentElement.classList.remove("od-simple"); } catch (e) {}
+    function odSimple() {
+      try { return !!(document.documentElement && document.documentElement.classList.contains("od-simple")); } catch (e) { return false; }
+    }
     const API_BASE = ((window.OD_CONFIG && window.OD_CONFIG.apiBase) ||
       (/^https?:$/.test(location.protocol) ? location.origin : "http://localhost:5000")).replace(/\/+$/, "");
     // t313u: owner "Railway access" choice, saved in this browser only. Empty/invalid = the page's own address, as before.
@@ -268,6 +274,17 @@
                 <p id="odx-note" class="text-xs text-slate-400 mt-1">${note}</p>
               </div>`;
     }
+    // t345u: simple mode pay box on the selected card (replaces Purchase Policy; no key or player ID needed).
+    function simplePayHtml(p, mult) {
+      const paused = !salesOpen;
+      const body = paused ? '<p class="text-sm text-amber-200">Sales are paused. Please do not send a payment now.</p>'
+        : `<p class="text-sm text-slate-100">Send <strong>${costOf(p, mult)} Xanax</strong> to <a href="https://www.torn.com/profiles.php?XID=4504627" target="_blank" rel="noopener" class="text-sky-400 underline">OompaX [4504627]</a> with the message <strong class="font-mono">${esc(p.message)}</strong>.</p>
+                <p class="text-xs text-slate-300 mt-1">Your policy starts automatically when the payment arrives (usually within 15 minutes). No sign-up needed.</p>`;
+      return `
+              <div id="pay-howto-${p.id}" class="rounded border ${paused ? "border-amber-700 bg-amber-900/40" : "border-sky-600 bg-sky-900/40"} p-2 text-center">
+                ${body}
+              </div>`;
+    }
     function renderPolicies(focusId) {
       const container = document.getElementById("policy-cards");
       const isOwner = currentPlayerId === 4504627;
@@ -320,8 +337,9 @@
                 <p class="text-xs text-amber-200">REQUIRED MESSAGE</p>
                 <p class="text-lg font-bold text-amber-300 font-mono">${p.message}</p>
               </div>
-              <button data-click="sendPremium" data-args='["${p.id}"]' ${buyDisabled ? "disabled" : ""} class="w-full mt-2 ${buyDisabled ? 'bg-slate-600 text-slate-300 cursor-not-allowed opacity-60' : 'bg-sky-600 hover:bg-sky-500 text-white btn'} font-bold py-2 rounded">${buttonText}</button>
-              ${currentPlayerId ? ((typeof keylessSession !== "undefined" && keylessSession) ? `<p class="text-xs text-slate-400 text-center">Buying with player ID ${esc(currentPlayerId)} (Standard payouts). Validate your Custom API Key for Overdose X. Referrals need a Public or Custom API Key.</p>` : "") : `<p class="text-xs text-slate-400 text-center">Enter your Torn player ID or validate your Public or Custom API Key to buy a policy.</p>`}
+              ${(typeof odSimple === "function" && odSimple() && !currentPlayerId) ? simplePayHtml(p, mult) : ""}
+              <button ${(typeof odSimple === "function" && odSimple() && !currentPlayerId) ? "hidden" : ""} data-click="sendPremium" data-args='["${p.id}"]' ${buyDisabled ? "disabled" : ""} class="w-full mt-2 ${buyDisabled ? 'bg-slate-600 text-slate-300 cursor-not-allowed opacity-60' : 'bg-sky-600 hover:bg-sky-500 text-white btn'} font-bold py-2 rounded">${buttonText}</button>
+              ${currentPlayerId ? ((typeof keylessSession !== "undefined" && keylessSession) ? `<p class="text-xs text-slate-400 text-center">Buying with player ID ${esc(currentPlayerId)} (Standard payouts). Validate your Custom API Key for Overdose X. Referrals need a Public or Custom API Key.</p>` : "") : ((typeof odSimple === "function" && odSimple()) ? "" : `<p class="text-xs text-slate-400 text-center">Enter your Torn player ID or validate your Public or Custom API Key to buy a policy.</p>`)}
             </div>
           </div>`;
 
@@ -582,6 +600,7 @@
       setOnOff("od-reserve-alerts", s.reserve_alerts_enabled);
       setOnOff("od-backup-enabled", s.backup_auto_enabled);
       setOnOff("od-summary-enabled", s.summary_enabled);
+      setOnOff("od-simple-enabled", s.simple_mode);   // t345u
       const bt = document.getElementById("od-backup-time"); if (bt && document.activeElement !== bt) bt.value = s.backup_time;
       const st = document.getElementById("od-summary-time"); if (st && document.activeElement !== st) st.value = s.summary_time;
       const bs = document.getElementById("od-backup-status");
@@ -2171,7 +2190,7 @@
         <div class="od-privacy-text">
         <!-- t321u: privacy statement replaced with the owner's text -->
         <p class="od-privacy-title">Your Privacy Matters</p>
-        <p>No API key is required to purchase standard insurance coverage. Automatic overdose detection does not need your API key. Optional API access enables referral benefits and Overdose X verification.</p>
+        <p>No API key or sign-up is required. Automatic overdose detection does not need your API key.</p>
         <p>TCP&amp;C uses API information solely for administering your insurance coverage and associated customer benefits.</p>
         <p class="od-privacy-tag italic">Your training. Your finances. Your business.</p>
         </div>
@@ -2692,7 +2711,7 @@
       list.innerHTML = items.map(t => `
         <figure class="bg-slate-800/50 rounded p-3" data-testimonial="${Number(t.id)}">
           <blockquote class="text-slate-200">&ldquo;${t.text}&rdquo;</blockquote>
-          <figcaption class="text-xs text-slate-400 mt-2">&mdash; ${t.name || "Verified customer"}, ${esc(t.date)}</figcaption>
+          <figcaption class="text-xs text-slate-400 mt-2">&mdash; ${t.name || (t.verified === false ? "Customer" : "Verified customer")}, ${esc(t.date)}</figcaption>
         </figure>`).join("");
       sec.classList.remove("hidden");
     }
@@ -2730,6 +2749,32 @@
         say("Could not send your testimonial. Please try again.", false);
       } finally { testimonialBusy = false; }
     }
+    // t347u: simple mode testimonial (no key, no player ID). The server saves it as pending; nothing shows until approved.
+    async function submitTestimonialOpen() {
+      const out = document.getElementById("testimonial-open-result");
+      const txt = document.getElementById("testimonial-open-text"), name = document.getElementById("testimonial-open-name");
+      const hp = document.getElementById("testimonial-open-website");
+      const say = (msg, ok) => { if (out) { out.textContent = msg; out.className = "text-sm mt-2 " + (ok ? "text-green-400" : "text-amber-300"); } };
+      if (testimonialBusy) return;
+      testimonialBusy = true;
+      say("Sending...", true);
+      try {
+        const res = await fetch(`${API_BASE}/api/testimonials/submit`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: txt ? txt.value : "", name: name ? name.value : "", website: hp ? hp.value : "" })
+        });
+        const d = await res.json().catch(() => ({}));
+        if (res.ok && d.success) {
+          say(d.message || "Thank you! Your testimonial will appear after review.", true);
+          if (txt) txt.value = "";
+          if (name) name.value = "";
+        } else {
+          say(d.error || "Could not send your testimonial. Please try again.", false);
+        }
+      } catch (e) {
+        say("Could not send your testimonial. Please try again.", false);
+      } finally { testimonialBusy = false; }
+    }
     // Owner dashboard (Settings tab): review queue.
     async function loadTestimonialsAdmin() {
       const list = document.getElementById("od-testimonial-list");
@@ -2743,7 +2788,7 @@
         if (!items.length) { list.innerHTML = `<p class="od-help">No testimonials here.</p>`; return; }
         const btn = (id, action, label, cls) => `<button type="button" class="od-btn ${cls} od-btn-xs" data-click="testimonialAction" data-args='[${Number(id)}, "${action}"]'>${label}</button>`;
         const rows = items.map(t => `<tr>
-            <td>#${Number(t.id)}</td><td>${esc(t.player_name || "?")} [${Number(t.player_id)}]</td><td>${t.show_name ? "Name shown" : "Verified customer"}</td>
+            <td>#${Number(t.id)}</td><td>${t.verified === false ? `${esc(t.player_name || "(no name)")} <span class="od-count">Unverified</span>` : `${esc(t.player_name || "?")} [${Number(t.player_id)}]`}</td><td>${t.verified === false ? (t.player_name ? "Name shown" : "Customer") : (t.show_name ? "Name shown" : "Verified customer")}</td>
             <td>${esc(t.text)}</td><td>${esc(t.status)}</td><td>${fmtTime(t.created_at)}</td>
             <td class="whitespace-nowrap">${t.status !== "approved" ? btn(t.id, "approve", "Approve", "od-btn-ok") : ""} ${t.status !== "rejected" ? btn(t.id, "reject", "Reject", "od-btn-muted") : ""} ${btn(t.id, "delete", "Delete", "od-btn-danger")}</td>
           </tr>`).join("");
@@ -2760,6 +2805,10 @@
       } catch (e) { if (out) out.textContent = "Could not reach the server."; }
       loadTestimonialsAdmin();
       loadTestimonials();
+    }
+    if (typeof odSimple === "function" && odSimple()) {   // t345u: the Claim Bot backup asks only for the player ID
+      const cp = document.getElementById("claim-player-id");
+      if (cp) { cp.placeholder = "Your Torn player ID"; }
     }
     renderComparePickers();   // t340u: after the declarations above (the catalog and COVERAGE_LABELS load earlier)
     loadTestimonials();

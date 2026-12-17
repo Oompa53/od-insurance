@@ -2165,6 +2165,47 @@ def explain_unmatched(conn, p, ptype, ts):
     return "no registered policy for this player"
 
 
+def payment_auto_create(conn, eid, p, ptype, ts, raw, now, activated):
+    """t345u (simple mode): a Xanax payment with a current policy message (e.g. OD WEEK) and an amount that is one of that
+    policy's current prices creates the policy for the sender and activates it at the payment time, exactly like a
+    registered purchase paid at that moment. The message names the policy type and the amount picks the coverage level,
+    so nothing is guessed. Anything else stays an unmatched payment for owner review, as before: no sender ID, a sender
+    with a pending or unpaid registration, an amount that is not a price of that policy, or a policy rule that blocks it
+    (check_rules). Overdose X is not detected (no player key): Standard payouts, the owner can approve a claim with
+    odx=on. Returns True when a policy was created and activated."""
+    if not p.get("sender_id") or not ptype or ptype not in POLICIES or POLICIES[ptype].get("retired"):
+        return False
+    prices = [pr for _, pr in premium_options(POLICIES[ptype])]
+    if p.get("qty") not in prices:
+        return False
+    pid = int(p["sender_id"])
+    if conn.execute("SELECT 1 FROM policies WHERE player_id = ? AND status IN ('pending', 'unpaid') AND paid_at IS NULL LIMIT 1",
+                    (pid,)).fetchone():
+        return False   # the sender registered on the site: owner review as before
+    if check_rules(conn, pid, ptype, now):
+        return False
+    cfg = POLICIES[ptype]
+    premium = int(p["qty"])
+    name = (p.get("sender_name") or "").strip()[:60] or f"Player {pid}"
+    cur = conn.execute(
+        """INSERT INTO policies (player_id, player_name, policy_type, message, premium, xanax_sent, created_at, end_time,
+                                 max_claims, has_overdose_x, status, duration_hours, test_mode, faction_id, faction_name,
+                                 odx_detected_at, loyalty_disabled, dose_cap, multiplier, tier_ladder, payout_version,
+                                 odx_declared, odx_source)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 'pending', ?, 0, NULL, NULL, NULL, ?, ?, ?, ?, ?, 0, 'none')""",
+        (pid, name, ptype, cfg["message"], premium, premium, ts, cfg["max_claims"], cfg["hours"],
+         int(not cfg.get("loyalty", True)), int(cfg.get("dose_cap", 0)), _registered_multiplier(ptype, premium),
+         STACKCAT_LADDER_CURRENT if ptype in PAYOUT_TIERS else None, PAYOUT_VERSION_CURRENT.get(ptype)))
+    row = conn.execute("SELECT * FROM policies WHERE id = ?", (cur.lastrowid,)).fetchone()
+    ok, _ = activate(conn, row, ts, now)
+    conn.execute("INSERT INTO processed_events (event_id, policy_id, event_time, event_text, processed_at) VALUES (?, ?, ?, ?, ?)",
+                 (eid, row["id"], ts, raw[:1000], now))
+    if ok:
+        activated.append(row["id"])
+        log.info("Payment created policy %s (%s, %s Xanax) for player %s (event %s)", row["id"], ptype, premium, pid, eid)
+    return True
+
+
 def process_events(conn, events, now):
     """Match received-Xanax events to pending policies; record the rest as unmatched payments.
     Returns list of activated policy ids."""
@@ -2172,6 +2213,7 @@ def process_events(conn, events, now):
     done = {r[0] for r in conn.execute("SELECT event_id FROM processed_events")}
     done |= {r[0] for r in conn.execute("SELECT event_id FROM unmatched_payments")}
     since = int(get_setting(conn, "unmatched_since", "0") or 0)
+    simple = bool(daily_setting(conn, "simple_mode"))   # t345u: payments create their policy in simple mode
     for eid, ev in sorted(events.items(), key=lambda kv: int((kv[1] or {}).get("timestamp") or 0)):
         eid = str(eid)
         if eid in done or not isinstance(ev, dict):
@@ -2203,6 +2245,9 @@ def process_events(conn, events, now):
                 continue
             if ts > now - EVENT_SLACK:
                 continue  # the player may still register in the next few minutes
+            if ts >= since and simple and payment_auto_create(conn, eid, p, ptype, ts, raw, now, activated):
+                done.add(eid)
+                continue
         if ts < since:
             continue
         reason = explain_unmatched(conn, p, ptype, ts)
@@ -5296,7 +5341,18 @@ def public_api_base():
 @app.get("/config.js")
 def config_js():
     """Optional API_BASE override for the page (env PUBLIC_API_BASE). Empty = same origin as the page."""
-    body = "window.OD_CONFIG = " + json.dumps({"apiBase": public_api_base()}) + ";\n"
+    simple = True
+    try:   # t345u
+        conn = db()
+        try:
+            simple = bool(daily_setting(conn, "simple_mode"))
+        finally:
+            conn.close()
+    except Exception:
+        simple = True
+    body = "window.OD_CONFIG = " + json.dumps({"apiBase": public_api_base(), "simpleMode": simple}) + ";\n"
+    if simple:   # t345u: class on <html> so the simple page is drawn without first showing the full one
+        body += "document.documentElement.classList.add(\"od-simple\");\n"
     return Response(body, mimetype="application/javascript", headers={"Cache-Control": "no-store"})
 
 
@@ -7681,6 +7737,10 @@ DAILY_SETTINGS = {
     "backup_time": ("time", "03:30", "Daily backup time (TCT = UTC, HH:MM)"),
     "summary_enabled": ("bool", "1", "Daily Discord business summary"),
     "summary_time": ("time", "00:05", "Daily summary time (TCT = UTC, HH:MM)"),
+    # t345u: simple customer page (no key / player ID boxes, no referral UI; pay in game, policy created from the payment).
+    # off = the full page as before. Default on; OD_SIMPLE_MODE_DEFAULT=0 changes the default (used by the legacy UI tests).
+    "simple_mode": ("bool", "0" if os.environ.get("OD_SIMPLE_MODE_DEFAULT", "1").strip() == "0" else "1",
+                    "Simple customer page: pay in game, no key or player ID boxes, no referral UI (off = full page)"),
 }
 RESERVE_SOURCES = ("auto", "inventory", "manual", "ledger")
 RESERVE_INVENTORY_REFRESH = 900       # Torn caches /user/inventory for 15 minutes per category
@@ -8098,7 +8158,7 @@ def daily_summary_text(conn, now=None):
              backup_line(conn)]
     waiting = testimonials_pending_count(conn)   # t340u
     if waiting:
-        lines.append(f"Testimonials waiting for review: {waiting}")
+        lines.append(f"Testimonials waiting for review: {waiting} (private count for the owner; review them in the dashboard)")
     try:   # t341u
         v_views, v_unique = visitor_yesterday(conn)
         if v_views:
@@ -8840,21 +8900,49 @@ TESTIMONIAL_NEEDS_KEY = "Validate your Public or Custom API Key to send a testim
 TESTIMONIAL_NOT_ELIGIBLE = "Testimonials can be sent once you have bought at least one policy."
 TESTIMONIAL_PENDING = "You already have a testimonial waiting for review."
 TESTIMONIAL_THANKS = "Thank you! Your testimonial will appear after review."
+# t347u/t348u: in simple mode anyone may send a testimonial without a key or player ID. Every submission is saved as
+# 'pending'; nothing is public until the owner approves it (no auto-approve path, no setting that skips review).
+TESTIMONIAL_NAME_MAX = 40
+TESTIMONIAL_IP_PER_DAY = 3
+TESTIMONIAL_PENDING_CAP = 50
+TESTIMONIAL_FULL = "Thanks! We have a lot of testimonials waiting for review right now. Please try again later."
+TESTIMONIAL_IP_LIMIT = "You have already sent testimonials today. Please try again tomorrow."
+TESTIMONIAL_NAME_ERROR = f"Names can be up to {TESTIMONIAL_NAME_MAX} characters, without links."
 
 
-def init_testimonial_schema(conn):
-    conn.executescript("""
+_TESTIMONIAL_TABLE_SQL = """
         CREATE TABLE IF NOT EXISTS testimonials (
             id          INTEGER PRIMARY KEY AUTOINCREMENT,
-            player_id   INTEGER NOT NULL,
-            player_name TEXT,
+            player_id   INTEGER,                           -- NULL for an unverified (simple mode) submission
+            player_name TEXT,                              -- Torn name (verified) or the optional name typed in
             show_name   INTEGER NOT NULL DEFAULT 0,
             text        TEXT NOT NULL,
             status      TEXT NOT NULL DEFAULT 'pending',   -- pending / approved / rejected
             created_at  INTEGER NOT NULL,
-            reviewed_at INTEGER
-        );
-        CREATE UNIQUE INDEX IF NOT EXISTS ux_testimonial_pending ON testimonials(player_id) WHERE status = 'pending';
+            reviewed_at INTEGER,
+            verified    INTEGER NOT NULL DEFAULT 1         -- 0 = sent without a key (t347u)
+        );"""
+
+
+def init_testimonial_schema(conn):
+    conn.executescript(_TESTIMONIAL_TABLE_SQL + """
+        CREATE TABLE IF NOT EXISTS testimonial_ip_hits (day TEXT NOT NULL, h TEXT NOT NULL, created_at INTEGER NOT NULL);
+        CREATE INDEX IF NOT EXISTS idx_testimonial_ip_hits ON testimonial_ip_hits(day, h);
+    """)
+    cols = {r[1]: r for r in conn.execute("PRAGMA table_info(testimonials)")}
+    if "verified" not in cols or cols["player_id"][3]:   # t347u: player_id was NOT NULL; rebuild once, keeping every row
+        conn.executescript("""
+            DROP INDEX IF EXISTS ux_testimonial_pending;
+            DROP INDEX IF EXISTS idx_testimonial_status;
+            ALTER TABLE testimonials RENAME TO testimonials_pre_t347;
+        """ + _TESTIMONIAL_TABLE_SQL + """
+            INSERT INTO testimonials (id, player_id, player_name, show_name, text, status, created_at, reviewed_at, verified)
+                SELECT id, player_id, player_name, show_name, text, status, created_at, reviewed_at, 1 FROM testimonials_pre_t347;
+            DROP TABLE testimonials_pre_t347;
+        """)
+    conn.executescript("""
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_testimonial_pending ON testimonials(player_id)
+            WHERE status = 'pending' AND player_id IS NOT NULL;
         CREATE INDEX IF NOT EXISTS idx_testimonial_status ON testimonials(status, created_at);
     """)
 
@@ -8872,6 +8960,38 @@ def clean_testimonial_text(raw):
     return text, None
 
 
+def clean_testimonial_name(raw):
+    """t347u: optional free-text name. (name or None, error or None)."""
+    if raw is None or raw == "":
+        return None, None
+    if not isinstance(raw, str):
+        return None, TESTIMONIAL_NAME_ERROR
+    name = re.sub(r"[\x00-\x1f\x7f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]", " ", raw)
+    name = re.sub(r"\s+", " ", name).strip()
+    if not name:
+        return None, None
+    if len(name) > TESTIMONIAL_NAME_MAX or re.search(r"https?://|www\.|\[url|<|>|\.(com|net|org|io|gg)\b", name, re.I):
+        return None, TESTIMONIAL_NAME_ERROR
+    return name, None
+
+
+def testimonial_ip_hit(conn, ip, now):
+    """t347u: per-IP daily limit without storing the IP: a hash of the visitor counter's daily random salt + the IP.
+    Returns True when this IP has used up today's allowance; otherwise records the hit. Rows older than 2 days are purged."""
+    today = _visitor_day(now)
+    salt = conn.execute("SELECT salt FROM visitor_salts WHERE day = ?", (today,)).fetchone()
+    if salt is None:
+        conn.execute("INSERT OR IGNORE INTO visitor_salts (day, salt) VALUES (?, ?)", (today, _secrets.token_hex(16)))
+        salt = conn.execute("SELECT salt FROM visitor_salts WHERE day = ?", (today,)).fetchone()
+    h = hashlib.sha256((salt["salt"] + "|testimonial|" + str(ip or "")).encode("utf-8")).hexdigest()
+    conn.execute("DELETE FROM testimonial_ip_hits WHERE day < ?", (_visitor_day_shift(today, -VISITOR_HASH_KEEP_DAYS),))
+    n = conn.execute("SELECT COUNT(*) FROM testimonial_ip_hits WHERE day = ? AND h = ?", (today, h)).fetchone()[0]
+    if n >= TESTIMONIAL_IP_PER_DAY:
+        return True
+    conn.execute("INSERT INTO testimonial_ip_hits (day, h, created_at) VALUES (?, ?, ?)", (today, h, now))
+    return False
+
+
 def testimonial_eligible(conn, player_id):
     return conn.execute(f"""SELECT 1 FROM policies p WHERE p.player_id = ? AND {REFERRAL_GENUINE_PAID_SQL} LIMIT 1""",
                         (player_id,)).fetchone() is not None
@@ -8885,10 +9005,11 @@ def testimonials_pending_count(conn):
 
 
 def public_testimonials(conn, limit=TESTIMONIAL_PUBLIC_LIMIT):
-    rows = conn.execute("""SELECT id, player_name, show_name, text, created_at FROM testimonials WHERE status = 'approved'
+    rows = conn.execute("""SELECT id, player_name, show_name, text, created_at, verified FROM testimonials WHERE status = 'approved'
                            ORDER BY COALESCE(reviewed_at, created_at) DESC, id DESC LIMIT ?""", (int(limit),)).fetchall()
     return [{"id": r["id"], "text": html.escape(r["text"], quote=True),
              "name": html.escape(r["player_name"], quote=True) if r["show_name"] and r["player_name"] else None,
+             "verified": bool(r["verified"]),
              "date": datetime.datetime.fromtimestamp(r["created_at"], datetime.timezone.utc).strftime("%Y-%m-%d")}
             for r in rows]
 
@@ -8915,7 +9036,8 @@ def list_testimonials(conn, status="pending", limit=200):
     where, params = ("", []) if status == "all" else ("WHERE status = ?", [status])
     rows = conn.execute(f"SELECT * FROM testimonials {where} ORDER BY id DESC LIMIT ?", params + [int(limit)]).fetchall()
     return [{"id": r["id"], "player_id": r["player_id"], "player_name": r["player_name"], "show_name": bool(r["show_name"]),
-             "text": r["text"], "status": r["status"], "created_at": r["created_at"], "reviewed_at": r["reviewed_at"]}
+             "text": r["text"], "status": r["status"], "created_at": r["created_at"], "reviewed_at": r["reviewed_at"],
+             "verified": bool(r["verified"])}
             for r in rows]
 
 
@@ -8931,10 +9053,18 @@ def testimonials_public():
 
 @app.post("/api/testimonials/submit")
 def testimonial_submit():
-    """Body: {api_key, text, show_name}. The key is verified with Torn and never stored or logged."""
+    """Body: {api_key, text, show_name}. The key is verified with Torn and never stored or logged.
+    t347u: in simple mode no key: {text, name?, website (honeypot)}. Always saved as pending for owner review."""
     data = json_body()
     if data is None:
         return err("Request body must be JSON.")
+    conn = db()
+    try:
+        simple = bool(daily_setting(conn, "simple_mode"))
+    finally:
+        conn.close()
+    if simple:
+        return testimonial_submit_open(data)
     key = data.get("api_key")
     if not isinstance(key, str) or not key.strip():
         return err(TESTIMONIAL_NEEDS_KEY, 401)
@@ -8968,6 +9098,37 @@ def testimonial_submit():
     finally:
         conn.close()
     log.info("Testimonial #%s received from player %s (waiting for review)", cur.lastrowid, player_id)
+    return jsonify({"success": True, "message": TESTIMONIAL_THANKS})
+
+
+def testimonial_submit_open(data):
+    """t347u: unverified submission (simple mode). No key, no player ID. Anti-spam: honeypot, 10-300 characters, no
+    links, 3 per IP per day (hashed, no IP stored), at most TESTIMONIAL_PENDING_CAP waiting. Always 'pending'."""
+    if str(data.get("website") or "").strip():
+        log.info("Testimonial honeypot filled: ignored")
+        return jsonify({"success": True, "message": TESTIMONIAL_THANKS})   # looks normal to a bot; nothing is stored
+    text, problem = clean_testimonial_text(data.get("text"))
+    if problem:
+        return err(problem)
+    name, problem = clean_testimonial_name(data.get("name"))
+    if problem:
+        return err(problem)
+    now = int(time.time())
+    conn = db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        if testimonials_pending_count(conn) >= TESTIMONIAL_PENDING_CAP:
+            conn.rollback()
+            return err(TESTIMONIAL_FULL, 503)
+        if testimonial_ip_hit(conn, client_ip(), now):
+            conn.commit()
+            return err(TESTIMONIAL_IP_LIMIT, 429)
+        cur = conn.execute("""INSERT INTO testimonials (player_id, player_name, show_name, text, status, created_at, verified)
+                              VALUES (NULL, ?, ?, ?, 'pending', ?, 0)""", (name, int(bool(name)), text, now))
+        conn.commit()
+    finally:
+        conn.close()
+    log.info("Testimonial #%s received (unverified, waiting for review)", cur.lastrowid)
     return jsonify({"success": True, "message": TESTIMONIAL_THANKS})
 
 
@@ -9019,7 +9180,8 @@ def cli_testimonials(cmd, args):
             if not items:
                 print(f"No {status if status != 'all' else ''} testimonials.".replace("  ", " "))
             for t in items:
-                who = (t["player_name"] or "?") + f" [{t['player_id']}]" + (" (name shown)" if t["show_name"] else " (name hidden)")
+                who = ((t["player_name"] or "?") + f" [{t['player_id']}]" + (" (name shown)" if t["show_name"] else " (name hidden)")
+                       if t["verified"] else (t["player_name"] or "(no name)") + " (unverified)")
                 print(f"#{t['id']}  {t['status']}  {format_tct(t['created_at'])} TCT  {who}\n    {t['text']}")
             return 0
         if len(args) != 2 or args[0] not in ("approve", "reject", "delete") or not args[1].isdigit():

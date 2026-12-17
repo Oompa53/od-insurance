@@ -110,3 +110,18 @@
 #owner-dashboard #od-reserve-status[data-below="1"] { color: #fca5a5; font-weight: 700; }
 #owner-dashboard .od-daily-preview { white-space: pre-wrap; font-size: 0.8rem; background: #0f172a; border: 1px solid #334155; border-radius: 0.5rem; padding: 0.6rem 0.75rem; margin-top: 0.5rem; color: #e2e8f0; }
 #owner-dashboard .od-daily-preview[hidden] { display: none; }
+
+/* t345u: simple customer page (html.od-simple, set by config.js when the simple_mode setting is on) */
+html:not(.od-simple) .od-simple-only { display: none !important; }
+html.od-simple header .od-keyrow, html.od-simple #privacy-note, html.od-simple #player-id-row,
+html.od-simple #customer-status, html.od-simple #policy-history-section, html.od-simple #referrals,
+html.od-simple #claimbot-api-box, html.od-simple #claim-policy, html.od-simple #claim-keyless-note, html.od-simple #odx-declare,
+html.od-simple #quick-nav a[href="#policy-history-section"], html.od-simple #quick-nav a[href="#referrals"],
+html.od-simple #how-it-works .space-y-6 > div:nth-child(1), html.od-simple #how-it-works .space-y-6 > div:nth-child(2),
+html.od-simple #key-rules-body > ul:first-of-type > li:nth-child(2), html.od-simple #unmatched-payments-rules li:first-child,
+html.od-simple #customer-bonuses-body .space-y-4 > div:first-child > p:not(.od-simple-only) { display: none !important; }
+/* t347u: honeypot field for the open testimonial form (off screen; people never see it) */
+.od-hp { position: absolute; left: -10000px; top: auto; width: 1px; height: 1px; overflow: hidden; }
+.od-owner-entry { margin-top: 1rem; font-size: 0.75rem; }
+.od-owner-entry a { color: #64748b; text-decoration: none; }
+.od-owner-entry a:hover, .od-owner-entry a:focus { color: #94a3b8; text-decoration: underline; }
