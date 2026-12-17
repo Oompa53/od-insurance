@@ -113,6 +113,7 @@
 
 /* t345u: simple customer page (html.od-simple, set by config.js when the simple_mode setting is on) */
 html:not(.od-simple) .od-simple-only { display: none !important; }
+html.od-simple .od-full-only { display: none !important; }
 html.od-simple header .od-keyrow, html.od-simple #privacy-note, html.od-simple #player-id-row,
 html.od-simple #customer-status, html.od-simple #policy-history-section, html.od-simple #referrals,
 html.od-simple #claimbot-api-box, html.od-simple #claim-policy, html.od-simple #claim-keyless-note, html.od-simple #odx-declare,

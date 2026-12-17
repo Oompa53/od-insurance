@@ -350,15 +350,48 @@ def test_markup_simple_page():
 
 
 def test_how_it_works_three_steps():
-    """How it works: 'Confirm coverage and train' removed; the payout step is step 3 and no longer says 'with or without an API key'."""
+    """How it works: 'Confirm coverage and train' stays removed; the payout step no longer says 'with or without an API key'.
+    The full page keeps its steps 1-3; the simple customer page now has 2 steps (see the next test)."""
     import re
     sec = HTML[HTML.index('id="how-it-works"'):]
     sec = sec[:sec.index("</section>")]
     assert "Confirm coverage and train" not in sec and "Once your payment is received" not in sec
     nums = re.findall(r'font-bold text-white">(\d)</div>', sec)
-    assert nums == ["1", "2", "1", "2", "3"], nums
+    assert nums == ["1", "2", "1", "3", "2"], nums
     assert "file claims on your behalf. If a claim doesn't appear" in sec
     assert "with or without an API key" not in sec
+
+
+def test_how_it_works_simple_page_two_steps():
+    """Simple page How it works: step 1 'Purchase Insurance Directly Through Torn' with the linked OompaX, the old simple
+    step 2 removed, and the payout step shown as step 2. The full page keeps its own steps 1-2 and the payout step as 3."""
+    import re
+    sec = HTML[HTML.index('id="how-it-works"'):]
+    sec = sec[:sec.index("</section>")]
+    assert 'id="how-simple-2"' not in sec and "Send Xanax with the payment message" not in sec
+    assert "Choose your policy</h3>" not in sec and "Pick a policy and coverage amount above." not in sec
+    assert "No sign-up needed." not in sec
+    s1 = sec[sec.index('id="how-simple-1"'):sec.index('id="how-payout-full"')]
+    assert 'text-white">1</div>' in s1
+    assert '<h3 class="font-semibold text-sky-300">Purchase Insurance Directly Through Torn</h3>' in s1
+    assert "Step 1" not in s1
+    body = ('Send <a href="https://www.torn.com/profiles.php?XID=4504627" target="_blank" rel="noopener noreferrer" '
+            'class="text-sky-400 underline">OompaX</a> the required Xanax with the payment message for your chosen policy. '
+            "Once confirmed, you're covered!")
+    assert body in s1
+    assert " style=" not in s1 and "onclick" not in s1
+    full = sec[sec.index('id="how-payout-full"'):sec.index('id="how-simple-payout"')]
+    simp = sec[sec.index('id="how-simple-payout"'):]
+    assert '<div class="od-full-only flex gap-4" id="how-payout-full">' in sec
+    assert '<div class="od-simple-only flex gap-4" id="how-simple-payout">' in sec
+    assert 'text-white">3</div>' in full and 'text-white">2</div>' in simp
+    inner = lambda b: b[b.index('        <div>\n'):b.index('      </div>\n')]
+    assert inner(full) == inner(simp)
+    assert full.count("Receive your payout if you overdose") == 1 and simp.count("Receive your payout if you overdose") == 1
+    assert "Enter your Torn player ID</h3>" in sec and "Choose and purchase your coverage</h3>" in sec
+    css = (ROOT / "static" / "od-body.css").read_text(encoding="utf-8")
+    assert "html.od-simple .od-full-only { display: none !important; }" in css
+    assert "html:not(.od-simple) .od-simple-only { display: none !important; }" in css
 
 
 def test_underwritten_by_line_is_a_link():
