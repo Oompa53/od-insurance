@@ -6881,6 +6881,105 @@ def file_manual_claim(conn, policy, event_text, now, stats=None, fetch_error=Non
     return "ok", cur.lastrowid, f"Claim #{cur.lastrowid} submitted. Payouts are sent within 8 hours."
 
 
+CLAIM_PASTE_REVIEW = "Your overdose event was received and is waiting for review."
+
+
+def claim_paste_candidates(conn, od, t):
+    """Anonymous Claim Bot paste (no key, no player ID, no policy ID): paid policies that can be tied to this overdose.
+    A policy is a candidate only when auto-detection (owner key) recorded an overdose for its holder in a detection
+    window that contains the pasted time (+/- CLAIM_CLOCK_SLACK), the policy covered that time, it covers the drug, and
+    it is the holder's own paid policy. Returns a list of (policy_row, overdose_row)."""
+    drug = od.get("drug")
+    ods = conn.execute("""SELECT * FROM overdoses WHERE window_start - ? <= ? AND ? <= window_end + ? ORDER BY id""",
+                       (CLAIM_CLOCK_SLACK, t, t, CLAIM_CLOCK_SLACK)).fetchall()
+    out, seen = [], set()
+    for o in ods:
+        if drug and o["drug"] and o["drug"] != drug:
+            continue
+        if o["policy_id"]:
+            pols = conn.execute("SELECT * FROM policies WHERE id = ?", (o["policy_id"],)).fetchall()
+        else:
+            pols = _forward_policies(conn, o["player_id"], drug, t)[2]
+        for p in pols:
+            if p["id"] in seen or p["player_id"] != o["player_id"] or p["paid_at"] is None:
+                continue
+            if p["status"] not in ("active", "expired", "claimed") or not in_coverage(p, t):
+                continue
+            if drug and drug not in POLICY_DRUGS.get(p["policy_type"], set()):
+                continue
+            seen.add(p["id"])
+            out.append((p, o))
+    return out
+
+
+def claim_paste_review(conn, event_text, od, t, reason, now, candidates=()):
+    """Store an anonymous paste that cannot be tied to exactly one policy, for the owner to review (shown in the
+    dashboard's 'Forwarded events needing attention' list, with the usual owner notification). No claim slot is used."""
+    ids = ", ".join(f"#{p['id']} ({p['player_name'] or '?'} [{p['player_id']}])" for p, _ in candidates)
+    if ids:
+        reason += f" Candidates: {ids}."
+    eid = "claimbot-paste-" + hashlib.sha256(re.sub(r"\s+", " ", event_text).strip().encode("utf-8")).hexdigest()[:24]
+    prior = conn.execute("SELECT id FROM forwarded_events WHERE event_id = ?", (eid,)).fetchone()
+    if prior:
+        return jsonify({"success": True, "review_id": prior["id"], "already_filed": True,
+                        "message": "This overdose event was already received and is waiting for review."})
+    with conn:
+        conn.execute("""INSERT OR IGNORE INTO forwarded_events (event_id, sender_id, sender_name, event_time, od_time, drug,
+                                raw_text, outcome, reason, claim_id, policy_id, created_at)
+                        VALUES (?, NULL, ?, ?, ?, ?, ?, 'needs_review', ?, NULL, NULL, ?)""",
+                     (eid, "Claim Bot paste (no player ID)", now, t, od.get("drug"), event_text[:2000], reason[:1000], now))
+        rid = conn.execute("SELECT id FROM forwarded_events WHERE event_id = ?", (eid,)).fetchone()["id"]
+        notify_forward(conn, eid, "needs_review")   # the usual owner alert, sent after commit
+    notify_wait()
+    return jsonify({"success": True, "review_id": rid, "needs_review": True, "message": CLAIM_PASTE_REVIEW})
+
+
+def anonymous_claim(data):
+    """POST /api/claim/manual with no key, no player ID and no policy ID (the Claim Bot form no longer asks for an ID)."""
+    event_text = str(data.get("event_text") or "").strip()
+    if not event_text:
+        return err("Please paste your overdose event.")
+    fmt_problem = check_events_format(event_text)
+    if fmt_problem:
+        return err(fmt_problem)
+    events = parse_overdose_events(event_text)
+    if not events:
+        return err(NOT_AN_OD_EVENT)
+    now = int(time.time())
+    od = choose_overdose_event(events, None, now)
+    t = od.get("od_time")
+    if t is None:
+        return err("No time was found in your pasted event, so it could not be matched. "
+                   "Paste the time-stamped overdose event from your Events page.")
+    conn = db()
+    try:
+        cands = claim_paste_candidates(conn, od, t)
+        if len(cands) != 1:
+            reason = ("Claim Bot paste without a player ID: " + ("no policy could be tied to this overdose automatically."
+                      if not cands else f"{len(cands)} policies could match this overdose."))
+            return claim_paste_review(conn, event_text, od, t, reason, now, cands)
+        row = cands[0][0]
+        policy_id, player_id = row["id"], row["player_id"]
+        if row["end_time"] and now > row["end_time"] + CLAIM_GRACE:
+            return claim_paste_review(conn, event_text, od, t, "Claim Bot paste without a player ID: the matching policy "
+                                      f"#{policy_id} ended more than 24 hours ago.", now, cands)
+        if conn.execute("SELECT 1 FROM claims WHERE policy_id = ? AND status = 'needs_review' LIMIT 1", (policy_id,)).fetchone():
+            return claim_paste_review(conn, event_text, od, t, "Claim Bot paste without a player ID: a claim on the matching "
+                                      f"policy #{policy_id} is already waiting for review.", now, cands)
+        stats, fetch_error = read_fresh_stats(player_id, now)
+        prefetch_player_faction(player_id, now)
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            kind, a, b = file_manual_claim(conn, row, event_text, now, stats=stats, fetch_error=fetch_error)
+    finally:
+        conn.close()
+    if kind == "error":
+        return err(a, b)
+    if kind == "already":
+        return jsonify({"success": True, "claim_id": a, "already_filed": True, "message": b})
+    return jsonify({"success": True, "claim_id": a, "message": b})
+
+
 @app.post("/api/claim/manual")
 def manual_claim():
     """Body: {api_key, policy_id, event_text}. The paste must be a Torn overdose event.
@@ -6894,6 +6993,9 @@ def manual_claim():
     # t287u: keyless Claim Bot claims may leave the policy ID out; the policy is then matched like a forward.
     policy_blank = raw_policy_id is None or (isinstance(raw_policy_id, str) and not raw_policy_id.strip())
     keyless = not str(data.get("api_key") or "").strip()   # t258u: Claim Bot without a key (player ID, policy ID optional)
+    _blank = lambda v: v is None or (isinstance(v, str) and not v.strip())
+    if keyless and _blank(data.get("player_id")) and policy_blank:   # anonymous paste: no key, no player ID, no policy ID
+        return anonymous_claim(data)
     auto_match = keyless and policy_blank
     if policy_id is None and not auto_match:
         return err("Please select an active policy.")

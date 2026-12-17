@@ -1,8 +1,7 @@
     // Same origin as the page (Flask serves it) unless PUBLIC_API_BASE is set on the server (config.js).
     // Opened as a local file, it falls back to the Chromebook server.
-    // t345u: simple customer page (server setting simple_mode; config.js puts "od-simple" on <html>). /?owner=1 opens the
-    // full page in this view so the owner can validate their key and sign in to the dashboard.
-    try { if (new URLSearchParams(location.search).get("owner") === "1") document.documentElement.classList.remove("od-simple"); } catch (e) {}
+    // t345u: simple customer page (server setting simple_mode; config.js puts "od-simple" on <html>).
+    // The Owner link / ?owner=1 only opens the owner sign-in modal; the simple page stays until the owner key is verified.
     function odSimple() {
       try { return !!(document.documentElement && document.documentElement.classList.contains("od-simple")); } catch (e) { return false; }
     }
@@ -1159,30 +1158,24 @@
     })();
 
     document.getElementById("submit-claim").addEventListener("click", async () => {
-      const klPlayer = String((document.getElementById("claim-player-id") || {}).value || "").trim();
-      const klPolicy = String((document.getElementById("claim-policy-id") || {}).value || "").trim();
-      const keylessClaim = (!currentPlayerId || (typeof keylessSession !== "undefined" && keylessSession)) && (klPlayer || klPolicy);
-      if (!currentPlayerId && !keylessClaim) {
-        alert("Validate your Public or Custom API Key, or enter your Torn player ID.");
-        return;
-      }
+      // No validated key: the paste alone is sent; the server ties it to a policy or queues it for review.
+      const keyed = !!currentApiKey && !!currentPlayerId && !(typeof keylessSession !== "undefined" && keylessSession);
       const log = document.getElementById("claim-log").value.trim();
       if (!log) {
         alert("Please paste your overdose event from your Events page.");
         return;
       }
       const msgEl = document.getElementById("claim-message");
-      const policyId = keylessClaim ? klPolicy : document.getElementById("claim-policy").value;
-      if (keylessClaim ? (!/^\d+$/.test(klPlayer) || (klPolicy && !/^\d+$/.test(klPolicy))) : !policyId) {   // t287u: keyless policy ID is optional
-        msgEl.textContent = keylessClaim ? (klPolicy && /^\d+$/.test(klPlayer) ? "Please enter a valid policy ID, or leave it blank." : "Please enter your Torn player ID.") : "Please select an active policy.";
+      const policyId = keyed ? document.getElementById("claim-policy").value : "";
+      if (keyed && !policyId) {
+        msgEl.textContent = "Please select an active policy.";
         return;
       }
       try {
         const res = await fetch(`${API_BASE}/api/claim/manual`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(keylessClaim ? Object.assign({ player_id: parseInt(klPlayer, 10), event_text: log }, klPolicy ? { policy_id: parseInt(klPolicy, 10) } : {})
-            : { api_key: currentApiKey, policy_id: parseInt(policyId, 10), event_text: log })
+          body: JSON.stringify(keyed ? { api_key: currentApiKey, policy_id: parseInt(policyId, 10), event_text: log } : { event_text: log })
         });
         const data = await res.json();
         if (data.success) {
@@ -2184,19 +2177,7 @@
       <button data-click="validateApi" class="od-keybtn bg-sky-600 hover:bg-sky-500 text-white font-bold py-2 px-5 rounded-lg btn whitespace-nowrap">Validate API</button>
       <a id="create-key" href="https://www.torn.com/preferences.php#tab=api?step=addNewKey&amp;title=Torn%20OD%20Insurance&amp;user=basic,profile,perks" target="_blank" rel="noopener noreferrer" class="od-keybtn od-keybtn-secondary px-4 py-2 rounded-lg border border-sky-400 text-sky-200 hover:bg-slate-700 text-sm font-bold btn whitespace-nowrap">Create a key for OD Insurance</a>
     `;
-    const privacyDiv = document.createElement("div");
-    privacyDiv.innerHTML = `<div id="privacy-note" class="od-privacy od-privacy-header">
-        <svg class="od-privacy-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3l7 3v5c0 4.6-3 8.3-7 10-4-1.7-7-5.4-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>
-        <div class="od-privacy-text">
-        <!-- t321u: privacy statement replaced with the owner's text -->
-        <p class="od-privacy-title">Your Privacy Matters</p>
-        <p>No API key or sign-up is required. Automatic overdose detection does not need your API key.</p>
-        <p>TCP&amp;C uses API information solely for administering your insurance coverage and associated customer benefits.</p>
-        <p class="od-privacy-tag italic">Your training. Your finances. Your business.</p>
-        </div>
-      </div>`;
-    header.appendChild(privacyDiv);
-    apiDiv.classList.remove("mt-6");   // t231u: the privacy note above carries the top spacing; t234u: no gap, the note and the key row form one unit
+    // t231u privacy note removed: the key row keeps its own mt-6 top spacing
     header.appendChild(apiDiv);
     // t258u: buy without a Custom API Key by entering the Torn player ID
     const idDiv = document.createElement("div");
@@ -2806,12 +2787,58 @@
       loadTestimonialsAdmin();
       loadTestimonials();
     }
-    if (typeof odSimple === "function" && odSimple()) {   // t345u: the Claim Bot backup asks only for the player ID
-      const cp = document.getElementById("claim-player-id");
-      if (cp) { cp.placeholder = "Your Torn player ID"; }
-    }
     renderComparePickers();   // t340u: after the declarations above (the catalog and COVERAGE_LABELS load earlier)
     loadTestimonials();
+
+    // ---- Owner sign-in modal (simple page) -------------------------------------------------------------------------
+    function openOwnerModal() {
+      const m = document.getElementById("owner-modal");
+      if (!m) return;
+      const e = document.getElementById("owner-modal-error"); if (e) e.textContent = "";
+      m.classList.remove("hidden");
+      const k = document.getElementById("owner-modal-key"); if (k && typeof k.focus === "function") k.focus();
+    }
+    function closeOwnerModal() {
+      const m = document.getElementById("owner-modal");
+      if (m) m.classList.add("hidden");
+      const k = document.getElementById("owner-modal-key"); if (k) k.value = "";   // the key is never kept
+      const e = document.getElementById("owner-modal-error"); if (e) e.textContent = "";
+    }
+    var ownerModalBusy = false;
+    async function submitOwnerModal() {
+      const k = document.getElementById("owner-modal-key"), e = document.getElementById("owner-modal-error");
+      const say = (msg) => { if (e) e.textContent = msg; };
+      const key = k ? String(k.value || "").trim() : "";
+      if (!key) { say("Enter the owner API key."); return; }
+      if (ownerModalBusy) return;
+      ownerModalBusy = true;
+      say("Checking...");
+      try {
+        // Same owner login as before: key in the POST body only, never stored or logged; 30-minute session + od_visitor_skip cookie.
+        const res = await fetch(`${API_BASE}/api/admin/login`, {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ api_key: key })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success || !data.token) {
+          if (k) k.value = "";
+          say(data.error || "Sign-in failed. Check the owner API key.");
+          return;
+        }
+        closeOwnerModal();
+        document.documentElement.classList.remove("od-simple");   // full view only after the owner key is verified
+        adminToken = data.token;
+        const oc = document.getElementById("owner-controls"); if (oc) oc.classList.remove("hidden");
+        document.getElementById("owner-dashboard").classList.remove("hidden");
+        const dm = document.getElementById("dash-message"); if (dm && dm.textContent === OD_SESSION_EXPIRED) dm.textContent = "";
+        loadDashboard();
+        if (typeof startVisitorTiles === "function") startVisitorTiles();
+      } catch (err) {
+        say("Could not reach the server.");
+      } finally { ownerModalBusy = false; }
+    }
+    try {
+      if (new URLSearchParams(location.search).get("owner") === "1" && odSimple()) openOwnerModal();
+    } catch (e) {}
 
     // ---- t341u: visitor counter (owner dashboard only) -----------------------------------------------------------
     var visitorResetArmed = null;   // two-step reset: the "before" date of the first click ("" = all)

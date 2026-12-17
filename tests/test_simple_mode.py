@@ -347,3 +347,54 @@ def test_markup_simple_page():
     assert 'id="owner-entry" href="?owner=1"' in HTML
     assert 'get("owner") === "1"' in JS and "function simplePayHtml(" in JS
     assert " style=" not in seg and "onclick" not in HTML.lower() and "onsubmit" not in HTML.lower()
+
+
+def test_how_it_works_three_steps():
+    """How it works: 'Confirm coverage and train' removed; the payout step is step 3 and no longer says 'with or without an API key'."""
+    import re
+    sec = HTML[HTML.index('id="how-it-works"'):]
+    sec = sec[:sec.index("</section>")]
+    assert "Confirm coverage and train" not in sec and "Once your payment is received" not in sec
+    nums = re.findall(r'font-bold text-white">(\d)</div>', sec)
+    assert nums == ["1", "2", "1", "2", "3"], nums
+    assert "file claims on your behalf. If a claim doesn't appear" in sec
+    assert "with or without an API key" not in sec
+
+
+def test_underwritten_by_line_is_a_link():
+    """Header 'Underwritten by: OompaX [4504627]' with the name linked to the OompaX profile; shown in both views (static markup)."""
+    line = ('<p class="text-lg mt-2 text-slate-300">Underwritten by: <a href="https://www.torn.com/profiles.php?XID=4504627" '
+            'target="_blank" rel="noopener noreferrer" class="text-sky-400 underline">OompaX [4504627]</a></p>')
+    assert HTML.count(line) == 1
+    header = HTML[HTML.index("<header"):HTML.index("</header>")]
+    assert line in header and "od-simple-only" not in line
+    assert ".text-sky-400" in (ROOT / "static" / "tailwind.css").read_text(encoding="utf-8")
+
+
+def test_claim_bot_intro_without_key_holders_sentence():
+    assert "Key holders can also file here" not in HTML and "Key holders can also file here" not in JS
+    assert "The Claim Bot below is the backup. Paste your time-stamped overdose event log below" in HTML
+
+
+def test_privacy_block_removed_everywhere():
+    """The 'Your Privacy Matters' block is removed from the page and from the header copy built by app.js."""
+    for s in (HTML, JS):
+        assert "Your Privacy Matters" not in s and "privacy-note" not in s
+        assert "Your training. Your finances. Your business." not in s
+        assert "uses API information solely" not in s
+
+
+def test_owner_link_opens_only_the_sign_in_modal():
+    """Owner link / ?owner=1 keep the simple page and open the owner sign-in modal; the full view needs a verified owner key."""
+    assert 'id="owner-entry" href="?owner=1" rel="nofollow" data-click="openOwnerModal" data-prevent>Owner</a>' in HTML
+    assert 'classList.remove("od-simple")' not in JS.split("function odSimple")[0]      # no early reveal on load
+    assert 'get("owner") === "1" && odSimple()) openOwnerModal()' in JS
+    m = HTML[HTML.index('id="owner-modal"'):HTML.index('static/app.js"></script>')]
+    assert 'class="hidden fixed' in m and 'role="dialog"' in m
+    assert "Owner sign-in" in m and "Owner API Key" in m and 'id="owner-modal-key" type="password"' in m
+    assert 'data-submit="submitOwnerModal"' in m and ">Sign in</button>" in m and 'data-click="closeOwnerModal"' in m and ">Cancel</button>" in m
+    assert "onclick" not in m and "style=" not in m
+    fn = JS[JS.index("async function submitOwnerModal()"):JS.index("function openOwnerModal") if JS.index("function openOwnerModal") > JS.index("async function submitOwnerModal()") else len(JS)]
+    assert "/api/admin/login" in fn and "localStorage" not in fn and "sessionStorage" not in fn
+    # the full view is revealed only after a successful login response
+    assert fn.index("!data.success") < fn.index('classList.remove("od-simple")')
