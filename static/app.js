@@ -1,7 +1,7 @@
     // Same origin as the page (Flask serves it) unless PUBLIC_API_BASE is set on the server (config.js).
     // Opened as a local file, it falls back to the Chromebook server.
     // t345u: simple customer page (server setting simple_mode; config.js puts "od-simple" on <html>).
-    // The Owner link / ?owner=1 only opens the owner sign-in modal; the simple page stays until the owner key is verified.
+    // The Owner link / ?owner=1 opens the owner sign-in modal; after owner sign-in, simple_mode stays on so the page matches the customer view with only the Owner Dashboard added.
     function odSimple() {
       try { return !!(document.documentElement && document.documentElement.classList.contains("od-simple")); } catch (e) { return false; }
     }
@@ -257,6 +257,7 @@
     // The "I have Overdose X" box shown above REQUIRED MESSAGE on the selected card, once a key is validated.
     // (odxMode / odxDeclared live next to validateApi, which sets them.)
     function odxCheckboxHtml() {
+      if (typeof odSimple === "function" && odSimple()) return "";
       if (typeof odxMode === "undefined" || !currentPlayerId || odxMode === null) return "";
       const locked = odxMode !== "declare";
       const checked = odxMode === "detected" || (odxMode === "declare" && odxDeclared);
@@ -336,9 +337,9 @@
                 <p class="text-xs text-amber-200">REQUIRED MESSAGE</p>
                 <p class="text-lg font-bold text-amber-300 font-mono">${p.message}</p>
               </div>
-              ${(typeof odSimple === "function" && odSimple() && !currentPlayerId) ? simplePayHtml(p, mult) : ""}
-              <button ${(typeof odSimple === "function" && odSimple() && !currentPlayerId) ? "hidden" : ""} data-click="sendPremium" data-args='["${p.id}"]' ${buyDisabled ? "disabled" : ""} class="w-full mt-2 ${buyDisabled ? 'bg-slate-600 text-slate-300 cursor-not-allowed opacity-60' : 'bg-sky-600 hover:bg-sky-500 text-white btn'} font-bold py-2 rounded">${buttonText}</button>
-              ${currentPlayerId ? ((typeof keylessSession !== "undefined" && keylessSession) ? `<p class="text-xs text-slate-400 text-center">Buying with player ID ${esc(currentPlayerId)} (Standard payouts). Validate your Custom API Key for Overdose X. Referrals need a Public or Custom API Key.</p>` : "") : ((typeof odSimple === "function" && odSimple()) ? "" : `<p class="text-xs text-slate-400 text-center">Enter your Torn player ID or validate your Public or Custom API Key to buy a policy.</p>`)}
+              ${(typeof odSimple === "function" && odSimple()) ? simplePayHtml(p, mult) : ""}
+              <button ${(typeof odSimple === "function" && odSimple()) ? "hidden" : ""} data-click="sendPremium" data-args='["${p.id}"]' ${buyDisabled ? "disabled" : ""} class="w-full mt-2 ${buyDisabled ? 'bg-slate-600 text-slate-300 cursor-not-allowed opacity-60' : 'bg-sky-600 hover:bg-sky-500 text-white btn'} font-bold py-2 rounded">${buttonText}</button>
+              ${(typeof odSimple === "function" && odSimple()) ? "" : (currentPlayerId ? ((typeof keylessSession !== "undefined" && keylessSession) ? `<p class="text-xs text-slate-400 text-center">Buying with player ID ${esc(currentPlayerId)} (Standard payouts). Validate your Custom API Key for Overdose X. Referrals need a Public or Custom API Key.</p>` : "") : `<p class="text-xs text-slate-400 text-center">Enter your Torn player ID or validate your Public or Custom API Key to buy a policy.</p>`)}
             </div>
           </div>`;
 
@@ -640,6 +641,10 @@
       dailyResult("Saving…", "busy");
       try {
         const r = await dailyPost("/api/admin/daily/settings", { [key]: !cur });
+        if (r.ok && key === "simple_mode" && r.d && r.d.settings) {
+          document.documentElement.classList.toggle("od-simple", !!r.d.settings.simple_mode);
+          renderPolicies();
+        }
         dailyResult(r.ok ? "Saved: " + (r.d.settings[key] ? "ON" : "OFF") + "." : "Not saved: " + r.msg, r.ok ? "ok" : "bad");
       } catch (e) { dailyResult("Could not reach the server.", "bad"); }
     }
@@ -1455,6 +1460,7 @@
       adminToken = null;
       if (typeof stopVisitorTiles === "function") stopVisitorTiles();   // t343u
       document.getElementById("owner-dashboard").classList.add("hidden");
+      const oc = document.getElementById("owner-controls"); if (oc) oc.classList.add("hidden");
     }
 
     async function ownerLogin() {
@@ -2890,7 +2896,6 @@
           return;
         }
         closeOwnerModal();
-        document.documentElement.classList.remove("od-simple");   // full view only after the owner key is verified
         adminToken = data.token;
         const oc = document.getElementById("owner-controls"); if (oc) oc.classList.remove("hidden");
         document.getElementById("owner-dashboard").classList.remove("hidden");

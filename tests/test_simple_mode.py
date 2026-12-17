@@ -430,8 +430,12 @@ def test_owner_link_opens_only_the_sign_in_modal():
     assert "onclick" not in m and "style=" not in m
     fn = JS[JS.index("async function submitOwnerModal()"):JS.index("function openOwnerModal") if JS.index("function openOwnerModal") > JS.index("async function submitOwnerModal()") else len(JS)]
     assert "/api/admin/login" in fn and "localStorage" not in fn and "sessionStorage" not in fn
-    # the full view is revealed only after a successful login response
-    assert fn.index("!data.success") < fn.index('classList.remove("od-simple")')
+    # t372u: owner sign-in keeps html.od-simple on (customer view + Owner Dashboard); only toggling simple_mode OFF in Settings removes it
+    assert 'classList.remove("od-simple")' not in fn
+    assert fn.index("!data.success") < fn.index('getElementById("owner-dashboard").classList.remove("hidden")')
+    assert 'classList.toggle("od-simple", !!r.d.settings.simple_mode)' in JS
+    assert '(typeof odSimple === "function" && odSimple()) ? simplePayHtml(p, mult)' in JS
+    assert 'const oc = document.getElementById("owner-controls"); if (oc) oc.classList.add("hidden");' in JS
 
 
 # ---- Happy Jump payment message: "OD Happy Jump", old "OD FULL" still accepted -------------------------------------
