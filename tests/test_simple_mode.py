@@ -377,7 +377,7 @@ def test_how_it_works_simple_page_two_steps():
     assert "Step 1" not in s1
     body = ('Send <a href="https://www.torn.com/profiles.php?XID=4504627" target="_blank" rel="noopener noreferrer" '
             'class="text-sky-400 underline">OompaX</a> the required Xanax with the payment message for your chosen policy. '
-            "Once confirmed, you're covered!")
+            "Once your Xanax is received, you're covered!")
     assert body in s1
     assert " style=" not in s1 and "onclick" not in s1
     full = sec[sec.index('id="how-payout-full"'):sec.index('id="how-simple-payout"')]
