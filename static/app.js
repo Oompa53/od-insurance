@@ -61,7 +61,7 @@
       { id: "stackcat", name: "Energy Stack Protection", premiumBase: 4, standardPayout: 55, odxPayout: 80, tiers: [[8,10],[15,20],[30,40],[55,80]], duration: "48 hours", message: "OD STACKCAT", maxClaims: 1, multipliers: [1,2,3], costs: {1: 4, 2: 7, 3: 12}, tagline: "The Bigger Your Stack, the Greater Your Protection.", idealFor: "Protect your growing energy investment with progressive overdose coverage that increases with each Xanax dose." , tierRemarks: {2: "Double the protection. Less than double the price. One payment protects your entire stack, with payouts of up to 162 Xanax."} },
       { id: "weekprot", name: "Weekly Premium", premiumBase: 20, standardPayout: 31, odxPayout: 37, duration: "7 days", covers: "Xanax only", message: "OD WEEK", maxClaims: 2, maxDoses: 21, multipliers: [1,2,3], tagline: "Higher individual payout", idealFor: "Ideal for ranked wars, intensive training periods and players who want larger compensation with two full claims per policy." },
       { id: "weekess", name: "Weekly Essential", premiumBase: 11, standardPayout: 16, odxPayout: 20, duration: "7 days", covers: "Xanax only", message: "OD WEEKESS", maxClaims: 2, maxDoses: 21, multipliers: [1,2,3], tagline: "Lower cost option", idealFor: "Protect your daily training with affordable, seven-day Xanax overdose coverage starting at just 11 Xanax. Weekly Essential delivers peace of mind without breaking the bank." },
-      { id: "fulljump", name: "Happy Jump Protection", premiumBase: 2, standardPayout: 7, odxPayout: 9, ecstasyPayout: 22, ecstasyOdxPayout: 26, duration: "3 days", covers: "4 Xanax + final Ecstasy", message: "OD FULL", maxClaims: 1, isFullJump: true, multipliers: [1,2,3,4], tagline: "Four Xanax. One Ecstasy. Complete Jump Protection.", idealFor: "Protect your Happy Jump investment from start to finish with three days of coverage for all four Xanax doses and your final Ecstasy. Train with confidence knowing that a covered overdose won't leave you bearing the full financial loss." },
+      { id: "fulljump", name: "Happy Jump Protection", premiumBase: 2, standardPayout: 7, odxPayout: 9, ecstasyPayout: 22, ecstasyOdxPayout: 26, duration: "3 days", covers: "4 Xanax + final Ecstasy", message: "OD Happy Jump", maxClaims: 1, isFullJump: true, multipliers: [1,2,3,4], tagline: "Four Xanax. One Ecstasy. Complete Jump Protection.", idealFor: "Protect your Happy Jump investment from start to finish with three days of coverage for all four Xanax doses and your final Ecstasy. Train with confidence knowing that a covered overdose won't leave you bearing the full financial loss." },
       { id: "monthly", name: "Monthly Protection", premiumBase: 40, standardPayout: 16, odxPayout: 19, duration: "30 days", covers: "Xanax only", message: "OD MONTHLY", maxClaims: 4, doseCap: 85, multipliers: [1,2,3], tagline: "Lower daily insurance cost", idealFor: "Ideal for consistent daily trainers who prefer affordable, continuous protection against multiple overdoses." }
     ];
     // No longer sold; kept so old policies can still be filtered on the owner dashboard.
@@ -184,7 +184,7 @@
     // pickers, the premium/payout summary, the REQUIRED MESSAGE box and the Send button only show on the one selected card.
     const STOREFRONT_SECTIONS = [
       { id: "single-dose", title: "Single Dose", ids: ["xanax1", "ecstasy"] },
-      { id: "stack-jump", title: "Stack / Jump", ids: ["stackcat", "fulljump"] },
+      { id: "stack-jump", title: "Happy Jump / Stack", ids: ["stackcat", "fulljump"] },
       { id: "weekly", title: "Weekly", ids: ["weekess", "weekprot"] },
       { id: "monthly", title: "Monthly", ids: ["monthly"] }
     ];
@@ -2121,6 +2121,14 @@
       } else if (o.create_unavailable) {
         lines.push(`   New policy: not available - ${o.create_unavailable}`);
       }
+      // Owner-chosen policy type, e.g. for Xanax received with no message (after confirming with the customer).
+      const autoType = o.create ? o.create.policy_type : null;
+      (o.assign_types || []).forEach(t => {
+        if (t.policy_type === autoType) return;
+        if (t.blocked) { lines.push(`   Assign to ${t.label || t.policy_type}: cannot be created - ${t.blocked}`); return; }
+        choices.push({ create: true, policy_type: t.policy_type, warnings: [`Assign this payment to a new ${t.label || t.policy_type} policy (${t.premium} Xanax). Only do this after confirming with the customer which policy they meant.`] });
+        lines.push(`${choices.length}) Assign to a new ${t.label || t.policy_type} policy (${t.premium} Xanax)`);
+      });
       if (!choices.length) { alert(lines.join("\n") + "\n\nNothing to credit this payment to yet. Ask the player to register the policy, or use Refunded / Ignore."); return; }
       lines.push("", "Enter the number to credit (Cancel to stop):");
       const pick = prompt(lines.join("\n"), "1");
@@ -2133,7 +2141,7 @@
       }
       const note = prompt("Note (optional):", "");
       if (note === null) return;
-      await dashAct(`/api/admin/unmatched/${id}/credit`, ch.create ? { create: true, confirm: true, note } : { policy_id: ch.policy_id, confirm: true, note });
+      await dashAct(`/api/admin/unmatched/${id}/credit`, ch.create ? (ch.policy_type ? { create: true, policy_type: ch.policy_type, confirm: true, note } : { create: true, confirm: true, note }) : { policy_id: ch.policy_id, confirm: true, note });
     }
 
     function toggleClosedUnmatched(on) { showClosedUnmatched = !!on; loadDashboard(); }

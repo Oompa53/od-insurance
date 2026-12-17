@@ -22,7 +22,7 @@
       <span class="quicknav-label" id="quicknav-policies-label">Policy Types</span>
       <div class="quicknav-list" role="group" aria-labelledby="quicknav-policies-label">
         <a class="quicknav-pill" href="#section-single-dose" data-quicknav-section="single-dose">Single Dose</a>
-        <a class="quicknav-pill" href="#section-stack-jump" data-quicknav-section="stack-jump">Stack / Jump</a>
+        <a class="quicknav-pill" href="#section-stack-jump" data-quicknav-section="stack-jump">Happy Jump / Stack</a>
         <a class="quicknav-pill" href="#section-weekly" data-quicknav-section="weekly">Weekly</a>
         <a class="quicknav-pill" href="#section-monthly" data-quicknav-section="monthly">Monthly</a>
       </div>
@@ -175,65 +175,22 @@
     </div>
   </section>
 
-  <section id="key-rules" class="quicknav-target collapsible-card card rounded-xl p-6 mb-8">
-    <div class="collapse-head" id="key-rules-title">
-      <h2 class="text-2xl font-bold text-sky-400 mb-4">Key Rules</h2>
-      <button type="button" id="toggle-key-rules" class="collapse-toggle" data-click="toggleCollapsible" data-args='["key-rules"]' aria-expanded="false" aria-controls="key-rules-body" aria-labelledby="key-rules-title">
-        <svg class="store-section-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
-      </button>
-    </div>
-    <div id="key-rules-body" class="collapse-body" hidden>
-    <ul class="space-y-2 text-sm text-slate-200">
-      <li>• You must purchase the policy <strong>before</strong> taking the drug. Coverage starts when the Xanax is received.</li>
-      <li>• A Custom API Key is only needed for the Overdose X benefit. The referral program needs a Public or Custom API Key. Otherwise you can buy with your Torn player ID or a Public API Key.</li>
-      <li class="od-simple-only" id="rule-simple-pay">• No sign-up is needed. Send the Xanax from your own Torn account: the policy is created for the player who sends the payment.</li>
-      <li>• You must send the exact number of Xanax shown on the card and use the exact message. Wrong amount or wrong message = no coverage.</li>
-    </ul>
-    <div id="unmatched-payments-rules" class="mt-4 mb-4">
-      <h3 class="font-semibold text-sky-300 mb-2">Incorrect or Unmatched Payments</h3>
-      <ul class="space-y-2 text-sm text-slate-200">
-        <li>• Register your policy on this site before sending payment.</li>
-        <li class="od-simple-only" id="rule-simple-unmatched">• Send one payment per policy, with the exact amount and message shown on the card.</li>
-        <li>• Payments must include the correct Xanax amount and required policy message. Incorrect or unmatched payments do not activate insurance coverage.</li>
-        <li>• When an incorrect payment can be verified, TCP&amp;C will make reasonable efforts to return the premium or assist the customer in completing the correct purchase.</li>
-        <li>• No coverage is provided for an overdose occurring before a valid policy becomes active.</li>
-      </ul>
-    </div>
-    <ul class="space-y-2 text-sm text-slate-200">
-      <li>• All claim payouts are made in Xanax.</li>
-      <li>• <strong>Standard vs ODX:</strong> every card shows two payouts per claim. <strong>Standard</strong> is the payout for players without the Overdose X perk. <strong>ODX</strong> is the higher payout for players with the verified Overdose X faction perk. Both amounts are in Xanax, and the loyalty bonus (where it applies) is added on top.</li>
-      <li>• Payouts are sent within 8 hours (frequently within 2 hours).</li>
-      <li>• We automatically detect overdoses on every paid policy through the Torn API and file claims for you, with or without an API key. If a claim doesn't appear, forward your overdose event to <a href="https://www.torn.com/profiles.php?XID=4504627" target="_blank" rel="noopener" class="text-sky-400 underline">OompaX [4504627]</a> within 24 hours (steps in the <a href="#claim-bot" class="text-sky-400 underline">Claim Bot below</a>), or use the Claim Bot as a backup.</li>
-    </ul>
-    </div>
-  </section>
-
-  <section id="customer-bonuses" class="quicknav-target collapsible-card card rounded-xl p-6 mb-8">
-    <div class="collapse-head" id="customer-bonuses-title">
-      <h2 class="text-2xl font-bold text-sky-400 mb-4">Customer Bonuses</h2>
-      <button type="button" id="toggle-customer-bonuses" class="collapse-toggle" data-click="toggleCollapsible" data-args='["customer-bonuses"]' aria-expanded="false" aria-controls="customer-bonuses-body" aria-labelledby="customer-bonuses-title">
-        <svg class="store-section-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
-      </button>
-    </div>
-    <div id="customer-bonuses-body" class="collapse-body" hidden>
+  <!-- t363u: optional benefits grouped below the purchase flow (Select Your Policy, How it works) -->
+  <section id="optional-benefits" class="quicknav-target card rounded-xl p-6 mb-8">
+    <h2 class="text-2xl font-bold text-sky-400 mb-6">Optional Benefits &amp; Enhancements</h2>
     <div class="space-y-4">
-      <div>
-        <h3 class="font-semibold text-sky-300">Overdose X Perk</h3>
-        <p class="text-sm text-slate-200">Players with the verified Overdose X faction perk receive higher payouts on all policies. (Verified via API.) If Overdose X cannot be detected from your key, tick the "I have Overdose X" box when you buy; declared Overdose X is checked when you claim.</p>
-        <p class="od-simple-only text-sm text-slate-200" id="odx-simple-note">Players with the Overdose X faction perk receive higher payouts on all policies. Policies bought by payment pay Standard payouts unless Overdose X is confirmed: if you have Overdose X, message <a href="https://www.torn.com/profiles.php?XID=4504627" target="_blank" rel="noopener" class="text-sky-400 underline">OompaX [4504627]</a> when you claim.</p>
+      <div id="optional-odx">
+        <div>
+          <h3 class="font-semibold text-sky-300">Overdose X Perk</h3>
+          <p class="text-sm text-slate-200">Players with the verified Overdose X faction perk receive higher payouts on all policies. (Verified via API.) If Overdose X cannot be detected from your key, tick the "I have Overdose X" box when you buy; declared Overdose X is checked when you claim.</p>
+          <p class="od-simple-only text-sm text-slate-200" id="odx-simple-note">Players with the Overdose X faction perk receive higher payouts on all policies. Policies bought by payment pay Standard payouts unless Overdose X is confirmed: if you have Overdose X, message <a href="https://www.torn.com/profiles.php?XID=4504627" target="_blank" rel="noopener" class="text-sky-400 underline">OompaX [4504627]</a> when you claim.</p>
+        </div>
       </div>
-      <div>
-        <h3 class="font-semibold text-sky-300">Loyalty Bonus</h3>
-        <p class="text-sm text-slate-200">Your tier depends on the Xanax premium you paid for completed, claim-free policies whose coverage ended in the last 90 days:</p>
-        <ul class="text-sm ml-4 text-slate-200">
-          <li>• <strong>Base:</strong> 0–24 Xanax → no bonus</li>
-          <li>• <strong>Silver:</strong> 25–49 Xanax → +1 Xanax per claim (not Single Xanax or Single Ecstasy)</li>
-          <li>• <strong>Gold:</strong> 50+ Xanax → +2 Xanax per claim (not Single Xanax or Single Ecstasy)</li>
-        </ul>
-        <p class="text-xs text-slate-400 mt-1">Only completed policies with no claims count (coverage period ended or doses used up). Active, replaced, cancelled or refunded, and unpaid policies do not count.</p>
-        <p class="od-simple-only text-xs text-slate-400 mt-1" id="loyalty-simple-note">Your loyalty bonus is added automatically when a claim is paid.</p>
-      </div>
-    </div>
+      <ul class="space-y-2 text-sm text-slate-200">
+      <li>• <strong>Standard vs ODX:</strong> every card shows two payouts per claim. <strong>Standard</strong> is the payout for players without the Overdose X perk. <strong>ODX</strong> is the higher payout for players with the verified Overdose X faction perk. Both amounts are in Xanax, and the loyalty bonus (where it applies) is added on top.</li>
+      <li>• We automatically detect overdoses on every paid policy through the Torn API and file claims for you, with or without an API key. If a claim doesn't appear, forward your overdose event to <a href="https://www.torn.com/profiles.php?XID=4504627" target="_blank" rel="noopener" class="text-sky-400 underline">OompaX [4504627]</a> within 24 hours (steps in the <a href="#claim-bot" class="text-sky-400 underline">Claim Bot below</a>), or use the Claim Bot as a backup.</li>
+      <li id="rule-api-key-odx">• A Custom API Key is only needed for the Overdose X benefit. The referral program needs a Public or Custom API Key. Otherwise you can buy with your Torn player ID or a Public API Key.</li>
+      </ul>
     </div>
   </section>
 
@@ -408,6 +365,61 @@
     </div>
     </div>
   </div>
+
+  <section id="key-rules" class="quicknav-target collapsible-card card rounded-xl p-6 mb-8">
+    <div class="collapse-head" id="key-rules-title">
+      <h2 class="text-2xl font-bold text-sky-400 mb-4">Key Rules</h2>
+      <button type="button" id="toggle-key-rules" class="collapse-toggle" data-click="toggleCollapsible" data-args='["key-rules"]' aria-expanded="false" aria-controls="key-rules-body" aria-labelledby="key-rules-title">
+        <svg class="store-section-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+    </div>
+    <div id="key-rules-body" class="collapse-body" hidden>
+    <ul class="space-y-2 text-sm text-slate-200">
+      <li>• You must purchase the policy <strong>before</strong> taking the drug. Coverage starts when the Xanax is received.</li>
+      <li class="od-simple-only" id="rule-simple-pay">• No sign-up is needed. Send the Xanax from your own Torn account: the policy is created for the player who sends the payment.</li>
+      <li>• You must send the exact number of Xanax shown on the card and use the exact message. Wrong amount or wrong message = no coverage.</li>
+    </ul>
+    <div id="unmatched-payments-rules" class="mt-4 mb-4">
+      <h3 class="font-semibold text-sky-300 mb-2">Incorrect or Unmatched Payments</h3>
+      <ul class="space-y-2 text-sm text-slate-200">
+        <li>• Register your policy on this site before sending payment.</li>
+        <li class="od-simple-only" id="rule-simple-unmatched">• Send one payment per policy, with the exact amount and message shown on the card.</li>
+        <li>• Payments must include the correct Xanax amount and required policy message. Incorrect or unmatched payments do not activate insurance coverage.</li>
+        <li>• When an incorrect payment can be verified, TCP&amp;C will make reasonable efforts to return the premium or assist the customer in completing the correct purchase.</li>
+        <li>• No coverage is provided for an overdose occurring before a valid policy becomes active.</li>
+      </ul>
+    </div>
+    <ul class="space-y-2 text-sm text-slate-200">
+      <li>• All claim payouts are made in Xanax.</li>
+      <li>• Payouts are sent within 8 hours (frequently within 2 hours).</li>
+    </ul>
+    </div>
+  </section>
+
+  <section id="customer-bonuses" class="quicknav-target collapsible-card card rounded-xl p-6 mb-8">
+    <div class="collapse-head" id="customer-bonuses-title">
+      <h2 class="text-2xl font-bold text-sky-400 mb-4">Customer Bonuses</h2>
+      <button type="button" id="toggle-customer-bonuses" class="collapse-toggle" data-click="toggleCollapsible" data-args='["customer-bonuses"]' aria-expanded="false" aria-controls="customer-bonuses-body" aria-labelledby="customer-bonuses-title">
+        <svg class="store-section-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+    </div>
+    <div id="customer-bonuses-body" class="collapse-body" hidden>
+    <div class="space-y-4">
+      <div>
+        <h3 class="font-semibold text-sky-300">Loyalty Bonus</h3>
+        <p class="text-sm text-slate-200">Your tier depends on the Xanax premium you paid for completed, claim-free policies whose coverage ended in the last 90 days:</p>
+        <ul class="text-sm ml-4 text-slate-200">
+          <li>• <strong>Base:</strong> 0–24 Xanax → no bonus</li>
+          <li>• <strong>Silver:</strong> 25–49 Xanax → +1 Xanax per claim (not Single Xanax or Single Ecstasy)</li>
+          <li>• <strong>Gold:</strong> 50+ Xanax → +2 Xanax per claim (not Single Xanax or Single Ecstasy)</li>
+        </ul>
+        <p class="text-xs text-slate-400 mt-1">Only completed policies with no claims count (coverage period ended or doses used up). Active, replaced, cancelled or refunded, and unpaid policies do not count.</p>
+        <p class="od-simple-only text-xs text-slate-400 mt-1" id="loyalty-simple-note">Your loyalty bonus is added automatically when a claim is paid.</p>
+      </div>
+    </div>
+    </div>
+  </section>
+
 
   <div id="claimbot-api-box" class="od-keyrow mb-6 flex flex-col md:flex-row gap-2 justify-center items-stretch md:items-center">
     <input id="api-key-claimbot" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="Enter your Public or Custom API Key" aria-label="Enter your Public or Custom API Key" class="od-keyinput px-4 py-2 rounded-lg bg-slate-800 border border-slate-600 text-sm w-full md:w-64 text-slate-100">

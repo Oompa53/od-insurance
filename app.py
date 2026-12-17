@@ -92,7 +92,7 @@ POLICIES = {
                  "tiers": "stackcat", "dose_cap": 4, "premiums": {1: 4, 2: 7, 3: 12}},
     # Full Happy Jump: 2 / 4 / 6 / 8 Xanax = 1x-4x (already more than 1x-3x, unchanged). Xanax OD 7/9 x multiplier; Ecstasy OD
     # 22/26 x multiplier since t214u (20/24 before: see FULLJUMP_ECSTASY_VERSIONS, chosen by the row's payout_version).
-    "fulljump": {"base": 2,  "mults": [1, 2, 3, 4],    "hours": 72,  "message": "OD FULL",     "max_claims": 1},
+    "fulljump": {"base": 2,  "mults": [1, 2, 3, 4],    "hours": 72,  "message": "OD Happy Jump",     "max_claims": 1},
     # Retired: the 7-day Xanax policy is no longer sold or matched (OD WEEKLY payments go to unmatched for
     # refund). Kept so existing weekly rows still display, follow the stacking rules and claim under their
     # original terms (2 claims, 16/20 x multiplier).
@@ -131,8 +131,18 @@ POLICIES = {
 }
 XANAX_TYPES = {"xanax1", "stack48", "stackcat", "fulljump", "weekprot", "weekess", "week1", "week2", "week3", "weekly", "monthly"}  # policies covering Xanax
 SELLABLE_TYPES = [pid for pid, cfg in POLICIES.items() if not cfg.get("retired")]
-MESSAGE_TO_TYPE = {cfg["message"]: pid for pid, cfg in POLICIES.items() if not cfg.get("retired")}
-RETIRED_MESSAGES = {cfg["message"]: pid for pid, cfg in POLICIES.items() if cfg.get("retired")}
+# Payment messages are matched after normalize_message() (upper case), so the lookup keys are upper case too.
+MESSAGE_TO_TYPE = {cfg["message"].upper(): pid for pid, cfg in POLICIES.items() if not cfg.get("retired")}
+RETIRED_MESSAGES = {cfg["message"].upper(): pid for pid, cfg in POLICIES.items() if cfg.get("retired")}
+# Old payment messages still accepted as aliases (Happy Jump Protection was "OD FULL" before "OD Happy Jump").
+MESSAGE_ALIASES = {"OD FULL": "fulljump"}
+MESSAGE_TO_TYPE.update(MESSAGE_ALIASES)
+
+
+def message_matches_policy(msg, policy_type):
+    """True if msg is the policy's payment message (any letter case) or an accepted old alias of it."""
+    m = normalize_message(msg)
+    return bool(m) and MESSAGE_TO_TYPE.get(m) == policy_type
 
 # Payouts per 1x multiplier, (Standard, Overdose X) - mirror standardPayout/odxPayout in index.html.
 PAYOUTS = {
@@ -4353,7 +4363,7 @@ def _credit_warnings(u, pol):
     w = []
     if u["qty"] != pol["premium"]:
         w.append(f"The payment was {u['qty']} Xanax but this policy needs {pol['premium']}.")
-    if (u["message"] or "") != pol["message"]:
+    if not message_matches_policy(u["message"] or "", pol["policy_type"]) and (u["message"] or "") != pol["message"]:
         w.append(f"The payment message was {u['message'] or '(none)'} but this policy's code is {pol['message']}.")
     return w
 
@@ -4377,6 +4387,14 @@ def credit_options(conn, item_id, now):
                                 "status": status_of(r, now), "message": r["message"], "created_at": r["created_at"],
                                 "warnings": _credit_warnings(u, r), "blocked": problem})
     ptype = MESSAGE_TO_TYPE.get(u["message"] or "")
+    out["assign_types"] = []
+    if u["sender_id"]:
+        # Owner-chosen policy type (e.g. Xanax received with no message): every sellable type whose price list has this
+        # amount, with the rule check. The owner confirms with the customer which policy they meant.
+        for t in SELLABLE_TYPES:
+            if u["qty"] in [pr for _, pr in premium_options(POLICIES[t])]:
+                out["assign_types"].append({"policy_type": t, "label": policy_display_name(t), "premium": u["qty"],
+                                            "blocked": check_rules(conn, u["sender_id"], t, now)})
     if not u["sender_id"]:
         out["create_unavailable"] = "The payment has no player ID, so a policy cannot be created from it."
     elif ptype is None:
@@ -4397,7 +4415,8 @@ def credit_options(conn, item_id, now):
     return out, None
 
 
-def credit_unmatched(conn, item_id, now, policy_id=None, create=False, confirm=False, note=None, via="owner"):
+def credit_unmatched(conn, item_id, now, policy_id=None, create=False, confirm=False, note=None, via="owner",
+                     policy_type=None):
     """Credit an open unmatched payment to a pending/unpaid policy of the sender (policy_id) or to a new policy created
     from the payment (create=True). Call inside a transaction. Returns a dict: ok, message, policy_id, needs_confirm,
     warnings. Anything that does not fit the normal rules (amount/code differs, create-from-payment) needs confirm=True."""
@@ -4406,7 +4425,41 @@ def credit_unmatched(conn, item_id, now, policy_id=None, create=False, confirm=F
     if error:
         return res(False, error)
     u = conn.execute("SELECT * FROM unmatched_payments WHERE id = ?", (item_id,)).fetchone()
-    if create:
+    if create and policy_type:
+        # Owner assigns the payment to a policy type they chose (after confirming with the customer).
+        policy_type = str(policy_type).strip()
+        ch = next((t for t in opts.get("assign_types", []) if t["policy_type"] == policy_type), None)
+        if not u["sender_id"]:
+            return res(False, "The payment has no player ID, so a policy cannot be created from it.")
+        if policy_type not in SELLABLE_TYPES:
+            return res(False, f"Unknown or retired policy type {policy_type!r}. Valid: {', '.join(SELLABLE_TYPES)}.")
+        if ch is None:
+            allowed = ", ".join(str(pr) for _, pr in premium_options(POLICIES[policy_type]))
+            return res(False, f"{u['qty']} Xanax is not a {policy_display_name(policy_type)} price (allowed: {allowed}).")
+        if ch["blocked"]:
+            return res(False, f"A {ch['label']} policy cannot be created for this sender: {ch['blocked']}")
+        c = {"policy_type": policy_type, "premium": u["qty"], "label": ch["label"],
+             "warnings": [f"The payment message was {u['message'] or '(none)'}; assigned to {ch['label']} by the owner.",
+                          "Overdose X cannot be detected without the player's own key, so the policy is created "
+                          "without it (Standard payouts). You can approve a claim with odx=on later.",
+                          "Coverage starts now, when you credit it, not at the time of the payment."]}
+        if not confirm:
+            return res(False, "Confirm to create a policy from this payment.", needs_confirm=True, warnings=c["warnings"])
+        ptype, premium = c["policy_type"], c["premium"]
+        cfg = POLICIES[ptype]
+        name = (u["sender_name"] or "").strip()[:60] or f"Player {u['sender_id']}"
+        cur = conn.execute(
+            """INSERT INTO policies (player_id, player_name, policy_type, message, premium, xanax_sent, created_at, end_time,
+                                     max_claims, has_overdose_x, status, duration_hours, test_mode, faction_id, faction_name,
+                                     odx_detected_at, loyalty_disabled, dose_cap, multiplier, tier_ladder, payout_version,
+                                     odx_declared, odx_source)
+               VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 'pending', ?, 0, NULL, NULL, NULL, ?, ?, ?, ?, ?, 0, 'none')""",
+            (u["sender_id"], name, ptype, cfg["message"], premium, premium, now, cfg["max_claims"], cfg["hours"],
+             int(not cfg.get("loyalty", True)), int(cfg.get("dose_cap", 0)), _registered_multiplier(ptype, premium),
+             STACKCAT_LADDER_CURRENT if ptype in PAYOUT_TIERS else None, PAYOUT_VERSION_CURRENT.get(ptype)))
+        policy_id = cur.lastrowid
+        warnings = c["warnings"]
+    elif create:
         c = opts["create"]
         if c is None:
             return res(False, opts["create_unavailable"] or "A policy cannot be created from this payment.")
@@ -4440,7 +4493,8 @@ def credit_unmatched(conn, item_id, now, policy_id=None, create=False, confirm=F
     ok, msg = activate(conn, row, now, now)
     if not ok:
         return res(False, f"Policy #{policy_id} was not activated: {msg}")
-    text = f"Credited to policy #{policy_id}" + (" (created from this payment)" if create else "")
+    text = f"Credited to policy #{policy_id}" + (" (created from this payment)" if create else "") \
+        + (f" (assigned to {policy_type} by the owner)" if create and policy_type else "")
     extra = str(note or "").strip()[:200]
     conn.execute("UPDATE unmatched_payments SET status = 'credited', policy_id = ?, note = ?, resolved_at = ?, resolved_via = ? "
                  "WHERE id = ?", (policy_id, text + (f" - {extra}" if extra else ""), now, via, item_id))
@@ -4449,12 +4503,13 @@ def credit_unmatched(conn, item_id, now, policy_id=None, create=False, confirm=F
                warnings=warnings)
 
 
-def credit_unmatched_and_snapshot(item_id, policy_id=None, create=False, confirm=False, note=None, via="owner"):
+def credit_unmatched_and_snapshot(item_id, policy_id=None, create=False, confirm=False, note=None, via="owner",
+                                  policy_type=None):
     """credit_unmatched in its own transaction, then the same activation baseline snapshot `confirm` takes."""
     conn = db()
     try:
         with conn:
-            r = credit_unmatched(conn, item_id, int(time.time()), policy_id, create, confirm, note, via)
+            r = credit_unmatched(conn, item_id, int(time.time()), policy_id, create, confirm, note, via, policy_type)
     finally:
         conn.close()
     if r["ok"]:
@@ -6318,8 +6373,10 @@ def admin_unmatched_credit(item_id):
     if problem:
         return problem
     data = json_body() or {}
-    r = credit_unmatched_and_snapshot(item_id, data.get("policy_id"), parse_bool(data.get("create")),
-                                      parse_bool(data.get("confirm")), data.get("note"), "dashboard")
+    chosen = data.get("policy_type")
+    chosen = str(chosen).strip() if chosen not in (None, "") else None
+    r = credit_unmatched_and_snapshot(item_id, data.get("policy_id"), parse_bool(data.get("create")) or bool(chosen),
+                                      parse_bool(data.get("confirm")), data.get("note"), "dashboard", chosen)
     if r["ok"]:
         return jsonify({"success": True, "message": r["message"], "policy_id": r["policy_id"], "warnings": r["warnings"]})
     code = 404 if "not found" in r["message"].lower() else 409
@@ -6612,7 +6669,9 @@ def register():
     if cfg is None or cfg.get("retired"):
         return err(f"{'This policy is no longer sold' if cfg else 'Unknown policy type'}. "
                    f"Valid: {', '.join(SELLABLE_TYPES)}.")
-    if str(data.get("message", "")).strip() != cfg["message"]:
+    _sent_msg = str(data.get("message", "")).strip()
+    _ok_msgs = {cfg["message"]} | {a for a, t in MESSAGE_ALIASES.items() if t == policy_type}
+    if _sent_msg not in _ok_msgs:   # exact message, as before; Happy Jump also accepts its old message "OD FULL"
         return err(f"Wrong message. Required message: {cfg['message']}")
     premium = to_int(data.get("premium"))
     allowed = [p for _, p in premium_options(cfg)]
@@ -8691,15 +8750,19 @@ def cli_owner(args):
                 return False, f"Unknown approve argument {tok!r}."
             return action_approve_claim(conn, to_int(rest[0]), now, drug, payout, odx, tier, force)
         if cmd == "credit-unmatched":
-            # credit-unmatched <id> <policy_id|new> [--force] [note...]
+            # credit-unmatched <id> <policy_id|new|type:POLICY_TYPE> [--force] [note...]
             words = [w for w in rest[2:] if w != "--force"]
-            if len(rest) < 2 or to_int(rest[0]) is None or (rest[1].lower() != "new" and to_int(rest[1]) is None):
+            typed = len(rest) >= 2 and rest[1].lower().startswith("type:")
+            if len(rest) < 2 or to_int(rest[0]) is None or \
+                    (not typed and rest[1].lower() != "new" and to_int(rest[1]) is None):
                 print(CLI_USAGE)
                 return 2
             conn.close()
-            r = credit_unmatched_and_snapshot(to_int(rest[0]), None if rest[1].lower() == "new" else to_int(rest[1]),
-                                              create=rest[1].lower() == "new", confirm="--force" in rest[2:],
-                                              note=" ".join(words), via="cli")
+            r = credit_unmatched_and_snapshot(to_int(rest[0]),
+                                              None if typed or rest[1].lower() == "new" else to_int(rest[1]),
+                                              create=typed or rest[1].lower() == "new", confirm="--force" in rest[2:],
+                                              note=" ".join(words), via="cli",
+                                              policy_type=rest[1][5:].strip().lower() if typed else None)
             print(r["message"] + (" Re-run with --force to confirm." if r["needs_confirm"] else ""))
             for w in r["warnings"]:
                 print("  - " + w)
@@ -8748,7 +8811,7 @@ CLI_USAGE = """Usage: python app.py <command>
   unmatched [all]                  Xanax received that matched no policy
   refund-unmatched <id> [note]     mark an unmatched payment refunded
   ignore-unmatched <id> [note]     mark an unmatched payment ignored
-  credit-unmatched <id> <policy_id|new> [--force] [note]
+  credit-unmatched <id> <policy_id|new|type:POLICY_TYPE> [--force] [note]
                                    credit an unmatched payment: activate the sender's pending/unpaid policy (like confirm),
                                    or `new` to create the policy from the payment (code + amount must be valid; Overdose X
                                    cannot be detected). --force confirms an amount/code mismatch or a create

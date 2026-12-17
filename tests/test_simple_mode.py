@@ -431,3 +431,120 @@ def test_owner_link_opens_only_the_sign_in_modal():
     assert "/api/admin/login" in fn and "localStorage" not in fn and "sessionStorage" not in fn
     # the full view is revealed only after a successful login response
     assert fn.index("!data.success") < fn.index('classList.remove("od-simple")')
+
+
+# ---- Happy Jump payment message: "OD Happy Jump", old "OD FULL" still accepted -------------------------------------
+
+def test_happy_jump_message_is_od_happy_jump():
+    assert A.POLICIES["fulljump"]["message"] == "OD Happy Jump"
+    assert 'id: "fulljump"' in JS and 'covers: "4 Xanax + final Ecstasy", message: "OD Happy Jump",' in JS
+    assert 'message: "OD FULL"' not in JS
+    assert A.MESSAGE_TO_TYPE.get("OD HAPPY JUMP") == "fulljump" and A.MESSAGE_TO_TYPE.get("OD FULL") == "fulljump"
+    # other policy messages unchanged
+    assert A.POLICIES["xanax1"]["message"] == "OD XANAX1" and 'message: "OD XANAX1"' in JS
+    for msg, ptype in (("OD XANAX1", "xanax1"), ("OD WEEK", "weekprot"), ("OD MONTHLY", "monthly"), ("OD STACKCAT", "stackcat")):
+        assert A.MESSAGE_TO_TYPE.get(msg) == ptype
+
+
+@pytest.mark.parametrize("msg", ["OD Happy Jump", "OD HAPPY JUMP", "od happy jump", "OD FULL", "od full"])
+def test_happy_jump_payment_auto_creates_with_new_and_old_message(msg):
+    price = [p for _, p in A.premium_options(A.POLICIES["fulljump"])][0]
+    pid = 7912000 + abs(hash(msg)) % 900
+    now = int(time.time())
+    ts = now - A.EVENT_SLACK - 30
+    conn = A.db()
+    with conn:
+        A._set_setting(conn, "simple_mode", "1")
+        A._set_setting(conn, "unmatched_since", "0")
+        eid = "hj-auto-%d" % pid
+        act = A.process_events(conn, _pay(eid, pid, price, msg, ts), now)
+    row = conn.execute("SELECT * FROM policies WHERE player_id = ?", (pid,)).fetchone()
+    assert row is not None and row["id"] in act and row["policy_type"] == "fulljump" and row["status"] == "active", msg
+    assert row["message"] == "OD Happy Jump"
+    assert conn.execute("SELECT COUNT(*) FROM unmatched_payments WHERE event_id = ?", (eid,)).fetchone()[0] == 0
+    conn.close()
+
+
+def _pending(pid, ptype, created):
+    cfg = A.POLICIES[ptype]
+    price = [p for _, p in A.premium_options(cfg)][0]
+    conn = A.db()
+    with conn:
+        cur = conn.execute("""INSERT INTO policies (player_id, player_name, policy_type, message, premium, xanax_sent, created_at,
+                              end_time, max_claims, status, duration_hours) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 'pending', ?)""",
+                           (pid, "P%d" % pid, ptype, cfg["message"], price, price, created, cfg["max_claims"], cfg["hours"]))
+    rid = cur.lastrowid
+    conn.close()
+    return rid, price
+
+
+@pytest.mark.parametrize("msg", ["OD Happy Jump", "OD FULL"])
+def test_happy_jump_pending_policy_matches_new_and_old_message(msg):
+    pid = 7913100 + (1 if msg == "OD FULL" else 0)
+    now = int(time.time())
+    rid, price = _pending(pid, "fulljump", now - 1000)
+    conn = A.db()
+    with conn:
+        A._set_setting(conn, "unmatched_since", "0")
+        act = A.process_events(conn, _pay("hj-pend-%d" % pid, pid, price, msg, now - 900), now)
+    row = conn.execute("SELECT * FROM policies WHERE id = ?", (rid,)).fetchone()
+    assert rid in act and row["status"] == "active" and row["paid_at"] is not None, msg
+    assert conn.execute("SELECT COUNT(*) FROM policies WHERE player_id = ?", (pid,)).fetchone()[0] == 1
+    conn.close()
+
+
+def test_happy_jump_wrong_message_or_amount_still_not_matched():
+    now = int(time.time())
+    ts = now - A.EVENT_SLACK - 30
+    price = [p for _, p in A.premium_options(A.POLICIES["fulljump"])][0]
+    conn = A.db()
+    with conn:
+        A._set_setting(conn, "simple_mode", "1")
+        A._set_setting(conn, "unmatched_since", "0")
+        A.process_events(conn, _pay("hj-bad-1", 7913201, price, "OD HAPPY", ts), now)
+        A.process_events(conn, _pay("hj-bad-2", 7913202, price, "OD FULLJUMP", ts), now)
+        A.process_events(conn, _pay("hj-bad-3", 7913203, price + 1, "OD Happy Jump", ts), now)
+        A.process_events(conn, _pay("hj-bad-4", 7913204, price + 1, "OD FULL", ts), now)
+    for pid in (7913201, 7913202, 7913203, 7913204):
+        assert conn.execute("SELECT COUNT(*) FROM policies WHERE player_id = ?", (pid,)).fetchone()[0] == 0, pid
+    conn.close()
+
+
+@pytest.mark.parametrize("msg,ok", [("OD Happy Jump", True), ("OD FULL", True), ("OD HAPPY JUMP", False),
+                                    ("od full", False), ("OD XANAX1", False), ("OD HAPPY", False)])
+def test_happy_jump_register_accepts_new_and_old_message(client, msg, ok):
+    pid = 7913300 + abs(hash(msg + str(ok))) % 90
+    price = [p for _, p in A.premium_options(A.POLICIES["fulljump"])][0]
+    r = client.post("/api/register", json={"player_id": pid, "api_key": __import__("conftest").player_key(pid),
+                                           "policy_type": "fulljump", "message": msg, "premium": price, "xanax_sent": price})
+    if ok:
+        assert r.status_code == 200, r.get_json()
+    else:
+        assert r.status_code == 400 and "Wrong message" in r.get_json()["error"], r.get_json()
+
+
+def test_category_label_happy_jump_stack():
+    """Customer-facing category label renamed 'Stack / Jump' -> 'Happy Jump / Stack'; internal id stack-jump unchanged."""
+    assert 'data-quicknav-section="stack-jump">Happy Jump / Stack</a>' in HTML
+    assert '{ id: "stack-jump", title: "Happy Jump / Stack", ids: ["stackcat", "fulljump"] }' in JS
+    assert ">Stack / Jump<" not in HTML and 'title: "Stack / Jump"' not in JS
+
+
+def test_optional_benefits_section_below_purchase_flow():
+    """t363u: Overdose X, automatic claims and API/referral notes are grouped in 'Optional Benefits & Enhancements',
+    placed after How it works; referrals follow it; wording is unchanged."""
+    hiw = HTML.index('id="how-it-works"')
+    opt = HTML.index('id="optional-benefits"')
+    ref = HTML.index('<div id="referrals"')
+    kr = HTML.index('id="key-rules"')
+    buy = HTML.index('id="buy-a-policy"')
+    assert buy < hiw < opt < ref < kr
+    assert '<h2 class="text-2xl font-bold text-sky-400 mb-6">Optional Benefits &amp; Enhancements</h2>' in HTML
+    sec = HTML[opt:ref]
+    for s in ("Overdose X Perk", "<strong>Standard vs ODX:</strong>",
+              "We automatically detect overdoses on every paid policy through the Torn API and file claims for you",
+              'id="rule-api-key-odx"'):
+        assert s in sec, s
+    rules = HTML[kr:HTML.index('id="customer-bonuses"')]
+    assert "Standard vs ODX" not in rules and "with or without an API key" not in rules
+    assert "html.od-simple #rule-api-key-odx," in CSS
