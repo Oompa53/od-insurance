@@ -189,6 +189,9 @@
       { id: "monthly", title: "Monthly", ids: ["monthly"] }
     ];
     let selectedPolicyId = null;   // only one card is selected at a time; not saved between visits
+    // t405u: cards opened by choosing a policy category stay open together (each shows its Select-button panel).
+    const categoryOpenIds = new Set();
+    const isCardOpen = id => selectedPolicyId === id || categoryOpenIds.has(id);
     // t170u: policy-type groups start collapsed. openSections holds the open ones; userCollapsed holds the ones the visitor
     // closed on purpose (so a selected card inside does not force the group open again on the next re-render).
     const openSections = new Set();
@@ -292,7 +295,7 @@
       const buyDisabled = !salesOpen && !isOwner;  // owner's Test Purchase keeps working while paused
 
       const renderCard = p => {
-        const selected = selectedPolicyId === p.id;
+        const selected = isCardOpen(p.id);   // t405u
         const mult = multOf(p);
         // Premium row: the chosen tier once selected; before that the lowest cost for cards that have several tiers.
         const facts = getFacts(p, mult);
@@ -405,6 +408,7 @@
       if (!STOREFRONT_SECTIONS.some(x => x.id === secId)) return false;
       if (open) { openSections.add(secId); userCollapsed.delete(secId); }
       else { openSections.delete(secId); if (byUser !== false) userCollapsed.add(secId); }
+      if (open && byUser !== false && typeof openCategoryOfferings === "function") openCategoryOfferings(secId);   // t405u
       const btn = document.getElementById("toggle-" + secId);
       const body = document.getElementById("body-" + secId);
       if (btn && btn.setAttribute) btn.setAttribute("aria-expanded", String(open));
@@ -412,6 +416,21 @@
       return true;
     }
     function toggleSection(secId) { setSectionOpen(secId, !openSections.has(secId), true); }
+
+    // t405u: choosing a policy category (its header/chevron or its Policy Types quick-nav pill) opens every offering in it,
+    // as if Select had been pressed on each card. Cards opened earlier this way in other categories stay as they are.
+    function openCategoryOfferings(secId) {
+      const sec = STOREFRONT_SECTIONS.find(x => x.id === secId);
+      if (!sec) return;
+      sec.ids.forEach(id => {
+        if (isCardOpen(id)) return;
+        const p = policies.find(x => x.id === id);
+        if (!p) return;
+        categoryOpenIds.add(id);
+        chooseTier(id, lowestTier(p));   // same as Select: a newly opened card starts at its lowest tier (1x)
+      });
+      renderPolicies();
+    }
 
     // t171u: open or close the outer "Select Your Policy" section (visibility only; the groups inside keep their own state,
     // selection, tiers and prices are untouched).
@@ -427,8 +446,9 @@
 
     // Select / Close button (keyboard and screen readers): opens this card and closes any other; pressing it on the open card closes it.
     function togglePolicy(id) {
-      if (selectedPolicyId === id) {
-        selectedPolicyId = null;
+      if (isCardOpen(id)) {   // t405u: Close closes only this card
+        if (selectedPolicyId === id) selectedPolicyId = null;
+        categoryOpenIds.delete(id);
       } else {
         selectedPolicyId = id;
         const secId = sectionOfPolicy(id);
@@ -442,7 +462,7 @@
 
     // Clicking / tapping anywhere on a closed card selects it (buttons and links inside keep their own action).
     function cardClick(ev, id) {
-      if (selectedPolicyId === id) return;
+      if (isCardOpen(id)) return;   // t405u
       if (ev.target.closest && ev.target.closest("button, a, input, select, textarea")) return;
       togglePolicy(id);
     }
@@ -2538,7 +2558,7 @@
         ev.preventDefault();
         // t170u / t171u: a Policy Types pill opens "Select Your Policy" first, then its (collapsed-by-default) group, then scrolls to it and flashes it.
         if (isPolicy && typeof setBuyPolicyOpen === "function") setBuyPolicyOpen(true, false);
-        if (isPolicy && typeof setSectionOpen === "function" && id.indexOf("section-") === 0) setSectionOpen(id.slice(8), true);
+        if (isPolicy && typeof setSectionOpen === "function" && id.indexOf("section-") === 0) { setSectionOpen(id.slice(8), true); openCategoryOfferings(id.slice(8)); }   // t405u
         // t176u: the Referrals pill opens the (collapsed-by-default) referral dashboard, then scrolls to it and flashes it.
         const isReferrals = id === "referrals";
         if (isReferrals && typeof setReferralsOpen === "function") setReferralsOpen(true);
