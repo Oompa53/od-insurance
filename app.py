@@ -9784,11 +9784,14 @@ def cli_visitors(args):
 
 
 
-# ----------------------------------------------------------------------------- t368u/t369u: Happy Jump refunds
-# Every paid Happy Jump policy (policy_type 'fulljump') whose coverage has ended on or after the cutoff becomes
-# eligible for a Happy Jump refund (default 2 Xanax), whether or not a claim was filed on it (t369u: "all happy jump
-# policies"). The framework only records eligibility and the owner's decisions: nothing is ever sent automatically,
-# and the owner sends the Xanax in Torn and then marks the refund paid here.
+# ----------------------------------------------------------------------------- t368u/t388u: Happy Jump refunds
+# Temporary customer acquisition special (t388u): a paid Happy Jump policy (policy_type 'fulljump') whose coverage has
+# ended on or after the cutoff becomes eligible for a Happy Jump refund (default 2 Xanax) ONLY if it has no overdose
+# claim, i.e. no claim on the policy in a status other than 'rejected' (denied claims do not block). A claim filed later
+# on a policy with an eligible refund auto-voids that refund; if every claim on it is later denied, the refund is
+# restored. The owner can switch the special off with the happy_jump_refund_enabled setting. The framework only records
+# eligibility and the owner's decisions: nothing is ever sent automatically, and the owner sends the Xanax in Torn and
+# then marks the refund paid here.
 
 HJ_REFUND_STATUSES = ("eligible", "paid", "voided")
 HJ_REFUND_DEFAULT_XANAX = 2
@@ -9872,6 +9875,8 @@ def hj_refund_row(conn, r):
 
 
 def list_hj_refunds(conn, status="eligible"):
+    with conn:
+        _hj_sync_claim_voids(conn, int(time.time()))   # t388u
     status = (status or "eligible").strip().lower()
     if status not in HJ_REFUND_STATUSES + ("all",):
         raise ValueError("status must be eligible, paid, voided or all")
@@ -9889,16 +9894,47 @@ def list_hj_refunds(conn, status="eligible"):
             "settings": cfg}
 
 
+def _hj_has_blocking_claim(conn, policy_id):
+    """t388u: True when the policy has any claim that is not denied (pending / needs_review / paid ...)."""
+    return conn.execute("SELECT 1 FROM claims WHERE policy_id = ? AND status != 'rejected' LIMIT 1",
+                        (policy_id,)).fetchone() is not None
+
+
+HJ_AUTO_VOID_NOTE = "Auto-voided: claim filed on policy"
+HJ_RESTORE_NOTE = "Restored: every claim on the policy was denied"
+
+
+def _hj_sync_claim_voids(conn, now):
+    """t388u: auto-void eligible refunds whose policy got a (non-denied) claim; restore refunds that the system
+    auto-voided once every claim on the policy is denied. Owner decisions (paid / owner-voided) are never changed."""
+    changed = 0
+    for r in conn.execute("SELECT * FROM policy_refunds WHERE status = 'eligible'").fetchall():
+        if _hj_has_blocking_claim(conn, r["policy_id"]):
+            conn.execute("""UPDATE policy_refunds SET status = 'voided', resolved_at = ?, resolved_by = 'system', note = ?
+                             WHERE id = ? AND status = 'eligible'""", (now, HJ_AUTO_VOID_NOTE, r["id"]))
+            _hj_refund_audit(conn, r["id"], r["policy_id"], "voided", "system", HJ_AUTO_VOID_NOTE, now)
+            changed += 1
+    for r in conn.execute("""SELECT * FROM policy_refunds WHERE status = 'voided' AND resolved_by = 'system'
+                             AND note = ?""", (HJ_AUTO_VOID_NOTE,)).fetchall():
+        if not _hj_has_blocking_claim(conn, r["policy_id"]):
+            conn.execute("""UPDATE policy_refunds SET status = 'eligible', resolved_at = NULL, resolved_by = NULL, note = ?
+                             WHERE id = ? AND status = 'voided'""", (HJ_RESTORE_NOTE, r["id"]))
+            _hj_refund_audit(conn, r["id"], r["policy_id"], "restored", "system", HJ_RESTORE_NOTE, now)
+            changed += 1
+    return changed
+
+
 def sweep_happy_jump_refunds(now=None, actor="sweep"):
-    """Queue one 'eligible' refund for every paid Happy Jump policy whose coverage ended on/after the cutoff and that
-    has no refund row yet. Claims on the policy do not block it (t369u). Idempotent. Never raises to callers that
-    catch; returns the number newly queued."""
+    """t388u: queue one 'eligible' refund for every paid Happy Jump policy with no overdose claim whose coverage ended
+    on/after the cutoff and that has no refund row yet. Also auto-voids eligible refunds that got a claim later.
+    Idempotent. Returns the number newly queued."""
     now = int(now if now is not None else time.time())
     conn = db()
     queued = []
     try:
         with conn:
             cfg = hj_refund_settings(conn)
+            _hj_sync_claim_voids(conn, now)   # t388u: runs even when the special is switched off
             if not cfg["enabled"] or cfg["cutoff_ts"] is None:
                 return 0
             rows = conn.execute("""
@@ -9908,11 +9944,12 @@ def sweep_happy_jump_refunds(now=None, actor="sweep"):
                    AND COALESCE(p.test_mode, 0) = 0 AND p.refund_status IS NULL
                    AND p.end_time IS NOT NULL AND p.end_time > 0 AND p.end_time <= ? AND p.end_time >= ?
                    AND NOT EXISTS (SELECT 1 FROM policy_refunds r WHERE r.policy_id = p.id)
+                   AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.policy_id = p.id AND c.status != 'rejected')
                  ORDER BY p.id""", (now, cfg["cutoff_ts"])).fetchall()
             for p in rows:
                 info = _hj_claim_info(conn, p["id"])
                 reason = "Happy Jump coverage ended" + (
-                    " (claim on policy: %s)" % ", ".join(info["claim_statuses"]) if info["has_claim"] else " (no claim)")
+                    " (only denied claim on policy)" if info["has_claim"] else " (no overdose claim)")
                 cur = conn.execute("""INSERT OR IGNORE INTO policy_refunds
                         (policy_id, player_id, player_name, policy_type, amount_xanax, status, reason, created_at)
                         VALUES (?, ?, ?, ?, ?, 'eligible', ?, ?)""",
@@ -9947,8 +9984,8 @@ def notify_hj_refund(conn, refund_id):
             return
         info = _hj_claim_info(conn, r["policy_id"])
         who = f"{_notify_clean(r['player_name'] or '?', 60)} [{r['player_id']}]"
-        claim = ("claim on policy: " + ", ".join(info["claim_statuses"])) if info["has_claim"] else "no claim on policy"
-        content = (f"Happy Jump refund ready: refund #{r['id']}, policy #{r['policy_id']}, {who}, "
+        claim = "no overdose claim" + (" (earlier claim denied)" if info["has_claim"] else "")
+        content = (f"Happy Jump refund ready (no-OD special): refund #{r['id']}, policy #{r['policy_id']}, {who}, "
                    f"{r['amount_xanax']} Xanax ({claim}). Send it in Torn yourself, then mark it paid: "
                    "Owner Dashboard > Happy Jump Refunds, or venv/bin/python app.py refund-pay " + str(r["id"]))
         _notify_queue(conn, "refund", ("hj", r["id"]), content)
@@ -9958,7 +9995,8 @@ def notify_hj_refund(conn, refund_id):
 
 def resolve_hj_refund(refund_id, action, note=None, by="owner", now=None):
     """action 'pay' -> paid, 'void' -> voided. Only an 'eligible' refund can be resolved (never paid twice).
-    Claims on the policy do not block payment (t369u); the owner sees the claim indicator first.
+    t388u: a refund is first synced with claims, so paying is refused (and the refund auto-voided) if a non-denied
+    claim was filed on the policy after it was queued.
     Returns (ok, message, row or None)."""
     now = int(now if now is not None else time.time())
     new_status = {"pay": "paid", "void": "voided"}[action]
@@ -9966,9 +10004,13 @@ def resolve_hj_refund(refund_id, action, note=None, by="owner", now=None):
     conn = db()
     try:
         with conn:
+            _hj_sync_claim_voids(conn, now)
             r = conn.execute("SELECT * FROM policy_refunds WHERE id = ?", (refund_id,)).fetchone()
             if r is None:
                 return False, f"Happy Jump refund #{refund_id} not found.", None
+            if r["status"] == "voided" and r["resolved_by"] == "system" and action == "pay":
+                return False, (f"Happy Jump refund #{refund_id} was auto-voided because a claim was filed on policy "
+                               f"#{r['policy_id']}; only Happy Jump policies with no overdose claim get this refund."), hj_refund_row(conn, r)
             if r["status"] != "eligible":
                 return False, (f"Happy Jump refund #{refund_id} is already {r['status']}; only an eligible refund "
                                "can be marked paid or voided."), hj_refund_row(conn, r)

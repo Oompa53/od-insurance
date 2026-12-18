@@ -1,5 +1,6 @@
-"""t368u/t369u: Happy Jump refund framework. Every paid Happy Jump policy whose coverage ends on or after the
-cutoff gets one 2-Xanax refund, whether or not a claim was filed (t369u). Nothing is sent automatically."""
+"""t368u/t388u: Happy Jump refund framework. Temporary customer acquisition special: a paid Happy Jump policy whose
+coverage ends on or after the cutoff gets one 2-Xanax refund only if it has no overdose claim (no non-denied claim).
+Nothing is sent automatically."""
 import os
 import subprocess
 import sys
@@ -83,23 +84,78 @@ def test_paid_hj_expired_after_cutoff_no_claim_queued_once():
     assert _audit(pol) == ["queued"]
 
 
-def test_paid_hj_with_claim_also_queued_and_claim_reported(client, owner_headers):
-    for st in ("pending", "needs_review", "paid", "rejected"):
+def test_paid_hj_with_non_denied_claim_not_queued_denied_claim_ok(client, owner_headers):
+    for st in ("pending", "needs_review", "paid"):
         pol, pid = _policy()
         _claim(pol, pid, st)
         A.sweep_happy_jump_refunds()
-        rows = _refunds(pol)
-        assert len(rows) == 1 and rows[0]["status"] == "eligible", st
-        d = client.get("/api/admin/refunds?status=all", headers=owner_headers).get_json()
-        row = [r for r in d["refunds"] if r["policy_id"] == pol][0]
-        assert row["has_claim"] is True and row["claim_status"] == st and row["claim_statuses"] == [st]
-        assert row["has_active_claim"] is (st != "rejected")
-    # a claim filed after the refund was queued does not void it (t369u)
+        assert _refunds(pol) == [], st
+    pol, pid = _policy()
+    _claim(pol, pid, "rejected")
+    A.sweep_happy_jump_refunds()
+    rows = _refunds(pol)
+    assert len(rows) == 1 and rows[0]["status"] == "eligible"
+    d = client.get("/api/admin/refunds?status=all", headers=owner_headers).get_json()
+    row = [r for r in d["refunds"] if r["policy_id"] == pol][0]
+    assert row["has_claim"] is True and row["claim_status"] == "rejected" and row["has_active_claim"] is False
+
+
+def _set_claim_status(policy_id, status):
+    conn = A.db()
+    with conn:
+        conn.execute("UPDATE claims SET status = ? WHERE policy_id = ?", (status, policy_id))
+    conn.close()
+
+
+def test_late_claim_auto_voids_eligible_refund_and_blocks_pay(client, owner_headers):
     pol, pid = _policy()
     A.sweep_happy_jump_refunds()
-    _claim(pol, pid, "paid")
+    rid = _refunds(pol)[0]["id"]
+    _claim(pol, pid, "needs_review")
+    # listing syncs: the refund is auto-voided by the system
+    d = client.get("/api/admin/refunds?status=eligible", headers=owner_headers).get_json()
+    assert not any(x["id"] == rid for x in d["refunds"])
+    row = _refunds(pol)[0]
+    assert row["status"] == "voided" and row["resolved_by"] == "system" and "claim filed" in row["note"]
+    assert _audit(pol) == ["queued", "voided"]
+    r = client.post("/api/admin/refunds/%d/pay" % rid, headers=owner_headers)
+    assert r.status_code == 409 and "claim" in r.get_json()["error"]
+    assert _refunds(pol)[0]["status"] == "voided"
+    A.sweep_happy_jump_refunds()
+    assert len(_refunds(pol)) == 1 and _refunds(pol)[0]["status"] == "voided"
+    # if the claim is later denied, the system-voided refund is restored
+    _set_claim_status(pol, "rejected")
     A.sweep_happy_jump_refunds()
     assert _refunds(pol)[0]["status"] == "eligible"
+    assert _audit(pol) == ["queued", "voided", "restored"]
+
+
+def test_late_claim_blocks_pay_even_before_sweep(client, owner_headers):
+    pol, pid = _policy()
+    A.sweep_happy_jump_refunds()
+    rid = _refunds(pol)[0]["id"]
+    _claim(pol, pid, "pending")
+    r = client.post("/api/admin/refunds/%d/pay" % rid, headers=owner_headers)
+    assert r.status_code == 409
+    assert _refunds(pol)[0]["status"] == "voided"
+
+
+def test_owner_voided_refund_not_restored():
+    pol, _ = _policy()
+    A.sweep_happy_jump_refunds()
+    rid = _refunds(pol)[0]["id"]
+    assert A.resolve_hj_refund(rid, "void", "owner choice")[0]
+    A.sweep_happy_jump_refunds()
+    assert _refunds(pol)[0]["status"] == "voided"
+
+
+def test_dashboard_text_says_no_overdose_only():
+    html = open(os.path.join(os.path.dirname(A.__file__), "index.html"), encoding="utf-8").read()
+    assert ("Temporary customer acquisition special: paid Happy Jump policies with no overdose/claim get a 2 Xanax refund "
+            "once coverage ends. Nothing is sent automatically: send the Xanax in Torn yourself, then click <b>Mark Paid</b>.") in html
+    assert "whether or not a claim was filed" not in html
+    src = open(A.__file__, encoding="utf-8").read()
+    assert "whether or not a claim was filed" not in src
 
 
 def test_no_claim_reports_has_claim_false(client, owner_headers):
@@ -147,16 +203,14 @@ def test_owner_api_auth_list_pay_void_sweep(client, owner_headers):
         assert getattr(client, method)(path).status_code == 401
         assert getattr(client, method)(path, headers={"Authorization": "Bearer nope"}).status_code == 401
     pol, pid = _policy()
-    _claim(pol, pid, "paid")
     r = client.post("/api/admin/refunds/sweep", headers=owner_headers)
     assert r.status_code == 200 and r.get_json()["queued"] >= 1
     assert client.post("/api/admin/refunds/sweep", headers=owner_headers).get_json()["queued"] == 0
     d = client.get("/api/admin/refunds?status=eligible", headers=owner_headers).get_json()
     row = [x for x in d["refunds"] if x["policy_id"] == pol][0]
-    assert row["has_claim"] and d["eligible_xanax_owed"] >= 2 and "counts" in d
+    assert not row["has_claim"] and d["eligible_xanax_owed"] >= 2 and "counts" in d
     assert client.get("/api/admin/refunds?status=bogus", headers=owner_headers).status_code == 400
     rid = row["id"]
-    # a paid claim on the policy does not block paying the refund (t369u)
     r = client.post("/api/admin/refunds/%d/pay" % rid, headers=owner_headers, json={"note": "sent in Torn"})
     assert r.status_code == 200 and r.get_json()["refund"]["status"] == "paid"
     assert r.get_json()["refund"]["resolved_by"] == "owner" and r.get_json()["refund"]["note"] == "sent in Torn"
@@ -187,13 +241,12 @@ def _cli(*args):
 
 def test_cli_commands():
     pol, pid = _policy()
-    _claim(pol, pid, "needs_review")
     r = _cli("refund-sweep")
     assert r.returncode == 0 and "newly queued" in r.stdout, r.stdout + r.stderr
     rid = _refunds(pol)[0]["id"]
     r = _cli("refunds", "eligible")
     assert r.returncode == 0 and ("refund #%d" % rid) in r.stdout.replace("  ", " ") or ("#%d" % rid) in r.stdout
-    assert "needs_review" in r.stdout
+    assert "no claim" in r.stdout
     r = _cli("refunds")   # old list of rejected paid policies is unchanged
     assert "rejected paid policie(s) awaiting refund" in r.stdout
     r = _cli("refund-pay", str(rid), "sent", "by", "hand")
