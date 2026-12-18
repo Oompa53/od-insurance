@@ -2254,11 +2254,13 @@ def process_events(conn, events, now):
                     activated.append(row["id"])
                     log.info("Payment matched: policy %s activated (event %s)", row["id"], eid)
                 continue
-            if ts > now - EVENT_SLACK:
-                continue  # the player may still register in the next few minutes
+            if ts > now - EVENT_SLACK and not simple:
+                continue  # the player may still register in the next few minutes (t377u: no wait in simple mode)
             if ts >= since and simple and payment_auto_create(conn, eid, p, ptype, ts, raw, now, activated):
                 done.add(eid)
                 continue
+            if ts > now - EVENT_SLACK:
+                continue  # simple mode: not auto-created (e.g. wrong amount): keep the grace period before unmatched
         if ts < since:
             continue
         reason = explain_unmatched(conn, p, ptype, ts)

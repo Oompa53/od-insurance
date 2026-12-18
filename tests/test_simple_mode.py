@@ -322,8 +322,10 @@ def test_payment_waits_for_registration_window_and_full_mode_unchanged():
     now = int(time.time())
     conn = A.db()
     with conn:
-        A.process_events(conn, _pay("t345-pay-3", 7911003, price, cfg["message"], now - 10), now)   # too recent
-    assert conn.execute("SELECT COUNT(*) FROM policies WHERE player_id = 7911003").fetchone()[0] == 0
+        # t377u: simple mode ON -> a fresh matching payment auto-creates on the next poll (no 10-minute wait)
+        act = A.process_events(conn, _pay("t345-pay-3", 7911003, price, cfg["message"], now - 10), now)
+    row = conn.execute("SELECT * FROM policies WHERE player_id = 7911003").fetchone()
+    assert row is not None and row["id"] in act and row["status"] == "active"
     with conn:
         A._set_setting(conn, "simple_mode", "0")
         A.process_events(conn, _pay("t345-pay-4", 7911004, price, cfg["message"], now - A.EVENT_SLACK - 30), now)
@@ -570,3 +572,113 @@ def test_optional_benefits_is_collapsible_like_key_rules():
     assert kr == ob, (kr, ob)
     assert '<div id="optional-benefits-body" class="collapse-body" hidden>' in HTML
     assert "openCollapsibleFromHash" in JS and 'classList.contains("collapsible-card")' in JS
+
+
+# ---- t377u: no 10-minute EVENT_SLACK wait for payment-only auto-creation in simple mode -----------------------------
+
+def _amakar(eid, ts, qty=2, msg="OD Happy Jump"):
+    return {eid: {"timestamp": ts, "event": 'You were sent %dx Xanax from <a href="http://www.torn.com/profiles.php?XID=3456789">amakar</a>'
+                  % qty + (" with the message: " + msg if msg else "")}}
+
+
+def _state(conn, eid, pid=3456789):
+    pol = [dict(r) for r in conn.execute("SELECT * FROM policies WHERE player_id = ?", (pid,))]
+    unm = conn.execute("SELECT COUNT(*) FROM unmatched_payments WHERE event_id = ?", (eid,)).fetchone()[0]
+    return pol, unm
+
+
+def test_simple_mode_on_fresh_happy_jump_payment_auto_creates_immediately():
+    now = int(time.time())
+    conn = A.db()
+    with conn:
+        A._set_setting(conn, "simple_mode", "1")
+        A._set_setting(conn, "unmatched_since", "0")
+        conn.execute("DELETE FROM policies WHERE player_id = 3456789")
+        act = A.process_events(conn, _amakar("t377-on-1", now - 30), now)
+    pol, unm = _state(conn, "t377-on-1")
+    conn.close()
+    assert len(pol) == 1 and pol[0]["id"] in act
+    assert pol[0]["policy_type"] == "fulljump" and pol[0]["status"] == "active" and pol[0]["premium"] == 2
+    assert pol[0]["player_name"] == "amakar" and pol[0]["paid_at"] == now - 30 and unm == 0
+
+
+def test_simple_mode_off_fresh_payment_still_waits_event_slack():
+    now = int(time.time())
+    conn = A.db()
+    try:
+        with conn:
+            A._set_setting(conn, "simple_mode", "0")
+            A._set_setting(conn, "unmatched_since", "0")
+            conn.execute("DELETE FROM policies WHERE player_id = 3456789")
+            ev = _amakar("t377-off-1", now - 30)
+            A.process_events(conn, ev, now)
+        pol, unm = _state(conn, "t377-off-1")
+        assert pol == [] and unm == 0          # still inside the grace period: not unmatched, not created
+        with conn:
+            A.process_events(conn, ev, now + A.EVENT_SLACK + 5)
+        pol, unm = _state(conn, "t377-off-1")
+        assert pol == [] and unm == 1          # after EVENT_SLACK: unmatched for the owner, as before
+    finally:
+        with conn:
+            A._set_setting(conn, "simple_mode", "1")
+        conn.close()
+
+
+def test_simple_mode_off_fresh_payment_can_still_match_late_registration():
+    now = int(time.time())
+    price = [p for _, p in A.premium_options(A.POLICIES["fulljump"])][0]
+    conn = A.db()
+    try:
+        with conn:
+            A._set_setting(conn, "simple_mode", "0")
+            A._set_setting(conn, "unmatched_since", "0")
+            conn.execute("DELETE FROM policies WHERE player_id = 3456789")
+            ev = _amakar("t377-off-2", now - 30)
+            A.process_events(conn, ev, now)
+            conn.execute("""INSERT INTO policies (player_id, player_name, policy_type, message, premium, xanax_sent, created_at,
+                            end_time, max_claims, claims_used, status, duration_hours) VALUES (3456789, 'amakar', 'fulljump',
+                            'OD Happy Jump', ?, ?, ?, 0, 1, 0, 'pending', 72)""", (price, price, now - 5))
+            act = A.process_events(conn, ev, now + 30)
+        pol, unm = _state(conn, "t377-off-2")
+        assert len(pol) == 1 and pol[0]["id"] in act and pol[0]["status"] == "active" and unm == 0
+    finally:
+        with conn:
+            A._set_setting(conn, "simple_mode", "1")
+        conn.close()
+
+
+def test_simple_mode_on_non_auto_created_payments_keep_grace_period():
+    now = int(time.time())
+    price = [p for _, p in A.premium_options(A.POLICIES["fulljump"])][0]
+    conn = A.db()
+    with conn:
+        A._set_setting(conn, "simple_mode", "1")
+        A._set_setting(conn, "unmatched_since", "0")
+        conn.execute("DELETE FROM policies WHERE player_id = 3456789")
+        wrong = _amakar("t377-wrongqty", now - 30, qty=price + 3)
+        A.process_events(conn, wrong, now)
+    pol, unm = _state(conn, "t377-wrongqty")
+    assert pol == [] and unm == 0              # wrong amount: waits EVENT_SLACK before it is listed as unmatched
+    with conn:
+        A.process_events(conn, wrong, now + A.EVENT_SLACK + 5)
+    pol, unm = _state(conn, "t377-wrongqty")
+    conn.close()
+    assert pol == [] and unm == 1
+
+
+def test_simple_mode_on_pending_registration_checked_first():
+    now = int(time.time())
+    price = [p for _, p in A.premium_options(A.POLICIES["fulljump"])][0]
+    conn = A.db()
+    with conn:
+        A._set_setting(conn, "simple_mode", "1")
+        A._set_setting(conn, "unmatched_since", "0")
+        conn.execute("DELETE FROM policies WHERE player_id = 3456789")
+        cur = conn.execute("""INSERT INTO policies (player_id, player_name, policy_type, message, premium, xanax_sent, created_at,
+                              end_time, max_claims, claims_used, status, duration_hours) VALUES (3456789, 'amakar', 'fulljump',
+                              'OD Happy Jump', ?, ?, ?, 0, 1, 0, 'pending', 72)""", (price, price, now - 120))
+        reg = cur.lastrowid
+        act = A.process_events(conn, _amakar("t377-pending", now - 30), now)
+    pol, unm = _state(conn, "t377-pending")
+    conn.close()
+    assert len(pol) == 1 and pol[0]["id"] == reg and reg in act and pol[0]["status"] == "active" and unm == 0
