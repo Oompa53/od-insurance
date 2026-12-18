@@ -453,10 +453,10 @@ def test_happy_jump_message_is_od_happy_jump():
         assert A.MESSAGE_TO_TYPE.get(msg) == ptype
 
 
-@pytest.mark.parametrize("msg", ["OD Happy Jump", "OD HAPPY JUMP", "od happy jump", "OD FULL", "od full"])
-def test_happy_jump_payment_auto_creates_with_new_and_old_message(msg):
+@pytest.mark.parametrize("n, msg", list(enumerate(["OD Happy Jump", "OD HAPPY JUMP", "od happy jump", "OD FULL", "od full"])))
+def test_happy_jump_payment_auto_creates_with_new_and_old_message(n, msg):
     price = [p for _, p in A.premium_options(A.POLICIES["fulljump"])][0]
-    pid = 7912000 + abs(hash(msg)) % 900
+    pid = 7912000 + n   # fixed ids: hash() is randomised per process and could collide
     now = int(time.time())
     ts = now - A.EVENT_SLACK - 30
     conn = A.db()
