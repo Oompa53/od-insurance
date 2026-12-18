@@ -569,7 +569,7 @@
 
     // ---------------------------------------------------------------- t337u: daily jobs (reserve warning, automatic backup, daily summary)
     let dailyState = null;
-    function odTct(ts) { return ts ? new Date(ts * 1000).toISOString().slice(0, 16).replace("T", " ") + " TCT" : "never"; }
+    function odTct(ts) { return fmtCentral(ts, "never"); }   // t391u: Owner Dashboard settings/backup/summary times in US Central
     function odNum(n) { return n === null || n === undefined ? "?" : Number(n).toLocaleString("en-US"); }
     function dailyResult(text, kind) {
       const el = document.getElementById("od-daily-result");
@@ -1205,6 +1205,20 @@
       return String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     }
     function fmtTime(ts) { return ts ? new Date(ts * 1000).toISOString().slice(0, 16).replace("T", " ") + " TCT" : "—"; }
+    // t391u: Owner Dashboard times in US Central Time (America/Chicago, CST/CDT automatically). Display only;
+    // stored Unix timestamps and customer-facing TCT times are unchanged.
+    const OWNER_TIME_COLS = new Set(["created_at", "paid_at", "end_time", "od_time", "event_time", "resolved_at", "refunded_at", "expires_at", "detected_at", "registered_at", "first_paid_at"]);
+    function fmtCentral(ts, fallback) {
+      if (!ts) return fallback === undefined ? "—" : fallback;
+      try {
+        const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", year: "numeric", month: "2-digit",
+          day: "2-digit", hour: "numeric", minute: "2-digit", hour12: true, timeZoneName: "short" }).formatToParts(new Date(ts * 1000));
+        const g = t => (parts.find(p => p.type === t) || {}).value || "";
+        return g("month") + "/" + g("day") + "/" + g("year").slice(-2) + ", " + g("hour") + ":" + g("minute") + " " + g("dayPeriod").toUpperCase() + " " + g("timeZoneName");
+      } catch (e) {
+        return fmtTime(ts);
+      }
+    }
     function playerLink(id, name) {
       if (!id) return esc(name || "?");
       return `<a href="https://www.torn.com/profiles.php?XID=${encodeURIComponent(id)}" target="_blank" class="od-link">${esc(name || "?")} [${esc(id)}]</a>`;
@@ -1448,7 +1462,7 @@
         document.getElementById("report-totals").textContent = Object.keys(tot).length
           ? "Totals: " + Object.entries(tot).map(([k,v]) => k + " " + (v === null || v === undefined ? "—" : v)).join(" · ") : "";
         const cols = data.columns || [];
-        const rows = (data.rows || []).map(r => `<tr>${cols.map(c => `<td>${esc(c === "policy_type" ? policyDisplayName(r[c]) : r[c])}</td>`).join("")}</tr>`);
+        const rows = (data.rows || []).map(r => `<tr>${cols.map(c => `<td>${esc(c === "policy_type" ? policyDisplayName(r[c]) : (OWNER_TIME_COLS.has(c) && typeof r[c] === "number" && r[c] > 0 ? fmtCentral(r[c]) : r[c]))}</td>`).join("")}</tr>`);   // t391u
         document.getElementById("report-table").innerHTML = dashTable(cols, rows, "No rows for this report.");
         reportShownQuery = reportQueryKey();
         reportSelectionChanged();
@@ -1536,7 +1550,7 @@
         if (res.status === 401) { odSessionExpired(); return; }
         if (!res.ok || !d.today) { if (upd) upd.textContent = "Visitor counts could not be loaded."; return; }
         setVisitTile("today", d.today); setVisitTile("week", d.week); setVisitTile("month", d.month);
-        if (upd) upd.textContent = "Updated " + d.updated_tct + " TCT";
+        if (upd) upd.textContent = "Updated " + (d.generated_at ? fmtCentral(d.generated_at) : d.updated_tct + " TCT");   // t391u
       } catch (e) { if (upd) upd.textContent = "Visitor counts could not be loaded."; }
     }
 
@@ -1659,7 +1673,7 @@
     async function loadLiability() { return loadUnderwriting(); }
 
     function renderUnderwriting(d) {
-      uwText("uw-asof", "As of " + new Date((d.generated_at || 0) * 1000).toLocaleString("en-GB", { timeZone: "UTC" }) + " TCT");
+      uwText("uw-asof", "As of " + fmtCentral(d.generated_at));   // t391u
       renderLiability(d.liability);
       if (d.premiums) renderUwPremiums(d.premiums);
       if (d.claims) renderUwClaims(d.claims);
@@ -1838,7 +1852,7 @@
       refreshDiscordAlerts();                     // t300u: confirm from the owner-only notify endpoint
       document.getElementById("dash-status").textContent =
         (s.owner_key_configured ? "" : "No owner key on the server: payments and overdoses are not detected automatically. ") +
-        `Last payment check: ${fmtTime(s.last_payment_check)}. Last overdose check: ${fmtTime(s.last_overdose_check)}.`;
+        `Last payment check: ${fmtCentral(s.last_payment_check)}. Last overdose check: ${fmtCentral(s.last_overdose_check)}.`;
       const setCount = (id, n, hot) => { const el = document.getElementById(id); if (el) { el.textContent = String(n); el.setAttribute("data-hot", hot && n > 0 ? "true" : "false"); } };
       setCount("dash-claims-count", (d.claims || []).length, true);
       setCount("dash-unmatched-count", (d.unmatched || []).length, true);
@@ -1859,7 +1873,7 @@
           <td>${playerLink(c.player_id, c.player_name)}${sendBlock(c)}</td>
           <td><div class="od-strong">${esc(policyDisplayName(c.policy_type))} <span class="od-sub">(ID ${esc(c.policy_id)})</span></div><div class="od-sub">${esc(c.premium)} Xanax${c.has_overdose_x ? (c.odx_source === "declared" ? ", Overdose X (declared)" : ", Overdose X") : ""}</div></td>
           <td>${esc(c.drug || "?")}</td>
-          <td class="od-nowrap">${fmtTime(c.od_time)}</td>
+          <td class="od-nowrap">${fmtCentral(c.od_time)}</td>
           <td class="od-r od-num" title="${esc(c.payout_breakdown ? c.payout_breakdown.formula : "")}"><span class="od-payout">${c.payout ?? "?"}</span><div class="od-sub">${esc(c.payout_breakdown ? c.payout_breakdown.formula : "")}</div><div class="od-sub">${esc(c.odx_summary || "")}</div></td>
           <td>${odBadge(c.status_label, OD_CLAIM_TONE[c.status] || "mute")}</td>
           <td class="od-verify ${c.verify_verdict === "confirmed" ? "od-verify-ok" : "od-verify-warn"}">${esc(c.verification || "—")}</td>
@@ -1873,9 +1887,9 @@
         fw.innerHTML = dashTable(
           ["Forwarded", "From", "Overdose", "Drug", "Result", "Reason"],
           (d.forwards || []).map(r => `<tr>
-          <td class="od-nowrap">${fmtTime(r.event_time)}</td>
+          <td class="od-nowrap">${fmtCentral(r.event_time)}</td>
           <td>${r.sender_id ? playerLink(r.sender_id, r.sender_name) : esc(r.sender_name || "?")}</td>
-          <td class="od-nowrap">${r.od_time ? fmtTime(r.od_time) : "—"}</td>
+          <td class="od-nowrap">${r.od_time ? fmtCentral(r.od_time) : "—"}</td>
           <td>${esc(r.drug || "—")}</td>
           <td>${odBadge(esc(r.outcome), r.outcome === "needs_review" ? "warn" : "mute")}${r.policy_id ? `<div class="od-sub">policy #${esc(r.policy_id)}</div>` : ""}</td>
           <td class="od-note" title="${esc(r.raw_text || "")}">${esc(r.reason || "")}</td>
@@ -1885,14 +1899,14 @@
       document.getElementById("dash-unmatched").innerHTML = dashTable(
         ["Received", "From", { label: "Amount", right: true }, "Message", "Reason", showClosedUnmatched ? "Status" : ""],
         (d.unmatched || []).map(u => u.status && u.status !== "open" ? `<tr class="od-row-closed">
-          <td class="od-nowrap">${fmtTime(u.event_time)}</td>
+          <td class="od-nowrap">${fmtCentral(u.event_time)}</td>
           <td>${playerLink(u.sender_id, u.sender_name)}</td>
           <td class="od-r od-num od-strong od-nowrap">${esc(u.qty ?? "?")}x ${esc(u.item)}</td>
           <td class="od-mono" title="${esc(u.raw_text)}">${esc(u.message || "(none)")}</td>
           <td class="od-note">${esc(u.reason)}</td>
-          <td>${odBadge(u.status.charAt(0).toUpperCase() + u.status.slice(1), { credited: "ok", refunded: "info", ignored: "mute" }[u.status] || "mute")}<div class="od-sub">${u.resolved_at ? "Closed " + esc(fmtTime(u.resolved_at)) : ""}${u.resolved_via ? " · " + esc(u.resolved_via) : ""}</div>${u.note ? `<div class="od-sub">${esc(u.note)}</div>` : ""}</td>
+          <td>${odBadge(u.status.charAt(0).toUpperCase() + u.status.slice(1), { credited: "ok", refunded: "info", ignored: "mute" }[u.status] || "mute")}<div class="od-sub">${u.resolved_at ? "Closed " + esc(fmtCentral(u.resolved_at)) : ""}${u.resolved_via ? " · " + esc(u.resolved_via) : ""}</div>${u.note ? `<div class="od-sub">${esc(u.note)}</div>` : ""}</td>
         </tr>` : `<tr${u.id > (s.unmatched_seen_id || 0) ? ' class="od-row-new"' : ""}>
-          <td class="od-nowrap">${fmtTime(u.event_time)}</td>
+          <td class="od-nowrap">${fmtCentral(u.event_time)}</td>
           <td>${playerLink(u.sender_id, u.sender_name)}</td>
           <td class="od-r od-num od-strong od-nowrap">${esc(u.qty ?? "?")}x ${esc(u.item)}</td>
           <td class="od-mono" title="${esc(u.raw_text)}">${esc(u.message || "(none)")}</td>
@@ -1906,7 +1920,7 @@
           <td>${polCell(policyDisplayName(r.policy_type), r.policy_id)}</td>
           <td>${playerLink(r.player_id, r.player_name)}</td>
           <td class="od-r od-num od-strong">${esc(r.premium)}</td>
-          <td class="od-nowrap">${fmtTime(r.paid_at)}</td>
+          <td class="od-nowrap">${fmtCentral(r.paid_at)}</td>
           <td class="od-note">${esc(r.reason || "")}</td>
           <td><div class="od-actions">${actBtn("Mark refunded", ["refundAction", r.policy_id], "bg-green-700 hover:bg-green-600")}</div></td>
         </tr>`), "Nothing waiting. Rejected paid policies that need a refund appear here.");
@@ -1918,13 +1932,13 @@
           <td>${playerLink(p.player_id, p.player_name)}</td>
           <td class="od-r od-num od-strong">${esc(p.premium)}</td>
           <td class="od-mono">${esc(p.message)}</td>
-          <td class="od-nowrap">${fmtTime(p.expires_at)}</td>
+          <td class="od-nowrap">${fmtCentral(p.expires_at)}</td>
         </tr>`), "No pending payments.");
 
       document.getElementById("dash-overdoses").innerHTML = dashTable(
         ["Detected", "Player", { label: "OD #", right: true }, "Drug", "Outcome", "Claim", "Note"],
         (d.overdoses || []).map(o => `<tr>
-          <td class="od-nowrap">${fmtTime(o.detected_at)}</td>
+          <td class="od-nowrap">${fmtCentral(o.detected_at)}</td>
           <td>${playerLink(o.player_id, o.player_name)}</td>
           <td class="od-r od-num">${esc(o.od_count)}</td>
           <td>${esc(o.drug || "?")}</td>
@@ -1942,8 +1956,8 @@
           <td class="od-strong">${esc(policyDisplayName(p.policy_type))}</td>
           <td class="od-r od-num">${esc(p.premium)}</td>
           <td>${odBadge(p.status_label || p.status, OD_POLICY_TONE[p.status] || "mute")}${p.end_reason_label ? `<div class="od-sub">${esc(p.end_reason_label)}</div>` : ""}</td>
-          <td class="od-nowrap">${fmtTime(p.created_at)}</td>
-          <td class="od-nowrap">${fmtTime(p.paid_at)}</td>
+          <td class="od-nowrap">${fmtCentral(p.created_at)}</td>
+          <td class="od-nowrap">${fmtCentral(p.paid_at)}</td>
           <td class="od-num od-nowrap">${esc(p.claims_used)} / ${esc(p.max_claims)}</td>
           <td class="od-nowrap">${p.dose_cap ? `${p.doses_used == null ? "—" : esc(p.doses_used)} / ${esc(p.dose_cap)} used (${p.doses_remaining == null ? "—" : esc(p.doses_remaining)} left)` : "—"}</td>
           <td>${p.has_overdose_x ? odBadge(p.odx_source === "declared" ? "Declared" : "Detected", p.odx_source === "declared" ? "warn" : "info") : `<span class="od-sub">No</span>`}</td>
@@ -2177,7 +2191,7 @@
             "<td>" + playerLink(r.player_id, r.player_name) + "</td>" +
             "<td>ID " + esc(r.policy_id) + "</td>" +
             "<td class=\"od-r od-num od-strong\">" + esc(r.amount_xanax) + "</td>" +
-            "<td class=\"od-nowrap\">" + fmtTime(r.created_at) + "</td>" +
+            "<td class=\"od-nowrap\">" + fmtCentral(r.created_at) + "</td>" +
             "<td>" + (r.has_claim ? esc((r.claim_statuses || []).map(claimLabel).join(", ")) : "No claim") + "</td>" +
             "<td>" + esc(r.status) + (r.note ? "<div class=\"od-sub\">" + esc(r.note) + "</div>" : "") + "</td>" +
             "<td><div class=\"od-actions\">" + (r.status === "eligible" ? actBtn("Mark Paid", ["hjRefundAction", r.id, "pay"], "bg-green-700 hover:bg-green-600") + actBtn("Void", ["hjRefundAction", r.id, "void"], "bg-slate-600 hover:bg-slate-500") : "") + "</div></td>" +
@@ -2437,8 +2451,8 @@
       const pe = document.getElementById("ref-pilot-end");
       if (pe && st.pilot_end && document.activeElement !== pe) pe.value = new Date((st.pilot_end - 1) * 1000).toISOString().slice(0, 10);
       document.getElementById("ref-admin-status").textContent =
-        `Pilot ${fmtTime(st.pilot_start)} → ${fmtTime(st.pilot_end)}${st.pilot_over ? " (ended: new enrollment closed)" : ""}. ` +
-        `Enrollment ${st.enrollment_open ? "open" : "closed"}. Last weekly payout run: ${fmtTime(st.last_payout_run)}. Earned commissions are always honored.`;
+        `Pilot ${fmtCentral(st.pilot_start)} → ${fmtCentral(st.pilot_end)}${st.pilot_over ? " (ended: new enrollment closed)" : ""}. ` +
+        `Enrollment ${st.enrollment_open ? "open" : "closed"}. Last weekly payout run: ${fmtCentral(st.last_payout_run)}. Earned commissions are always honored.`;
       const pct = v => v == null ? "—" : v + "%";
       const tile = (label, value, sub, icon, tone) => `<div class="od-tile od-tone-${tone}"><p class="od-tile-label"><svg class="od-ico" aria-hidden="true"><use href="#od-i-${icon}"/></svg>${label}</p><p class="od-tile-num">${esc(value)}</p><p class="od-tile-sub">${esc(sub || "")}&nbsp;</p></div>`;
       document.getElementById("ref-admin-tiles").innerHTML = [
@@ -2462,8 +2476,8 @@
           <td>${r.kind === "welcome" ? "Welcome reward" : "Commission"}</td>
           <td class="od-r od-num od-strong">${esc(r.amount_xanax)}</td>
           <td>${odBadge(REF_STATUS_LABELS[r.status] || r.status, OD_REWARD_TONE[r.status] || "mute")}</td>
-          <td class="od-nowrap">${fmtTime(r.created_at)}</td>
-          <td class="od-nowrap">${fmtTime(r.paid_at)}</td>
+          <td class="od-nowrap">${fmtCentral(r.created_at)}</td>
+          <td class="od-nowrap">${fmtCentral(r.paid_at)}</td>
           <td><div class="od-actions">${r.status === "queued" ? actBtn("Mark paid", ["refRewardAction", Number(r.id), "paid", r.txn_id, Number(r.amount_xanax)], "bg-green-700 hover:bg-green-600") + actBtn("Void", ["refRewardAction", Number(r.id), "void", r.txn_id, Number(r.amount_xanax)], "bg-red-800 hover:bg-red-700") : ""}</div></td>
         </tr>`), "No referral payouts yet.");
       document.getElementById("dash-referrals").innerHTML = dashTable(
@@ -2471,9 +2485,9 @@
         rows.map(r => `<tr>
           <td>${playerLink(r.referring_id, r.referring_name)}</td>
           <td>${playerLink(r.referred_id, r.referred_name)}<div class="od-sub">${odBadge(r.status, r.status === "active" ? "ok" : (r.status === "expired" ? "mute" : "info"))}</div></td>
-          <td class="od-nowrap">${fmtTime(r.registered_at)}</td>
-          <td class="od-nowrap">${fmtTime(r.first_paid_at)}</td>
-          <td class="od-nowrap">${fmtTime(r.expires_at)}</td>
+          <td class="od-nowrap">${fmtCentral(r.registered_at)}</td>
+          <td class="od-nowrap">${fmtCentral(r.first_paid_at)}</td>
+          <td class="od-nowrap">${fmtCentral(r.expires_at)}</td>
           <td class="od-r od-num">${esc(r.qualifying_premium)}<div class="od-sub">of ${esc(r.premium_total)} sold</div></td>
           <td>${odBadge(REF_STATUS_LABELS[r.welcome_status] || String(r.welcome_status).replace(/_/g, " "), OD_WELCOME_TONE[r.welcome_status] || "mute")}</td>
           <td class="od-r od-num od-strong">${esc(r.commission)}</td>
@@ -2841,7 +2855,7 @@
         const btn = (id, action, label, cls) => `<button type="button" class="od-btn ${cls} od-btn-xs" data-click="testimonialAction" data-args='[${Number(id)}, "${action}"]'>${label}</button>`;
         const rows = items.map(t => `<tr>
             <td>#${Number(t.id)}</td><td>${t.verified === false ? `${esc(t.player_name || "(no name)")} <span class="od-count">Unverified</span>` : `${esc(t.player_name || "?")} [${Number(t.player_id)}]`}</td><td>${t.verified === false ? (t.player_name ? "Name shown" : "Customer") : (t.show_name ? "Name shown" : "Verified customer")}</td>
-            <td>${esc(t.text)}</td><td>${esc(t.status)}</td><td>${fmtTime(t.created_at)}</td>
+            <td>${esc(t.text)}</td><td>${esc(t.status)}</td><td>${fmtCentral(t.created_at)}</td>
             <td class="whitespace-nowrap">${t.status !== "approved" ? btn(t.id, "approve", "Approve", "od-btn-ok") : ""} ${t.status !== "rejected" ? btn(t.id, "reject", "Reject", "od-btn-muted") : ""} ${btn(t.id, "delete", "Delete", "od-btn-danger")}</td>
           </tr>`).join("");
         list.innerHTML = `<table class="od-table"><thead><tr><th>ID</th><th>Player</th><th>On the site</th><th>Testimonial</th><th>Status</th><th>Sent</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table>`;
