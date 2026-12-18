@@ -148,8 +148,8 @@ def test_share_your_experience_is_right_under_select_your_policy():
     share = HTML.index(share_tag)
     buy = HTML.index('<div id="buy-a-policy">')
     buy_end = HTML.index("\n  </div>", HTML.index('<div class="mb-10" id="policy-cards">'))
-    compare = HTML.index('<section id="compare-policies"')
-    assert buy < buy_end < share < compare
+    status = HTML.index('<section id="customer-status"')   # t401u: Compare Policies removed; Customer status now follows
+    assert buy < buy_end < share < status
     # nothing but comments/whitespace between the end of Select Your Policy and the section
     import re
     between = HTML[buy_end + len("\n  </div>"):share]

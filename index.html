@@ -81,22 +81,6 @@
     </details>
   </section>
 
-  <!-- t340u: policy comparison (display only; numbers come from the card catalog in static/app.js) -->
-  <section id="compare-policies" class="collapsible-card card rounded-xl p-6 mb-8">
-    <div class="collapse-head" id="compare-policies-title">
-      <h2 class="text-2xl font-bold text-orange-400 mb-4">Compare Policies</h2>
-      <button type="button" id="toggle-compare-policies" class="collapse-toggle" data-click="toggleCollapsible" data-args='["compare-policies"]' aria-expanded="false" aria-controls="compare-policies-body" aria-labelledby="compare-policies-title">
-        <svg class="store-section-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
-      </button>
-    </div>
-    <div id="compare-policies-body" class="collapse-body" hidden>
-      <p class="text-sm text-slate-300 mb-3">Pick 2 or 3 policies and a coverage level to see them side by side.</p>
-      <div id="compare-pickers" class="grid gap-3 md:grid-cols-3 mb-4"></div>
-      <div id="compare-table" class="overflow-x-auto"></div>
-      <p class="text-xs text-slate-400 mt-3">For comparison only. Payouts are per claim, before any loyalty bonus. The price is confirmed when you buy.</p>
-    </div>
-  </section>
-
   <section id="customer-status" class="card rounded-xl p-6 mb-8">
     <!-- t156u: account status indicator, shown only after a successful API key validation (replaces the validation success alert) -->
     <div id="account-status" class="hidden mb-4 pb-4 border-b border-slate-700 text-center" aria-live="polite">

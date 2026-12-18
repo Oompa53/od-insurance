@@ -2697,79 +2697,6 @@
     })();
 
 
-    // ---- t340u: policy comparison (display only) -------------------------------------------------------------------
-    // Every number comes from the card catalog above (policies, costOf, getDurationHours): nothing is copied here, so the
-    // comparison can never drift from the cards or from what sendPremium() sends. The server's prices are unchanged.
-    var COMPARE_SLOTS = 3;
-    var compareChoice = Array.from({ length: COMPARE_SLOTS }, () => ({ id: "", mult: 1, prev: "" }));
-    function comparePayout(p, m, odx) {
-      if (p.tiers) {
-        const a = p.tiers.map(t => t[odx ? 1 : 0] * m);
-        return { text: `${a[0]}-${a[a.length - 1]} Xanax (by Xanax dose)`, min: a[0], max: a[a.length - 1] };
-      }
-      if (p.isFullJump) {
-        const x = (odx ? p.odxPayout : p.standardPayout) * m, e = (odx ? p.ecstasyOdxPayout : p.ecstasyPayout) * m;
-        return { text: `Xanax ${x} / Ecstasy ${e}`, min: Math.min(x, e), max: Math.max(x, e) };
-      }
-      const v = (odx ? p.odxPayout : p.standardPayout) * m;
-      return { text: `${v} Xanax`, min: v, max: v };
-    }
-    function compareSelectClass() { return "w-full bg-slate-800 border border-slate-600 rounded p-2 text-sm text-slate-100"; }
-    function renderComparePickers() {
-      const box = document.getElementById("compare-pickers");
-      if (!box || typeof policies === "undefined") return;
-      box.innerHTML = compareChoice.map((c, i) => {
-        const p = policies.find(x => x.id === c.id);
-        const opts = `<option value="">Choose a policy</option>` + policies.map(x => `<option value="${esc(x.id)}" ${x.id === c.id ? "selected" : ""}>${esc(x.name)}</option>`).join("");
-        const mults = p ? p.multipliers.map(m => `<option value="${m}" ${m === c.mult ? "selected" : ""}>${esc(coverageLabel(m))} (${costOf(p, m)} Xanax)</option>`).join("") : `<option value="">-</option>`;
-        return `
-          <div class="bg-slate-800/50 rounded p-3">
-            <label class="block text-xs text-slate-400 mb-1" for="compare-policy-${i}">Policy ${i + 1}</label>
-            <select id="compare-policy-${i}" class="${compareSelectClass()}" data-change="compareChanged">${opts}</select>
-            <label class="block text-xs text-slate-400 mt-2 mb-1" for="compare-mult-${i}">Coverage</label>
-            <select id="compare-mult-${i}" class="${compareSelectClass()}" data-change="compareChanged" ${p ? "" : "disabled"}>${mults}</select>
-          </div>`;
-      }).join("");
-      renderCompareTable();
-    }
-    function compareChanged() {
-      compareChoice.forEach((c, i) => {
-        const ps = document.getElementById("compare-policy-" + i), ms = document.getElementById("compare-mult-" + i);
-        const id = ps ? ps.value : "";
-        const p = policies.find(x => x.id === id);
-        const m = ms ? Number(ms.value) : NaN;
-        c.id = p ? p.id : "";
-        c.mult = p ? (id === c.prev && p.multipliers.includes(m) ? m : lowestTier(p)) : 1;
-        c.prev = c.id;
-      });
-      renderComparePickers();
-    }
-    function compareColumns() {
-      return compareChoice.map(c => ({ p: policies.find(x => x.id === c.id), m: c.mult })).filter(x => x.p && x.p.multipliers.includes(x.m));
-    }
-    function renderCompareTable() {
-      const box = document.getElementById("compare-table");
-      if (!box) return;
-      const cols = compareColumns();
-      if (cols.length < 2) { box.innerHTML = `<p class="text-sm text-slate-400">Pick at least 2 policies to compare.</p>`; return; }
-      const facts = cols.map(({ p, m }) => {
-        const cost = costOf(p, m), std = comparePayout(p, m, false), odx = comparePayout(p, m, true);
-        const dose = p.maxDoses || p.doseCap;
-        const days = getDurationHours(p) / 24;
-        const toCover = Math.ceil(cost / std.min);
-        return [
-          `${cost} Xanax`, coverageLabel(m), p.duration, String(p.maxClaims), dose ? `${dose} doses` : "-",
-          std.text, odx.text, `${(cost / days).toFixed(2)} Xanax`, `${std.max * p.maxClaims} Xanax`,
-          `${toCover} claim${toCover === 1 ? "" : "s"}${toCover > p.maxClaims ? " (more than the claims allowed)" : ""}`
-        ];
-      });
-      const labels = ["Premium", "Coverage", "Duration", "Claims allowed", "Dose limit", "Standard payout per claim",
-        "ODX payout per claim", "Premium per day", "Most it can pay out (Standard)", "Claims needed to cover the premium (Standard)"];
-      const head = cols.map(({ p }) => `<th class="pb-2 pr-3 text-left text-white">${esc(p.name)}</th>`).join("");
-      const body = labels.map((l, r) => `<tr class="border-b border-slate-700"><th class="py-2 pr-3 text-left font-normal text-slate-400">${l}</th>${facts.map(f => `<td class="py-2 pr-3">${esc(f[r])}</td>`).join("")}</tr>`).join("");
-      box.innerHTML = `<table class="w-full text-sm text-slate-200" data-compare-cols="${cols.length}"><thead><tr class="border-b border-slate-600"><th class="pb-2 pr-3"></th>${head}</tr></thead><tbody>${body}</tbody></table>`;
-    }
-
     // ---- t340u: customer testimonials ----------------------------------------------------------------------------
     // Public list: approved testimonials only. Text and name are HTML-escaped by the server (/api/testimonials), so
     // they are inserted as-is. The section stays hidden when there are none.
@@ -2881,7 +2808,6 @@
       loadTestimonialsAdmin();
       loadTestimonials();
     }
-    renderComparePickers();   // t340u: after the declarations above (the catalog and COVERAGE_LABELS load earlier)
     loadTestimonials();
 
     // ---- Owner sign-in modal (simple page) -------------------------------------------------------------------------
