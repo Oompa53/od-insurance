@@ -517,8 +517,8 @@ def test_happy_jump_wrong_message_or_amount_still_not_matched():
     conn.close()
 
 
-@pytest.mark.parametrize("msg,ok", [("OD Happy Jump", True), ("OD FULL", True), ("OD HAPPY JUMP", False),
-                                    ("od full", False), ("OD XANAX1", False), ("OD HAPPY", False)])
+@pytest.mark.parametrize("msg,ok", [("OD Happy Jump", True), ("OD FULL", True), ("OD HAPPY JUMP", True),   # t392u: any letter case
+                                    ("od full", True), ("oD hApPy JuMp", True), ("OD XANAX1", False), ("OD HAPPY", False)])
 def test_happy_jump_register_accepts_new_and_old_message(client, msg, ok):
     pid = 7913300 + abs(hash(msg + str(ok))) % 90
     price = [p for _, p in A.premium_options(A.POLICIES["fulljump"])][0]

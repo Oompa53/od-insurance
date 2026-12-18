@@ -4390,7 +4390,7 @@ def credit_options(conn, item_id, now):
                                 "premium": r["premium"],
                                 "status": status_of(r, now), "message": r["message"], "created_at": r["created_at"],
                                 "warnings": _credit_warnings(u, r), "blocked": problem})
-    ptype = MESSAGE_TO_TYPE.get(u["message"] or "")
+    ptype = MESSAGE_TO_TYPE.get(normalize_message(u["message"]))   # t392u: case-insensitive
     out["assign_types"] = []
     if u["sender_id"]:
         # Owner-chosen policy type (e.g. Xanax received with no message): every sellable type whose price list has this
@@ -6673,9 +6673,9 @@ def register():
     if cfg is None or cfg.get("retired"):
         return err(f"{'This policy is no longer sold' if cfg else 'Unknown policy type'}. "
                    f"Valid: {', '.join(SELLABLE_TYPES)}.")
-    _sent_msg = str(data.get("message", "")).strip()
-    _ok_msgs = {cfg["message"]} | {a for a, t in MESSAGE_ALIASES.items() if t == policy_type}
-    if _sent_msg not in _ok_msgs:   # exact message, as before; Happy Jump also accepts its old message "OD FULL"
+    _sent_msg = str(data.get("message", ""))
+    # t392u: any combination of upper/lower case is accepted (and the old alias "OD FULL" for Happy Jump).
+    if not message_matches_policy(_sent_msg, policy_type):
         return err(f"Wrong message. Required message: {cfg['message']}")
     premium = to_int(data.get("premium"))
     allowed = [p for _, p in premium_options(cfg)]
