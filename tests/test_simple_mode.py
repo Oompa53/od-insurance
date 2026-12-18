@@ -341,7 +341,8 @@ def test_markup_simple_page():
                 "#referrals", "#claimbot-api-box", "#claim-policy", "#odx-declare", 'a[href="#referrals"]'):
         assert sel in CSS, sel
     assert "html:not(.od-simple) .od-simple-only" in CSS and ".od-hp" in CSS
-    seg = HTML[HTML.index('id="share-testimonial"'):HTML.index('id="contact"')]
+    _st = HTML.index('id="share-testimonial"')
+    seg = HTML[_st:HTML.index('</section>', _st)]   # t393u: the section itself (it now sits at the top of the page)
     assert 'data-submit="submitTestimonialOpen"' in seg and "Name (optional)" in seg and 'maxlength="40"' in seg
     assert 'class="od-hp"' in seg and 'name="website"' in seg
     assert "api" not in seg.lower().replace("aria", "") and "player id" not in seg.lower()

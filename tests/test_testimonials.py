@@ -140,3 +140,24 @@ def test_page_markup():
     seg = JS[JS.index("async function loadTestimonials("):JS.index("function updateTestimonialForm(")]
     assert "/api/testimonials" in seg and 'sec.classList.add("hidden")' in seg
     assert "testimonial" not in HTML.lower().split('id="testimonials-list"')[1].split("</section>")[0].replace("testimonials-list", "")  # no placeholder content
+
+def test_share_your_experience_is_right_under_select_your_policy():
+    """t394u: the simple-mode 'Share your experience' section sits right under Select Your Policy."""
+    share_tag = '<section id="share-testimonial"'
+    assert HTML.count(share_tag) == 1
+    share = HTML.index(share_tag)
+    buy = HTML.index('<div id="buy-a-policy">')
+    buy_end = HTML.index("\n  </div>", HTML.index('<div class="mb-10" id="policy-cards">'))
+    compare = HTML.index('<section id="compare-policies"')
+    assert buy < buy_end < share < compare
+    # nothing but comments/whitespace between the end of Select Your Policy and the section
+    import re
+    between = HTML[buy_end + len("\n  </div>"):share]
+    assert re.sub(r"<!--.*?-->", "", between, flags=re.S).strip() == "", between
+    for later in ('<section id="customer-status"', '<section id="how-it-works"', '<section id="claim-bot"',
+                  '<section id="owner-dashboard"', '<section id="testimonials"', '<section id="contact"'):
+        assert share < HTML.index(later), later
+    seg = HTML[share:HTML.index("</section>", share)]
+    assert '<summary class="cursor-pointer text-lg font-bold text-sky-400">Share your experience</summary>' in seg
+    assert 'class="od-simple-only card rounded-xl p-6 mb-8"' in seg
+    assert 'data-submit="submitTestimonialOpen"' in seg
