@@ -158,6 +158,11 @@ def test_share_your_experience_is_right_under_select_your_policy():
                   '<section id="owner-dashboard"', '<section id="testimonials"', '<section id="contact"'):
         assert share < HTML.index(later), later
     seg = HTML[share:HTML.index("</section>", share)]
-    assert '<summary class="cursor-pointer text-lg font-bold text-sky-400">Share your experience</summary>' in seg
+    assert '<summary class="od-feedback-title">Your feedback matters — tell us how we did!</summary>' in seg   # t399u
+    assert "Share your experience</summary>" not in seg
+    assert '<button type="submit" id="testimonial-open-submit" class="od-btn od-btn-feedback mt-3">Send testimonial</button>' in seg
+    css = (ROOT / "static" / "od-body.css").read_text(encoding="utf-8")
+    for rule in ("#share-testimonial .od-feedback-title", "#share-testimonial .od-btn-feedback", "#share-testimonial .od-btn-feedback:hover"):
+        assert rule in css, rule
     assert 'class="od-simple-only card rounded-xl p-6 mb-8"' in seg
     assert 'data-submit="submitTestimonialOpen"' in seg

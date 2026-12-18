@@ -67,7 +67,7 @@
   <!-- t347u/t348u/t394u: open testimonial form (simple mode), right under Select Your Policy. No key or player ID; every testimonial waits for the owner's review. -->
   <section id="share-testimonial" class="od-simple-only card rounded-xl p-6 mb-8">
     <details id="share-testimonial-details">
-      <summary class="cursor-pointer text-lg font-bold text-sky-400">Share your experience</summary>
+      <summary class="od-feedback-title">Your feedback matters — tell us how we did!</summary>
       <form id="testimonial-open-form" data-submit="submitTestimonialOpen" data-prevent class="mt-3">
         <label for="testimonial-open-text" class="block text-sm font-semibold text-slate-200 mb-1">Your testimonial</label>
         <textarea id="testimonial-open-text" rows="3" maxlength="300" class="w-full bg-slate-800 border border-slate-600 rounded p-3 text-sm text-slate-100" placeholder="A few words about OD Insurance (10-300 characters, no links)"></textarea>
@@ -75,7 +75,7 @@
         <input id="testimonial-open-name" type="text" maxlength="40" autocomplete="off" class="w-full bg-slate-800 border border-slate-600 rounded p-2 text-sm text-slate-100" placeholder="Leave blank to be shown as &quot;Customer&quot;">
         <div class="od-hp" aria-hidden="true"><label for="testimonial-open-website">Website</label><input id="testimonial-open-website" name="website" type="text" tabindex="-1" autocomplete="off"></div>
         <p class="text-xs text-slate-400 mt-1">Every testimonial is reviewed by OompaX before it appears on this page.</p>
-        <button type="submit" id="testimonial-open-submit" class="od-btn od-btn-primary od-btn-xs mt-2">Send testimonial</button>
+        <button type="submit" id="testimonial-open-submit" class="od-btn od-btn-feedback mt-3">Send testimonial</button>
         <p id="testimonial-open-result" class="text-sm mt-2" aria-live="polite"></p>
       </form>
     </details>
