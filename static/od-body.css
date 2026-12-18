@@ -141,3 +141,7 @@ html.od-simple #optional-odx > div > p:not(#odx-simple-note) { display: none !im
   box-shadow: 0 0 0 2px rgba(253, 230, 138, 0.6), 0 6px 24px rgba(251, 191, 36, 0.6); }
 #share-testimonial .od-btn-feedback:focus-visible { outline: 3px solid #fde68a; outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { #share-testimonial .od-btn-feedback { transition: none; } #share-testimonial .od-btn-feedback:hover { transform: none; } }
+
+/* t400u: owner session expired: dashboard data stays visible but clearly dimmed/greyed until the owner signs in again */
+#owner-dashboard.od-dash-stale > *:not(.od-head):not(#dash-message),
+#owner-controls.od-dash-stale { opacity: 0.3; filter: grayscale(1); }

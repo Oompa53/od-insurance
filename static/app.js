@@ -1488,6 +1488,7 @@
         adminToken = data.token;
         document.getElementById("owner-dashboard").classList.remove("hidden");
         const dm = document.getElementById("dash-message"); if (dm && dm.textContent === OD_SESSION_EXPIRED) dm.textContent = "";   // t343u
+        odMarkDashboardStale(false);   // t400u
         loadDashboard();
         startVisitorTiles();   // t343u: Overview visitor counter, refreshed every 60 s while the dashboard is open
         if (dashTab === "reports") loadReportList();
@@ -1510,6 +1511,7 @@
       const res = await fetch(`${API_BASE}${path}`, {
         method: body ? "POST" : "GET",
         headers: Object.assign({ "Authorization": `Bearer ${adminToken}` }, body ? { "Content-Type": "application/json" } : {}),
+        cache: "no-store",   // t400u
         body: body ? JSON.stringify(body) : undefined
       });
       const data = await res.json();
@@ -1524,6 +1526,13 @@
       const d = document.getElementById("report-desc"); if (d && !reportCatalog.length) d.textContent = OD_SESSION_EXPIRED;
       const u = document.getElementById("od-visit-updated"); if (u) u.textContent = OD_SESSION_EXPIRED;
       stopVisitorTiles();
+      odMarkDashboardStale(true);   // t400u: dim the stale tables/stats so old rows are not mistaken for live data
+    }
+    function odMarkDashboardStale(stale) {   // t400u
+      const dash = document.getElementById("owner-dashboard");
+      if (dash) dash.classList.toggle("od-dash-stale", !!stale);
+      const oc = document.getElementById("owner-controls");
+      if (oc) oc.classList.toggle("od-dash-stale", !!stale);
     }
     var visitorTilesTimer = null;
     function stopVisitorTiles() { if (visitorTilesTimer) { clearInterval(visitorTilesTimer); visitorTilesTimer = null; } }
@@ -2914,6 +2923,7 @@
         const oc = document.getElementById("owner-controls"); if (oc) oc.classList.remove("hidden");
         document.getElementById("owner-dashboard").classList.remove("hidden");
         const dm = document.getElementById("dash-message"); if (dm && dm.textContent === OD_SESSION_EXPIRED) dm.textContent = "";
+        odMarkDashboardStale(false);   // t400u
         loadDashboard();
         if (typeof startVisitorTiles === "function") startVisitorTiles();
       } catch (err) {

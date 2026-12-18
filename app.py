@@ -5345,6 +5345,8 @@ def cors(resp):
     resp.headers["Cross-Origin-Opener-Policy"] = "same-origin"
     if request.is_secure:   # HTTPS only (Railway's proxy says so in X-Forwarded-Proto; see TRUSTED_PROXIES)
         resp.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    if request.path.startswith("/api/") and resp.headers.get("Cache-Control") != "no-store":
+        resp.headers["Cache-Control"] = "no-store"   # t400u: owner/customer API data is never cached
     return resp
 
 
