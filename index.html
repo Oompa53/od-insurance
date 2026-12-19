@@ -492,6 +492,17 @@
         </form>
       </div>
     </div>
+    <div id="od-sec-policies" class="ods-c63744bf od-card">
+      <div class="od-card-head">
+        <svg class="od-ico" aria-hidden="true"><use href="#od-i-users"/></svg><h3>Policies</h3><span id="dash-policies-count" class="od-count" title="rows shown"></span>
+        <div class="od-card-tools"><button type="button" data-click="downloadExport" data-args='["policies"]' class="od-btn od-btn-ghost od-btn-xs"><svg class="od-ico" aria-hidden="true"><use href="#od-i-download"/></svg>Export CSV</button></div>
+      </div>
+      <div class="od-card-body od-flush">
+        <p class="od-help">Every policy, newest first. Use the Filters above to search by player, type, status or date.</p>
+        <div id="dash-policies" class="od-table-wrap"></div>
+        <div id="dash-policies-page" class="od-pager"></div>
+      </div>
+    </div>
     <form id="dash-filters" class="ods-6233687a od-card" data-submit="applyDashFilters" data-args='["$event"]'>
       <div class="od-card-head"><svg class="od-ico" aria-hidden="true"><use href="#od-i-filter"/></svg><h3>Filters</h3><span class="od-card-note">apply to claims, policies and reports</span></div>
       <div class="od-filter-grid">
@@ -615,17 +626,6 @@
         <div class="od-card-body od-flush">
           <p class="od-help">Policies registered but not paid yet. They activate automatically when the right payment arrives, or lapse after the "Pay by" time.</p>
           <div id="dash-pending" class="od-table-wrap"></div>
-        </div>
-      </div>
-      <div id="od-sec-policies" class="ods-c63744bf od-card">
-        <div class="od-card-head">
-          <svg class="od-ico" aria-hidden="true"><use href="#od-i-users"/></svg><h3>Policies</h3><span id="dash-policies-count" class="od-count" title="rows shown"></span>
-          <div class="od-card-tools"><button type="button" data-click="downloadExport" data-args='["policies"]' class="od-btn od-btn-ghost od-btn-xs"><svg class="od-ico" aria-hidden="true"><use href="#od-i-download"/></svg>Export CSV</button></div>
-        </div>
-        <div class="od-card-body od-flush">
-          <p class="od-help">Every policy, newest first. Use the Filters above to search by player, type, status or date.</p>
-          <div id="dash-policies" class="od-table-wrap"></div>
-          <div id="dash-policies-page" class="od-pager"></div>
         </div>
       </div>
       <div id="od-sec-overdoses" class="ods-2b0e3054 od-card">
