@@ -143,7 +143,8 @@
     .od-tile.od-tone-green .od-tile-num { color: #86efac; }
     /* t343u: owner visitor counter at the top of the Overview */
     .od-visit-counter { margin: 0.25rem 0 1rem; }
-    .od-tiles.od-visit-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .od-tiles.od-visit-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }   /* t406u: today, yesterday, week, month */
+    @media (max-width: 640px) { .od-tiles.od-visit-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     @media (max-width: 480px) { .od-tiles.od-visit-tiles .od-tile-num { font-size: 1.5rem; } .od-tiles.od-visit-tiles .od-tile { padding: 0.65rem 0.6rem 0.65rem 0.75rem; } }
     .od-visit-updated { margin-top: 0.4rem; text-align: right; }
     .od-card { --accent: #38bdf8; background: #162033; border: 1px solid #2b3a52; border-top: 3px solid var(--accent); border-radius: 0.8rem; margin-bottom: 1.25rem; overflow: hidden; }

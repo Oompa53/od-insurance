@@ -1578,7 +1578,8 @@
         const d = await res.json().catch(() => ({}));
         if (res.status === 401) { odSessionExpired(); return; }
         if (!res.ok || !d.today) { if (upd) upd.textContent = "Visitor counts could not be loaded."; return; }
-        setVisitTile("today", d.today); setVisitTile("week", d.week); setVisitTile("month", d.month);
+        setVisitTile("today", d.today); if (d.yesterday) setVisitTile("yesterday", d.yesterday);   // t406u
+        setVisitTile("week", d.week); setVisitTile("month", d.month);
         if (upd) upd.textContent = "Updated " + (d.generated_at ? fmtCentral(d.generated_at) : d.updated_tct + " TCT");   // t391u
       } catch (e) { if (upd) upd.textContent = "Visitor counts could not be loaded."; }
     }

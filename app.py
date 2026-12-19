@@ -9602,7 +9602,7 @@ def _visitor_exclusion_state(conn):
 
 def visitor_period_summary(conn, now=None):
     """t343u: owner Overview tiles. Page views and daily unique visitors for today, this week (from Monday 00:00 TCT)
-    and this month (from the 1st 00:00 TCT). Owner-excluded and bot visits were never counted."""
+    and this month (from the 1st 00:00 TCT), plus yesterday (t406u). Owner-excluded and bot visits were never counted."""
     now = int(now or time.time())
     d = datetime.datetime.fromtimestamp(now, datetime.timezone.utc).date()
     starts = {"today": d, "week": d - datetime.timedelta(days=d.weekday()), "month": d.replace(day=1)}
@@ -9611,6 +9611,10 @@ def visitor_period_summary(conn, now=None):
         r = conn.execute("SELECT COALESCE(SUM(views), 0) v, COALESCE(SUM(uniques), 0) u FROM visitor_days WHERE day >= ?",
                          (start.strftime("%Y-%m-%d"),)).fetchone()
         out[key] = {"views": r["v"], "unique": r["u"], "since": start.strftime("%Y-%m-%d")}
+    y = d - datetime.timedelta(days=1)   # t406u: yesterday, same TCT/UTC day boundary and counting as today
+    r = conn.execute("SELECT COALESCE(SUM(views), 0) v, COALESCE(SUM(uniques), 0) u FROM visitor_days WHERE day = ?",
+                     (y.strftime("%Y-%m-%d"),)).fetchone()
+    out["yesterday"] = {"views": r["v"], "unique": r["u"], "since": y.strftime("%Y-%m-%d")}
     out["generated_at"] = now
     out["updated_tct"] = time.strftime("%H:%M", time.gmtime(now))
     return out
