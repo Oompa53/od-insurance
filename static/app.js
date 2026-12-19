@@ -282,7 +282,7 @@
       const paused = !salesOpen;
       const body = paused ? '<p class="text-sm text-amber-200">Sales are paused. Please do not send a payment now.</p>'
         : `<p class="text-sm text-slate-100">Send <strong>${costOf(p, mult)} Xanax</strong> to <a href="https://www.torn.com/profiles.php?XID=4504627" target="_blank" rel="noopener" class="text-sky-400 underline">OompaX [4504627]</a> with the message <strong class="font-mono">${esc(p.message)}</strong>.</p>
-                <p class="text-xs text-slate-300 mt-1">Your policy starts automatically when the payment arrives (usually within 15 minutes). No sign-up needed.</p>`;
+                <p class="text-xs text-slate-300 mt-1">Coverage starts immediately upon receipt of your Xanax. No sign-up needed.</p>`;
       return `
               <div id="pay-howto-${p.id}" class="rounded border ${paused ? "border-amber-700 bg-amber-900/40" : "border-sky-600 bg-sky-900/40"} p-2 text-center">
                 ${body}

@@ -379,7 +379,7 @@ def test_how_it_works_simple_page_two_steps():
     assert '<h3 class="font-semibold text-sky-300">Purchase Insurance Directly Through Torn</h3>' in s1
     body = ('Send <a href="https://www.torn.com/profiles.php?XID=4504627" target="_blank" rel="noopener noreferrer" '
             'class="text-sky-400 underline">OompaX</a> the required Xanax with the payment message for your chosen policy. '
-            "Once your Xanax is received, you're covered!")
+            "Coverage starts immediately upon receipt of your Xanax!")
     assert body in s1
     assert " style=" not in s1 and "onclick" not in s1
     s2 = sec[sec.index('id="how-simple-payout"'):]
