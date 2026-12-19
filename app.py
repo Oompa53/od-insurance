@@ -9602,7 +9602,7 @@ def _visitor_exclusion_state(conn):
 
 def visitor_period_summary(conn, now=None):
     """t343u: owner Overview tiles. Page views and daily unique visitors for today, this week (from Monday 00:00 TCT)
-    and this month (from the 1st 00:00 TCT), plus yesterday (t406u). Owner-excluded and bot visits were never counted."""
+    and this month (from the 1st 00:00 TCT), plus yesterday (t406u), last month and this year (t407u/t408u). Owner-excluded and bot visits were never counted."""
     now = int(now or time.time())
     d = datetime.datetime.fromtimestamp(now, datetime.timezone.utc).date()
     starts = {"today": d, "week": d - datetime.timedelta(days=d.weekday()), "month": d.replace(day=1)}
@@ -9615,6 +9615,17 @@ def visitor_period_summary(conn, now=None):
     r = conn.execute("SELECT COALESCE(SUM(views), 0) v, COALESCE(SUM(uniques), 0) u FROM visitor_days WHERE day = ?",
                      (y.strftime("%Y-%m-%d"),)).fetchone()
     out["yesterday"] = {"views": r["v"], "unique": r["u"], "since": y.strftime("%Y-%m-%d")}
+    month_start = d.replace(day=1)   # t407u: last month = the full previous calendar month (TCT/UTC)
+    lm_end = month_start - datetime.timedelta(days=1)
+    lm_start = lm_end.replace(day=1)
+    r = conn.execute("""SELECT COALESCE(SUM(views), 0) v, COALESCE(SUM(uniques), 0) u FROM visitor_days
+                        WHERE day >= ? AND day <= ?""",
+                     (lm_start.strftime("%Y-%m-%d"), lm_end.strftime("%Y-%m-%d"))).fetchone()
+    out["last_month"] = {"views": r["v"], "unique": r["u"], "since": lm_start.strftime("%Y-%m-%d")}
+    year_start = d.replace(month=1, day=1)   # t408u: this year = Jan 1 through today (TCT/UTC)
+    r = conn.execute("SELECT COALESCE(SUM(views), 0) v, COALESCE(SUM(uniques), 0) u FROM visitor_days WHERE day >= ?",
+                     (year_start.strftime("%Y-%m-%d"),)).fetchone()
+    out["year"] = {"views": r["v"], "unique": r["u"], "since": year_start.strftime("%Y-%m-%d")}
     out["generated_at"] = now
     out["updated_tct"] = time.strftime("%H:%M", time.gmtime(now))
     return out

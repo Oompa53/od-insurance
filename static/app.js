@@ -1580,6 +1580,8 @@
         if (!res.ok || !d.today) { if (upd) upd.textContent = "Visitor counts could not be loaded."; return; }
         setVisitTile("today", d.today); if (d.yesterday) setVisitTile("yesterday", d.yesterday);   // t406u
         setVisitTile("week", d.week); setVisitTile("month", d.month);
+        if (d.last_month) setVisitTile("last-month", d.last_month);   // t407u
+        if (d.year) setVisitTile("year", d.year);   // t408u
         if (upd) upd.textContent = "Updated " + (d.generated_at ? fmtCentral(d.generated_at) : d.updated_tct + " TCT");   // t391u
       } catch (e) { if (upd) upd.textContent = "Visitor counts could not be loaded."; }
     }
