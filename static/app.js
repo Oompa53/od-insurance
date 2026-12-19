@@ -1860,6 +1860,10 @@
 
     function renderDashboard(d) {
       const s = d.summary || {};
+      const pl = s.potential_losses || {};
+      const fmtLoss = v => { const x = Number(v) || 0; return x === 0 ? "0" : String(Math.round(x * 10) / 10); };
+      const pct = v => `${Math.round((Number(v) || 0) * 1000) / 10}%`;
+      const INV_SOURCE = { inventory: "Torn inventory", manual: "Manual reserve", ledger: "Ledger estimate" };
       const okc = document.getElementById("od-owner-key-check");   // t319u: safe owner key diagnostic (never the key)
       if (okc) {
         const t = d.summary && typeof d.summary.ownerKeyCheck === "string" ? d.summary.ownerKeyCheck : "";
@@ -1878,7 +1882,12 @@
         tile("Claims to pay", s.claims_to_pay, "", "claim", "amber"),
         tile("Claims needing review", s.claims_needing_review, "", "alert", "orange"),
         tile("Refunds owed", s.refunds_owed, `${s.refunds_owed_xanax} Xanax`, "undo", "red"),
-        tile("Unmatched payments", s.unmatched_open, `${s.unmatched_open_xanax} Xanax` + (s.unmatched_new ? ` · ${s.unmatched_new} new` : ""), "inbox", "pink")
+        tile("Unmatched payments", s.unmatched_open, `${s.unmatched_open_xanax} Xanax` + (s.unmatched_new ? ` · ${s.unmatched_new} new` : ""), "inbox", "pink"),
+        // t415u/t416u: expected losses over policies in force (base OD chance, no Overdose X perks) and current Xanax inventory.
+        tile("Expected losses", pl.expected_xanax === undefined ? "—" : `${fmtLoss(pl.expected_xanax)} Xanax`,
+             pl.active_policies === undefined ? "" : `${pl.active_policies} active · no-ODX risk (Xanax ${pct(pl.rates && pl.rates.xanax)}, Ecstasy ${pct(pl.rates && pl.rates.ecstasy)})`, "trend", "orange"),
+        tile("Xanax inventory", pl.inventory_xanax === null || pl.inventory_xanax === undefined ? "—" : `${pl.inventory_xanax} Xanax`,
+             pl.inventory_xanax === null || pl.inventory_xanax === undefined ? "not available" : (INV_SOURCE[pl.inventory_source] || pl.inventory_source_label || ""), "dollar", "green")
       ].join("");
       renderDiscordAlerts(discordStateFrom(s));   // t295u/t300u: shared state for Overview and Settings
       refreshDiscordAlerts();                     // t300u: confirm from the owner-only notify endpoint

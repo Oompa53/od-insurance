@@ -3051,6 +3051,107 @@ def list_pending_payments(conn, now):
              "expires_at": r["created_at"] + PENDING_TTL} for r in rows]
 
 
+# t415u/t416u: Owner Dashboard "Expected losses" (At a glance). Torn's base overdose chance per dose WITHOUT Overdose X
+# perks or the faction reduction, as the user specified: 2.5% per Xanax dose, 3.5% per Ecstasy dose. Retired drugs
+# (Vicodin, LSD) fall back to the Xanax rate.
+BASE_OD_RISK_XANAX = 0.025
+BASE_OD_RISK_ECSTASY = 0.035
+BASE_OD_RISK_FALLBACK = BASE_OD_RISK_XANAX
+# Doses a policy covers when it has neither a dose cap nor max_doses (retired types), by coverage length.
+POTENTIAL_LOSS_DEFAULT_DOSES = {"stack48": 4, "weekly": 21}
+
+
+def _od_risk(drug):
+    return {"xanax": BASE_OD_RISK_XANAX, "ecstasy": BASE_OD_RISK_ECSTASY}.get(drug, BASE_OD_RISK_FALLBACK)
+
+
+def _std_payout(conn, r, now, drug, tier=None):
+    """Payout (Xanax) the row would pay for one claim on its own stored terms, valued at the STANDARD (non-ODX) amount:
+    multiplier, payout version / tier ladder, loyalty bonus. Overdose X at purchase is ignored on purpose."""
+    try:
+        return int(calc_payout(conn, r, drug, now, odx=False, tier=tier)[0])
+    except (TypeError, ValueError):
+        # Unreadable stored payout version: value the row with the current terms instead of failing the dashboard.
+        d = dict(r)
+        d["payout_version"] = PAYOUT_VERSION_CURRENT.get(r["policy_type"], 1)
+        return int(calc_payout(conn, d, drug, now, odx=False, tier=tier)[0])
+
+
+def policy_expected_loss(conn, r, now):
+    """Expected Xanax loss of one policy in force, using the base (no-ODX) overdose chances.
+
+    Doses:
+    - xanax1 / ecstasy / vicodin / lsd: one dose -> p * payout.
+    - stackcat: the 4-dose tiered ladder. Doses already taken (doses_used, when tracked) are skipped; the next dose is
+      tier doses_used + 1. Sum over the remaining tiers k of (1 - p)^(j) * p * L_k, j = doses since the next one.
+    - fulljump: 4 Xanax + 1 Ecstasy, 1 claim:
+      (1 - (1 - p_x)^4) * xanax_payout + (1 - p_x)^4 * p_e * ecstasy_payout.
+    - multi-dose policies (weekprot, weekess, monthly, retired weeklies / stack48): N = dose cap (or max_doses).
+      Remaining doses N_rem = doses left under the cap when doses are tracked, otherwise N scaled by the share of the
+      coverage period still to run, (1 - policy_earned_fraction). With 1 claim left, expected loss =
+      (1 - (1 - p)^N_rem) * payout; with more claims left, min(claims_left, N_rem * p) * payout.
+    """
+    ptype = r["policy_type"]
+    cfg = POLICIES.get(ptype, {})
+    claims_left = max(0, int(r["max_claims"] or 0) - int(r["claims_used"] or 0))
+    if claims_left <= 0:
+        return 0.0
+    px, pe = BASE_OD_RISK_XANAX, BASE_OD_RISK_ECSTASY
+    if ptype == "stackcat":
+        ladder = tier_ladder_for(r)
+        cap, used, _left = dose_info(r)
+        start = int(used or 0)
+        total = 0.0
+        for j, k in enumerate(range(start + 1, len(ladder) + 1)):
+            total += ((1 - px) ** j) * px * _std_payout(conn, r, now, "xanax", tier=k)
+        return total
+    if ptype == "fulljump":
+        no_x = (1 - px) ** 4
+        return (1 - no_x) * _std_payout(conn, r, now, "xanax") + no_x * pe * _std_payout(conn, r, now, "ecstasy")
+    drugs = POLICY_DRUGS.get(ptype, {"xanax"})
+    drug = "ecstasy" if drugs == {"ecstasy"} else ("xanax" if "xanax" in drugs else sorted(drugs)[0])
+    p = _od_risk(drug)
+    payout = _std_payout(conn, r, now, drug)
+    hours = int(_policy_field(r, "duration_hours") or cfg.get("hours") or 0)
+    single = ptype in ("xanax1", "ecstasy", "vicodin", "lsd") or (hours <= 2 and not cfg.get("dose_cap"))
+    if single:
+        return p * payout
+    cap, used, left = dose_info(r)
+    n_full = cap or cfg.get("max_doses") or POTENTIAL_LOSS_DEFAULT_DOSES.get(ptype) or (21 if hours <= 168 else 85)
+    if left is not None:
+        n_rem = float(left)
+    else:
+        n_rem = max(0.0, (1.0 - policy_earned_fraction(r, now)) * float(n_full))
+    if claims_left == 1:
+        return (1 - (1 - p) ** n_rem) * payout
+    return min(claims_left, n_rem * p) * payout
+
+
+def potential_losses(conn, now):
+    """Owner Dashboard At a glance: expected losses (Xanax) over policies currently in force, plus current Xanax inventory.
+    In force = status active, paid, not a test purchase, not refunded, coverage not ended (end_time > now), claims left."""
+    rows = conn.execute("""SELECT * FROM policies WHERE status = 'active' AND paid_at IS NOT NULL AND test_mode = 0
+                           AND refund_status IS NULL AND end_time IS NOT NULL AND end_time > ? AND claims_used < max_claims
+                           ORDER BY id""", (now,)).fetchall()
+    total, by_type = 0.0, {}
+    for r in rows:
+        v = policy_expected_loss(conn, r, now)
+        total += v
+        by_type[r["policy_type"]] = round(by_type.get(r["policy_type"], 0.0) + v, 3)
+    try:
+        rs = reserve_status(conn, now)
+    except Exception:
+        rs = {"xanax": None, "source": None, "source_label": "not available"}
+    return {"expected_xanax": round(total, 2), "active_policies": len(rows),
+            "rates": {"xanax": BASE_OD_RISK_XANAX, "ecstasy": BASE_OD_RISK_ECSTASY},
+            "by_type": by_type,
+            "inventory_xanax": rs.get("xanax"), "inventory_source": rs.get("source"),
+            "inventory_source_label": rs.get("source_label"),
+            "basis": ("Expected claim payouts over policies in force (active, paid, non-test, claims left), using the base "
+                      "overdose chance without Overdose X perks: 2.5% per Xanax dose, 3.5% per Ecstasy dose. Payouts use "
+                      "each policy's stored terms at the standard (non-ODX) amount.")}
+
+
 def summary(conn, now):
     one = lambda sql, *a: conn.execute(sql, a).fetchone()
     pend = one("SELECT COUNT(*), COALESCE(SUM(premium), 0) FROM policies WHERE status = 'pending' AND created_at > ?",
@@ -3076,6 +3177,7 @@ def summary(conn, now):
         "refunds_owed": refunds[0], "refunds_owed_xanax": refunds[1],
         "unmatched_open": unm[0], "unmatched_open_xanax": unm[1], "unmatched_new": unm_new, "unmatched_seen_id": seen,
         "xanax_owed": to_pay[1] + refunds[1],
+        "potential_losses": potential_losses(conn, now),   # t415u: At a glance expected losses + Xanax inventory
         "xanax_received": recv_pol + recv_unm, "xanax_paid_out": paid_out, "xanax_refunded": refunded,
         "owner_key_configured": bool(load_owner_key()),
         "discord_notifications": bool(discord_webhook()[0]),   # t290u: on/off only, never the URL
