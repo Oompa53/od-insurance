@@ -180,7 +180,9 @@ def test_owner_dashboard_lists_reason(client):
 
 def test_frontend_button():
     js = open(os.path.join(ROOT, "static", "app.js"), encoding="utf-8").read()
-    assert 'actBtn("End Coverage", ["endCoverage", Number(p.id)], "amber")' in js
+    assert 'actBtn("End Coverage", ["endCoverage", Number(p.id)], "amber", "od-btn-xxs")' in js
+    css = open(os.path.join(ROOT, "static", "od-head.css"), encoding="utf-8").read()
+    assert ".od-btn-xxs" in css
     assert 'p.status === "active" && !p.refund_status' in js
     assert "async function endCoverage(id)" in js
     html = open(os.path.join(ROOT, "index.html"), encoding="utf-8").read()

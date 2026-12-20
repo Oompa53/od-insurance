@@ -1293,12 +1293,13 @@
       });
       rows.forEach(r => tbody.appendChild(r));
     }
-    function actBtn(label, call, color) {
+    function actBtn(label, call, color, extra) {
       // t327u: call = [functionName, ...args]; run by the page's click dispatcher (strict CSP: no inline onclick).
       // t169u: the colour argument keeps its old Tailwind strings; it picks one of the shared dashboard button styles.
       const c = String(color || "");
       const kind = /red/.test(c) ? "danger" : /green/.test(c) ? "ok" : /slate/.test(c) ? "muted" : /amber/.test(c) ? "warn" : "primary";
-      return `<button data-click="${esc(call[0])}" data-args="${esc(JSON.stringify(call.slice(1)))}" class="od-btn od-btn-xs od-btn-${kind}">${label}</button>`;
+      const cls = extra ? (`od-btn od-btn-${kind} ${extra}`) : (`od-btn od-btn-xs od-btn-${kind}`);
+      return `<button data-click="${esc(call[0])}" data-args="${esc(JSON.stringify(call.slice(1)))}" class="${cls}">${label}</button>`;
     }
     function copyText(text, ev, btn) {
       if (ev) ev.preventDefault();
@@ -2003,7 +2004,7 @@
           <td>${playerLink(p.player_id, p.player_name)}</td>
           <td class="od-strong">${esc(policyDisplayName(p.policy_type))}</td>
           <td class="od-r od-num">${esc(p.premium)}</td>
-          <td>${odBadge(p.status_label || p.status, OD_POLICY_TONE[p.status] || "mute")}${p.end_reason_label ? `<div class="od-sub">${esc(p.end_reason_label)}</div>` : ""}${p.manual_end_reason ? `<div class="od-sub">${esc(p.manual_end_reason)}</div>` : ""}${p.status === "active" && !p.refund_status ? `<div>${actBtn("End Coverage", ["endCoverage", Number(p.id)], "amber")}</div>` : ""}</td>
+          <td>${odBadge(p.status_label || p.status, OD_POLICY_TONE[p.status] || "mute")}${p.end_reason_label ? `<div class="od-sub">${esc(p.end_reason_label)}</div>` : ""}${p.manual_end_reason ? `<div class="od-sub">${esc(p.manual_end_reason)}</div>` : ""}${p.status === "active" && !p.refund_status ? `<div>${actBtn("End Coverage", ["endCoverage", Number(p.id)], "amber", "od-btn-xxs")}</div>` : ""}</td>
           <td class="od-nowrap">${fmtPolicyTs(p.created_at)}</td>
           <td class="od-nowrap">${fmtPolicyTs(p.paid_at)}</td>
           <td class="od-num od-nowrap">${esc(p.claims_used)} / ${esc(p.max_claims)}</td>

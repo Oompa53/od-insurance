@@ -112,6 +112,7 @@
     .od-btn:hover { transform: translateY(-1px); }
     .od-btn:focus-visible, .od-input:focus, .od-tab:focus-visible { outline: 2px solid #38bdf8; outline-offset: 1px; }
     .od-btn-xs { padding: 0.25rem 0.6rem; font-size: 0.74rem; border-radius: 0.4rem; }
+    .od-btn-xxs { padding: 0.1rem 0.4rem; font-size: 0.64rem; line-height: 1.2; border-radius: 0.3rem; margin-top: 0.2rem; }
     .od-btn-primary { background: #0284c7; } .od-btn-primary:hover { background: #0ea5e9; }
     .od-btn-ok { background: #15803d; } .od-btn-ok:hover { background: #16a34a; }
     .od-btn-warn { background: #b45309; } .od-btn-warn:hover { background: #d97706; }
