@@ -55,7 +55,7 @@ def test_dashboard_uses_central_and_customer_keeps_tct():
     # customer renewal reminders stay in TCT
     assert "ends ${fmtTime(p.end_time)}" in js
     assert "Expired on ${fmtTime(p.end_time)}." in js
-    assert js.count("fmtTime(") == 4  # definition + fmtCentral + two customer reminders
+    assert js.count("fmtTime(") == 9  # definition + fmtCentral + two customer reminders + t423u coverage lookup (5)
     for needle in ["fmtCentral(c.od_time)", "fmtPolicyTs(p.created_at)", "fmtPolicyTs(p.paid_at)",   # t420u: Policies shows TCT then Central
                    "fmtCentral(r.created_at)", "fmtCentral(t.created_at)", "fmtCentral(u.event_time)",
                    'uwText("uw-asof", "As of " + fmtCentral(d.generated_at))',

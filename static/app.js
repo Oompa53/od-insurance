@@ -2375,6 +2375,58 @@
       el.textContent = r.status === "recorded" ? "Referral link applied. Welcome to TCP&C!" : (r.message || "");
       el.className = (r.status === "recorded" ? "text-green-400" : "text-amber-300") + " text-sm mb-3 mx-auto";
     }
+    // t423u: customer coverage lookup by Torn ID (GET /api/coverage/<id>). All text is escaped; times use fmtTime (DD/MM/YY HH:MM TCT).
+    let coverageLookupBusy = false;
+    async function checkCoverage() {
+      const input = document.getElementById("coverage-torn-id");
+      const out = document.getElementById("coverage-lookup-result");
+      if (!input || !out || coverageLookupBusy) return;
+      const id = String(input.value || "").trim();
+      const say = (html, bad) => { out.innerHTML = `<p class="${bad ? "text-amber-300" : "text-slate-300"}">${html}</p>`; };
+      if (!/^[0-9]{1,10}$/.test(id) || Number(id) <= 0) { say("Please enter a valid Torn ID (numbers only).", true); return; }
+      coverageLookupBusy = true;
+      say("Checking coverage…", false);
+      try {
+        const res = await fetch(`${API_BASE}/api/coverage/${encodeURIComponent(id)}`);
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) { say(esc(d.error || "Could not check coverage. Please try again."), true); return; }
+        const left = t => { const s = Number(t) - Math.floor(Date.now() / 1000); if (!(s > 0)) return "ended"; const dd = Math.floor(s / 86400), hh = Math.floor((s % 86400) / 3600), mm = Math.floor((s % 3600) / 60); return dd ? `${dd}d ${hh}h left` : hh ? `${hh}h ${mm}m left` : `${mm}m left`; };
+        const nth = ["1st", "2nd", "3rd", "4th"];
+        const drugName = d => ({ xanax: "Xanax", ecstasy: "Ecstasy", vicodin: "Vicodin", lsd: "LSD" })[d] || d;
+        const coveragePayoutLines = p => {
+          const list = Array.isArray(p.payouts) ? p.payouts : [];
+          if (!list.length) return [];
+          const pair = x => "Standard: " + esc(x.standard) + " Xanax / ODX: " + esc(x.odx) + " Xanax";
+          if (list.some(x => x.tier)) return ["Payout depends on which Xanax in your stack caused the OD:"].concat(list.map(x => (nth[(Number(x.tier) || 1) - 1] || esc(x.tier)) + " Xanax: " + pair(x)));
+          if (list.length > 1) return ["Claim Payout:"].concat(list.map(x => "If you OD on " + esc(drugName(x.drug)) + ": " + pair(x)));
+          return ["Claim Payout: " + pair(list[0])];
+        };
+        const name = p => `${esc(p.policy)}${Number(p.multiplier) > 1 ? ` (${esc(p.multiplier)}x)` : ""}`;
+        const row = (p, lines, tone) => `<div class="border border-slate-700 rounded-lg p-3 mb-2 bg-slate-800"><p class="font-semibold text-white">${name(p)} <span class="text-xs font-bold px-2 py-0.5 rounded-full border ${tone}">${esc(p.status_label)}</span></p>${lines.map(l => `<p class="text-slate-300 mt-1">${l}</p>`).join("")}</div>`;
+        let html = `<p class="font-semibold mb-2 ${d.covered ? "text-green-400" : "text-slate-200"}">${d.covered ? `Torn ID ${esc(d.torn_id)}: coverage is active.` : `Torn ID ${esc(d.torn_id)}: no active coverage found.`}</p>`;
+        for (const p of d.active || []) {
+          const lines = [`Coverage: ${esc(fmtTime(p.starts_at))} to ${esc(fmtTime(p.ends_at))} (${esc(left(p.ends_at))})`,
+                         `Claims: ${esc(p.claims_used)} used / ${esc(p.max_claims)} (${esc(p.claims_left)} left)`];
+          if (p.dose_cap) lines.push(`Doses: ${p.doses_used == null ? "—" : esc(p.doses_used)} / ${esc(p.dose_cap)} used`);
+          lines.push(...coveragePayoutLines(p));
+          html += row(p, lines, "border-slate-600 bg-slate-800 text-green-400");
+        }
+        for (const p of d.pending || []) {
+          html += row(p, [`Registered ${esc(fmtTime(p.registered_at))}. Pay by ${esc(fmtTime(p.pay_by))} with ${esc(p.premium)} Xanax. Coverage starts immediately upon receipt of your Xanax.`], "border-slate-600 bg-slate-800 text-amber-200");
+        }
+        for (const p of d.recent || []) {
+          html += row(p, [`Ended ${esc(fmtTime(p.ends_at))}`], "border-slate-600 bg-slate-800 text-slate-300");
+        }
+        if (!(d.active || []).length && !(d.pending || []).length && !(d.recent || []).length) html += `<p class="text-slate-400">No active or pending policies were found for this Torn ID.</p>`;
+        out.innerHTML = html;
+      } catch (e) {
+        say("Could not check coverage. Please try again.", true);
+      } finally {
+        coverageLookupBusy = false;
+      }
+    }
+
+
     const REF_STATUS_LABELS = { queued: "Queued", paid: "Paid", void: "Void", in_progress: "In progress" };
     // t179u: generic open/close for the collapsible content cards (visibility only: the content, and anything that renders into
     // it such as the policy history, stays in the DOM and keeps updating while closed).
@@ -2734,6 +2786,7 @@
       // inline onclick handlers in the card need these on window
       Object.assign(window, { apiAccessPreset, apiAccessReset, apiAccessSave, apiAccessTest });
     })();
+
 
 
     // ---- t340u: customer testimonials ----------------------------------------------------------------------------

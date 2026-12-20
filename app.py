@@ -5294,6 +5294,7 @@ RATE_LIMIT_MESSAGE = "Too many requests. Please wait a minute and try again."
 # bucket -> (max requests, window seconds), counted per client IP
 RATE_LIMITS = {
     "testimonial": (10, 60), # t340u: /api/testimonials/submit
+    "coverage": (20, 60),    # t423u: public coverage lookup by Torn ID
     "auth": (30, 60),        # /api/validate-key, /api/admin/login, /api/referral/me, /api/referral/dashboard
     "player": (120, 60),     # /api/history, /api/loyalty (key verified with Torn on every call)
     "register": (20, 60),    # /api/register
@@ -5316,6 +5317,7 @@ RATE_LIMIT_PATHS = (
     ("/api/history", "player"), ("/api/loyalty", "player"), ("/api/loyalty/progress", "player"),
     ("/api/register", "register"), ("/api/claim/manual", "claim"),
     ("/api/testimonials/submit", "testimonial"),
+    ("/api/coverage", "coverage"),
 )
 
 
@@ -6652,6 +6654,65 @@ def history(player_id=None):
             **renewal_info(r, st, now, rows),
         })
     return jsonify(out)
+
+
+# t423u: public coverage lookup by Torn ID (customer-side "Check your coverage" box). Read-only; returns only
+# safe coverage fields (no player name, keys, notes, test flags or internal ids).
+COVERAGE_LOOKUP_RECENT = 48 * 3600   # recently ended policies are shown only when nothing is active or pending
+
+
+def coverage_payout_terms(conn, r, now):
+    """Customer-facing claim payout terms for one policy row, from its own stored terms (payout version / tier ladder,
+    multiplier, loyalty bonus as of now). Only drug, tier and the Standard / Overdose X Xanax amounts are returned."""
+    ptype = r["policy_type"]
+    out = []
+    try:
+        tiers = tier_ladder_for(r) if ptype in PAYOUT_TIERS else None
+        for drug in sorted(POLICY_DRUGS.get(ptype, ()), key=lambda d: (d != "xanax", d)):
+            for tier in (range(1, len(tiers) + 1) if tiers else [None]):
+                _, bd = calc_payout(conn, r, drug, now, odx=False, tier=tier)
+                item = {"drug": drug, "standard": int(bd["standard_total"]), "odx": int(bd["odx_total"])}
+                if tiers:
+                    item["tier"] = tier
+                out.append(item)
+    except Exception:
+        return []
+    return out
+
+
+@app.route("/api/coverage/<torn_id>", methods=["GET"])
+def coverage_lookup(torn_id):
+    raw = str(torn_id or "").strip()
+    if not re.fullmatch(r"[0-9]{1,10}", raw) or int(raw) <= 0:
+        return jsonify({"error": "Please enter a valid Torn ID (numbers only)."}), 400
+    pid = int(raw)
+    now = int(time.time())
+    conn = db()
+    try:
+        rows = conn.execute("""SELECT * FROM policies WHERE player_id = ? AND test_mode = 0 AND refund_status IS NULL
+                               ORDER BY id DESC""", (pid,)).fetchall()
+        active, pending, ended = [], [], []
+        for r in rows:
+            st = status_of(r, now)
+            mult = _policy_field(r, "multiplier") or policy_multiplier(r["policy_type"], r["premium"]) or 1
+            base = {"policy": policy_display_name(r["policy_type"]), "multiplier": int(mult),
+                    "status": st, "claims_used": int(r["claims_used"] or 0), "max_claims": int(r["max_claims"] or 0)}
+            if st == "active" and r["paid_at"]:
+                cap, used, left = dose_info(r)
+                active.append(dict(base, status_label="Active", starts_at=r["paid_at"], ends_at=r["end_time"],
+                                   claims_left=max(0, base["max_claims"] - base["claims_used"]),
+                                   dose_cap=cap, doses_used=used, doses_remaining=left,
+                                   payouts=coverage_payout_terms(conn, r, now)))
+            elif st == "pending" and not r["paid_at"]:
+                pending.append(dict(base, status_label="Pending payment", registered_at=r["created_at"],
+                                    pay_by=int(r["created_at"]) + PENDING_TTL, premium=int(r["premium"] or 0)))
+            elif r["paid_at"] and st in ("expired", "claimed") and r["end_time"] and now - int(r["end_time"]) <= COVERAGE_LOOKUP_RECENT:
+                ended.append(dict(base, status_label=status_label_of(r, st, now), ends_at=r["end_time"]))
+    finally:
+        conn.close()
+    recent = [] if (active or pending) else ended[:3]
+    return jsonify({"torn_id": pid, "now": now, "active": active, "pending": pending, "recent": recent,
+                    "covered": bool(active)})
 
 
 @app.post("/api/validate-key")

@@ -126,6 +126,20 @@
     </div>
   </section>
 
+  <!-- t423u: customer coverage lookup by Torn ID (simple and full page) -->
+  <section id="coverage-lookup" class="card rounded-xl p-6 mb-8">
+    <h2 class="text-2xl font-bold text-orange-400 mb-2">Check your coverage</h2>
+    <p class="text-sm text-slate-300 mb-3">Enter your Torn ID to see your current coverage and policies.</p>
+    <form id="coverage-lookup-form" data-submit="checkCoverage" data-prevent class="flex flex-wrap gap-2 items-end">
+      <div>
+        <label for="coverage-torn-id" class="block text-sm font-semibold text-slate-200 mb-1">Torn ID</label>
+        <input id="coverage-torn-id" type="text" inputmode="numeric" maxlength="10" autocomplete="off" placeholder="e.g. 4504627" class="w-full md:w-64 bg-slate-800 border border-slate-600 rounded p-2 text-sm text-slate-100">
+      </div>
+      <button type="submit" id="coverage-lookup-submit" class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-2 px-4 rounded">Check Coverage</button>
+    </form>
+    <div id="coverage-lookup-result" class="mt-4 text-sm" aria-live="polite"></div>
+  </section>
+
   <section id="how-it-works" class="quicknav-target card rounded-xl p-6 mb-8">
     <h2 class="text-2xl font-bold text-sky-400 mb-6">How it works</h2>
     <div class="space-y-6">
