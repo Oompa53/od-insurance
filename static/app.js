@@ -2815,7 +2815,7 @@
       list.innerHTML = items.map(t => `
         <figure class="bg-slate-800/50 rounded p-3" data-testimonial="${Number(t.id)}">
           <blockquote class="text-slate-200">&ldquo;${t.text}&rdquo;</blockquote>
-          <figcaption class="text-xs text-slate-400 mt-2">&mdash; ${t.name || (t.verified === false ? "Customer" : "Verified customer")}, ${esc(typeof t.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(t.date) ? tornDate(t.date) : t.date)}</figcaption>
+          <figcaption class="text-xs text-slate-400 mt-2">&mdash; ${t.name ? t.name + (t.attribution === "public" && t.player_id ? " [" + Number(t.player_id) + "]" : "") : (t.verified === false ? "Customer" : "Verified customer")}, ${esc(typeof t.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(t.date) ? tornDate(t.date) : t.date)}</figcaption>
         </figure>`).join("");
       sec.classList.remove("hidden");
     }
@@ -2827,25 +2827,53 @@
       const paid = (Array.isArray(history) ? history : []).some(p => p && p.paid_at && ["active", "expired", "replaced", "claimed"].includes(p.status));
       wrap.classList.toggle("hidden", !(keyed && paid));
     }
+    // t440u: attribution choice (public / limited / anonymous) + required, unticked consent box on both review forms.
+    var TESTIMONIAL_ATTR_NEEDED = "Please choose how your review should be shown: Public, Limited or Anonymous.";
+    var TESTIMONIAL_CONSENT_NEEDED = "Please tick the consent box to agree that your review may be published on this site.";
+    function testimonialChoice(prefix) {
+      const picked = document.querySelector(`input[name="${prefix}-attribution"]:checked`);
+      const consent = document.getElementById(`${prefix}-consent`);
+      return { attribution: picked ? picked.value : "", consent: !!(consent && consent.checked) };
+    }
+    function resetTestimonialChoice(prefix) {
+      const anon = document.getElementById(`${prefix}-attr-anonymous`);
+      if (anon) anon.checked = true;
+      const consent = document.getElementById(`${prefix}-consent`);
+      if (consent) consent.checked = false;
+      syncOpenTestimonialName();
+    }
+    function syncOpenTestimonialName() {
+      const wrap = document.getElementById("testimonial-open-name-wrap");
+      if (!wrap) return;
+      const picked = document.querySelector('input[name="testimonial-open-attribution"]:checked');
+      wrap.classList.toggle("hidden", !picked || picked.value === "anonymous");
+    }
+    if (typeof document.querySelectorAll === "function") {
+      document.querySelectorAll('input[name="testimonial-open-attribution"]').forEach(r => r.addEventListener("change", syncOpenTestimonialName));
+      syncOpenTestimonialName();
+    }
     var testimonialBusy = false;
     async function submitTestimonial() {
       const out = document.getElementById("testimonial-result");
-      const txt = document.getElementById("testimonial-text"), show = document.getElementById("testimonial-show-name");
+      const txt = document.getElementById("testimonial-text");
       const say = (msg, ok) => { if (out) { out.textContent = msg; out.className = "text-sm mt-2 " + (ok ? "text-green-400" : "text-amber-300"); } };
       if (!currentApiKey || (typeof keylessSession !== "undefined" && keylessSession)) { say("Validate your Public or Custom API Key to send a testimonial.", false); return; }
+      const choice = testimonialChoice("testimonial");
+      if (!choice.attribution) { say(TESTIMONIAL_ATTR_NEEDED, false); return; }
+      if (!choice.consent) { say(TESTIMONIAL_CONSENT_NEEDED, false); return; }
       if (testimonialBusy) return;
       testimonialBusy = true;
       say("Sending...", true);
       try {
         const res = await fetch(`${API_BASE}/api/testimonials/submit`, {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ api_key: currentApiKey, text: txt ? txt.value : "", show_name: !!(show && show.checked) })
+          body: JSON.stringify({ api_key: currentApiKey, text: txt ? txt.value : "", attribution: choice.attribution, consent: true })
         });
         const d = await res.json().catch(() => ({}));
         if (res.ok && d.success) {
           say(d.message || "Thank you! Your testimonial will appear after review.", true);
           if (txt) txt.value = "";
-          if (show) show.checked = false;
+          resetTestimonialChoice("testimonial");
         } else {
           say(d.error || "Could not send your testimonial. Please try again.", false);
         }
@@ -2858,20 +2886,25 @@
       const out = document.getElementById("testimonial-open-result");
       const txt = document.getElementById("testimonial-open-text"), name = document.getElementById("testimonial-open-name");
       const hp = document.getElementById("testimonial-open-website");
+      const choice = testimonialChoice("testimonial-open");
       const say = (msg, ok) => { if (out) { out.textContent = msg; out.className = "text-sm mt-2 " + (ok ? "text-green-400" : "text-amber-300"); } };
+      if (!choice.attribution) { say(TESTIMONIAL_ATTR_NEEDED, false); return; }
+      if (!choice.consent) { say(TESTIMONIAL_CONSENT_NEEDED, false); return; }
       if (testimonialBusy) return;
       testimonialBusy = true;
       say("Sending...", true);
       try {
         const res = await fetch(`${API_BASE}/api/testimonials/submit`, {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text: txt ? txt.value : "", name: name ? name.value : "", website: hp ? hp.value : "" })
+          body: JSON.stringify({ text: txt ? txt.value : "", name: choice.attribution === "anonymous" ? "" : (name ? name.value : ""),
+            attribution: choice.attribution, consent: true, website: hp ? hp.value : "" })
         });
         const d = await res.json().catch(() => ({}));
         if (res.ok && d.success) {
           say(d.message || "Thank you! Your testimonial will appear after review.", true);
           if (txt) txt.value = "";
           if (name) name.value = "";
+          resetTestimonialChoice("testimonial-open");
         } else {
           say(d.error || "Could not send your testimonial. Please try again.", false);
         }
@@ -2892,7 +2925,7 @@
         if (!items.length) { list.innerHTML = `<p class="od-help">No testimonials here.</p>`; return; }
         const btn = (id, action, label, cls) => `<button type="button" class="od-btn ${cls} od-btn-xs" data-click="testimonialAction" data-args='[${Number(id)}, "${action}"]'>${label}</button>`;
         const rows = items.map(t => `<tr>
-            <td>#${Number(t.id)}</td><td>${t.verified === false ? `${esc(t.player_name || "(no name)")} <span class="od-count">Unverified</span>` : `${esc(t.player_name || "?")} [${Number(t.player_id)}]`}</td><td>${t.verified === false ? (t.player_name ? "Name shown" : "Customer") : (t.show_name ? "Name shown" : "Verified customer")}</td>
+            <td>#${Number(t.id)}</td><td>${t.verified === false ? `${esc(t.player_name || "(no name)")} <span class="od-count">Unverified</span>` : `${esc(t.player_name || "?")} [${Number(t.player_id)}]`}</td><td>${(() => { const lab = { public: "Public", limited: "Limited", anonymous: "Anonymous" }[t.attribution]; const shown = t.verified === false ? (t.attribution === "anonymous" || !t.player_name ? "Customer" : "Name shown") : (t.attribution === "public" ? "Name + ID shown" : (t.show_name ? "Name shown" : "Verified customer")); return (lab ? esc(lab) + ": " : "") + shown + (t.consent_given ? " (consent given)" : ""); })()}</td>
             <td>${esc(t.text)}</td><td>${esc(t.status)}</td><td>${fmtCentral(t.created_at)}</td>
             <td class="whitespace-nowrap">${t.status !== "approved" ? btn(t.id, "approve", "Approve", "od-btn-ok") : ""} ${t.status !== "rejected" ? btn(t.id, "reject", "Reject", "od-btn-muted") : ""} ${btn(t.id, "delete", "Delete", "od-btn-danger")}</td>
           </tr>`).join("");

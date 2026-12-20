@@ -28,7 +28,7 @@ JS = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
 
 
 def submit(client, pid, text="Fast payout after my overdose, very fair.", show=False, key=None):
-    return client.post("/api/testimonials/submit", json={"api_key": key or player_key(pid), "text": text, "show_name": show})
+    return client.post("/api/testimonials/submit", json={"api_key": key or player_key(pid), "text": text, "show_name": show, "consent": True})
 
 
 def public(client):
@@ -135,7 +135,10 @@ def test_cli_list_and_review():
 def test_page_markup():
     assert 'id="testimonials" class="hidden ' in HTML               # hidden until the server returns approved ones
     assert 'data-submit="submitTestimonial"' in HTML and 'maxlength="300"' in HTML
-    assert "Show my Torn name with my testimonial" in HTML
+    for label in ("Public: Display my Torn username and player ID.", "Limited: Display my Torn username only.",
+                  "Anonymous: Display as a verified customer without identifying me."):
+        assert label in HTML                                           # t440u attribution choices
+    assert 'id="testimonial-consent"' in HTML and 'id="testimonial-show-name"' not in HTML
     assert 'id="od-testimonials"' in HTML and HTML.index('id="dash-settings"') < HTML.index('id="od-testimonials"') < HTML.index('id="od-howto"')
     seg = JS[JS.index("async function loadTestimonials("):JS.index("function updateTestimonialForm(")]
     assert "/api/testimonials" in seg and 'sec.classList.add("hidden")' in seg

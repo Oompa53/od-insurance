@@ -9426,6 +9426,10 @@ TESTIMONIAL_PENDING_CAP = 50
 TESTIMONIAL_FULL = "Thanks! We have a lot of testimonials waiting for review right now. Please try again later."
 TESTIMONIAL_IP_LIMIT = "You have already sent testimonials today. Please try again tomorrow."
 TESTIMONIAL_NAME_ERROR = f"Names can be up to {TESTIMONIAL_NAME_MAX} characters, without links."
+# t440u: attribution choices + required consent.
+TESTIMONIAL_ATTRIBUTIONS = ("public", "limited", "anonymous")
+TESTIMONIAL_ATTRIBUTION_ERROR = "Choose how your review should be shown: Public, Limited or Anonymous."
+TESTIMONIAL_CONSENT_REQUIRED = "Please tick the consent box to agree that your review may be published on this site."
 
 
 _TESTIMONIAL_TABLE_SQL = """
@@ -9463,6 +9467,14 @@ def init_testimonial_schema(conn):
             WHERE status = 'pending' AND player_id IS NOT NULL;
         CREATE INDEX IF NOT EXISTS idx_testimonial_status ON testimonials(status, created_at);
     """)
+    # t440u: attribution (public / limited / anonymous) + consent. Legacy rows keep exactly what they showed before:
+    # name shown -> 'limited' (name only; player IDs were never public before), name hidden -> 'anonymous'.
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(testimonials)")}
+    if "attribution" not in cols:
+        conn.execute("ALTER TABLE testimonials ADD COLUMN attribution TEXT")
+        conn.execute("UPDATE testimonials SET attribution = CASE WHEN show_name = 1 THEN 'limited' ELSE 'anonymous' END")
+    _add_columns(conn, "testimonials", [("consent_given", "INTEGER NOT NULL DEFAULT 0"), ("consent_at", "INTEGER")])
+    conn.execute("UPDATE testimonials SET attribution = CASE WHEN show_name = 1 THEN 'limited' ELSE 'anonymous' END \n                  WHERE attribution IS NULL OR attribution NOT IN ('public', 'limited', 'anonymous')")
 
 
 def clean_testimonial_text(raw):
@@ -9515,6 +9527,16 @@ def testimonial_eligible(conn, player_id):
                         (player_id,)).fetchone() is not None
 
 
+def testimonial_attribution(data, legacy_default):
+    """t440u: (attribution, None) or (None, error). Missing -> legacy_default (older clients); invalid -> error."""
+    raw = data.get("attribution")
+    if raw is None or raw == "":
+        return legacy_default, None
+    if not isinstance(raw, str) or raw.strip().lower() not in TESTIMONIAL_ATTRIBUTIONS:
+        return None, TESTIMONIAL_ATTRIBUTION_ERROR
+    return raw.strip().lower(), None
+
+
 def testimonials_pending_count(conn):
     try:
         return conn.execute("SELECT COUNT(*) FROM testimonials WHERE status = 'pending'").fetchone()[0]
@@ -9523,13 +9545,22 @@ def testimonials_pending_count(conn):
 
 
 def public_testimonials(conn, limit=TESTIMONIAL_PUBLIC_LIMIT):
-    rows = conn.execute("""SELECT id, player_name, show_name, text, created_at, verified FROM testimonials WHERE status = 'approved'
+    rows = conn.execute("""SELECT id, player_id, player_name, show_name, text, created_at, verified, attribution FROM testimonials
+                           WHERE status = 'approved'
                            ORDER BY COALESCE(reviewed_at, created_at) DESC, id DESC LIMIT ?""", (int(limit),)).fetchall()
-    return [{"id": r["id"], "text": html.escape(r["text"], quote=True),
-             "name": html.escape(r["player_name"], quote=True) if r["show_name"] and r["player_name"] else None,
-             "verified": bool(r["verified"]),
-             "date": datetime.datetime.fromtimestamp(r["created_at"], datetime.timezone.utc).strftime("%Y-%m-%d")}
-            for r in rows]
+    out = []
+    for r in rows:
+        attr = r["attribution"] if r["attribution"] in TESTIMONIAL_ATTRIBUTIONS else ("limited" if r["show_name"] else "anonymous")
+        # t440u: public -> name + player ID; limited -> name only; anonymous -> no name. Hidden identifiers are never sent.
+        show = attr in ("public", "limited") and bool(r["player_name"])
+        item = {"id": r["id"], "text": html.escape(r["text"], quote=True),
+                "name": html.escape(r["player_name"], quote=True) if show else None,
+                "verified": bool(r["verified"]), "attribution": attr}
+        if attr == "public" and show and r["verified"] and r["player_id"]:
+            item["player_id"] = int(r["player_id"])
+        item["date"] = datetime.datetime.fromtimestamp(r["created_at"], datetime.timezone.utc).strftime("%Y-%m-%d")
+        out.append(item)
+    return out
 
 
 def testimonial_action(conn, tid, action, now=None):
@@ -9555,7 +9586,9 @@ def list_testimonials(conn, status="pending", limit=200):
     rows = conn.execute(f"SELECT * FROM testimonials {where} ORDER BY id DESC LIMIT ?", params + [int(limit)]).fetchall()
     return [{"id": r["id"], "player_id": r["player_id"], "player_name": r["player_name"], "show_name": bool(r["show_name"]),
              "text": r["text"], "status": r["status"], "created_at": r["created_at"], "reviewed_at": r["reviewed_at"],
-             "verified": bool(r["verified"])}
+             "verified": bool(r["verified"]),
+             "attribution": r["attribution"] if r["attribution"] in TESTIMONIAL_ATTRIBUTIONS else ("limited" if r["show_name"] else "anonymous"),
+             "consent_given": bool(r["consent_given"]), "consent_at": r["consent_at"]}
             for r in rows]
 
 
@@ -9597,6 +9630,14 @@ def testimonial_submit():
     if problem:
         return err(problem)
     show = parse_bool(data.get("show_name"))
+    # t440u: attribution + consent are required from the review form. Older clients that only send show_name keep their
+    # old meaning (ticked -> name shown = limited, unticked -> anonymous) but still must give consent.
+    attribution, problem = testimonial_attribution(data, "limited" if show else "anonymous")
+    if problem:
+        return err(problem)
+    if not parse_bool(data.get("consent")):
+        return err(TESTIMONIAL_CONSENT_REQUIRED)
+    show = attribution in ("public", "limited")
     now = int(time.time())
     conn = db()
     try:
@@ -9607,8 +9648,9 @@ def testimonial_submit():
         if conn.execute("SELECT 1 FROM testimonials WHERE player_id = ? AND status = 'pending'", (player_id,)).fetchone():
             conn.rollback()
             return err(TESTIMONIAL_PENDING, 409)
-        cur = conn.execute("INSERT INTO testimonials (player_id, player_name, show_name, text, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)",
-                           (player_id, str(name or "")[:60] or None, int(show), text, now))
+        cur = conn.execute("""INSERT INTO testimonials (player_id, player_name, show_name, text, status, created_at, attribution,
+                                                        consent_given, consent_at) VALUES (?, ?, ?, ?, 'pending', ?, ?, 1, ?)""",
+                           (player_id, str(name or "")[:60] or None, int(show), text, now, attribution, now))
         conn.commit()
     except sqlite3.IntegrityError:
         conn.rollback()
@@ -9631,6 +9673,15 @@ def testimonial_submit_open(data):
     name, problem = clean_testimonial_name(data.get("name"))
     if problem:
         return err(problem)
+    # t440u: unverified submissions have no Torn ID, so 'public' shows the typed name only (same as 'limited').
+    # Older clients without attribution: name typed -> limited, no name -> anonymous. Consent is always required.
+    attribution, problem = testimonial_attribution(data, "limited" if name else "anonymous")
+    if problem:
+        return err(problem)
+    if not parse_bool(data.get("consent")):
+        return err(TESTIMONIAL_CONSENT_REQUIRED)
+    if attribution == "anonymous":
+        name = None
     now = int(time.time())
     conn = db()
     try:
@@ -9641,8 +9692,10 @@ def testimonial_submit_open(data):
         if testimonial_ip_hit(conn, client_ip(), now):
             conn.commit()
             return err(TESTIMONIAL_IP_LIMIT, 429)
-        cur = conn.execute("""INSERT INTO testimonials (player_id, player_name, show_name, text, status, created_at, verified)
-                              VALUES (NULL, ?, ?, ?, 'pending', ?, 0)""", (name, int(bool(name)), text, now))
+        cur = conn.execute("""INSERT INTO testimonials (player_id, player_name, show_name, text, status, created_at, verified,
+                                                        attribution, consent_given, consent_at)
+                              VALUES (NULL, ?, ?, ?, 'pending', ?, 0, ?, 1, ?)""",
+                           (name, int(bool(name)) if attribution != "anonymous" else 0, text, now, attribution, now))
         conn.commit()
     finally:
         conn.close()

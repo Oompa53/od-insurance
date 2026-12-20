@@ -46,7 +46,7 @@ def _simple():
 
 
 def post(client, text="Paid fast after my overdose, thank you!", name=None, website=None, ip="10.0.0.1", **extra):
-    body = {"text": text}
+    body = {"text": text, "consent": True}   # t440u: consent is required
     if name is not None:
         body["name"] = name
     if website is not None:
@@ -345,7 +345,15 @@ def test_markup_simple_page():
     seg = HTML[_st:HTML.index('</section>', _st)]   # t393u: the section itself (it now sits at the top of the page)
     assert 'data-submit="submitTestimonialOpen"' in seg and "Name (optional)" in seg and 'maxlength="40"' in seg
     assert 'class="od-hp"' in seg and 'name="website"' in seg
-    assert "api" not in seg.lower().replace("aria", "") and "player id" not in seg.lower()
+    # t440u: the attribution choices name "player ID" as display wording; the form still asks for no key or player ID.
+    labels = ("Public: Display my Torn username and player ID.", "Limited: Display my Torn username only.",
+              "Anonymous: Display as a verified customer without identifying me.")
+    stripped = seg
+    for label in labels:
+        assert label in seg
+        stripped = stripped.replace(label, "")
+    assert "api" not in stripped.lower().replace("aria", "") and "player id" not in stripped.lower()
+    assert 'api-key' not in seg and 'player-id' not in seg and 'player_id' not in seg
     assert "reviewed by OompaX before it appears" in seg
     assert 'id="owner-entry" href="?owner=1"' in HTML
     assert 'get("owner") === "1"' in JS and "function simplePayHtml(" in JS

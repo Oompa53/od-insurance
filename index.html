@@ -71,8 +71,29 @@
       <form id="testimonial-open-form" data-submit="submitTestimonialOpen" data-prevent class="mt-3">
         <label for="testimonial-open-text" class="block text-sm font-semibold text-slate-200 mb-1">Your testimonial</label>
         <textarea id="testimonial-open-text" rows="3" maxlength="300" class="w-full bg-slate-800 border border-slate-600 rounded p-3 text-sm text-slate-100" placeholder="A few words about OD Insurance (10-300 characters, no links)"></textarea>
-        <label for="testimonial-open-name" class="block text-sm font-semibold text-slate-200 mt-2 mb-1">Name (optional)</label>
+                <label for="testimonial-open-name" class="block text-sm font-semibold text-slate-200 mt-2 mb-1">Name (optional)</label>
         <input id="testimonial-open-name" type="text" maxlength="40" autocomplete="off" class="w-full bg-slate-800 border border-slate-600 rounded p-2 text-sm text-slate-100" placeholder="Leave blank to be shown as &quot;Customer&quot;">
+        <fieldset class="mt-3">
+          <legend class="block text-sm font-semibold text-slate-200 mb-1">How should your review be shown?</legend>
+          <div class="space-y-1">
+            <label class="flex items-center gap-2 text-sm text-slate-200" for="testimonial-open-attr-public">
+              <input type="radio" name="testimonial-open-attribution" id="testimonial-open-attr-public" value="public" class="h-4 w-4 accent-sky-500">
+              <span>Public: Display my Torn username and player ID.</span>
+            </label>
+            <label class="flex items-center gap-2 text-sm text-slate-200" for="testimonial-open-attr-limited">
+              <input type="radio" name="testimonial-open-attribution" id="testimonial-open-attr-limited" value="limited" class="h-4 w-4 accent-sky-500">
+              <span>Limited: Display my Torn username only.</span>
+            </label>
+            <label class="flex items-center gap-2 text-sm text-slate-200" for="testimonial-open-attr-anonymous">
+              <input type="radio" name="testimonial-open-attribution" id="testimonial-open-attr-anonymous" value="anonymous" checked class="h-4 w-4 accent-sky-500">
+              <span>Anonymous: Display as a verified customer without identifying me.</span>
+            </label>
+          </div>
+        </fieldset>
+        <label class="flex items-center gap-2 text-sm text-slate-200 mt-2" for="testimonial-open-consent">
+          <input type="checkbox" id="testimonial-open-consent" class="h-4 w-4 accent-sky-500">
+          <span>I agree that my review may be published on this site with the attribution I chose above.</span>
+        </label>
         <div class="od-hp" aria-hidden="true"><label for="testimonial-open-website">Website</label><input id="testimonial-open-website" name="website" type="text" tabindex="-1" autocomplete="off"></div>
         <p class="text-xs text-slate-400 mt-1">Every testimonial is reviewed by OompaX before it appears on this page.</p>
         <button type="submit" id="testimonial-open-submit" class="od-btn od-btn-feedback mt-3">Send testimonial</button>
@@ -101,11 +122,28 @@
       <form id="testimonial-form" data-submit="submitTestimonial" data-prevent>
         <label for="testimonial-text" class="block text-sm font-semibold text-slate-200 mb-1">Share your experience</label>
         <textarea id="testimonial-text" rows="3" maxlength="300" class="w-full bg-slate-800 border border-slate-600 rounded p-3 text-sm text-slate-100" placeholder="A few words about OD Insurance (10-300 characters, no links)"></textarea>
-        <label class="flex items-center gap-2 text-sm text-slate-200 mt-2" for="testimonial-show-name">
-          <input type="checkbox" id="testimonial-show-name" class="h-4 w-4 accent-sky-500">
-          <span>Show my Torn name with my testimonial</span>
+        <fieldset class="mt-3">
+          <legend class="block text-sm font-semibold text-slate-200 mb-1">How should your review be shown?</legend>
+          <div class="space-y-1">
+            <label class="flex items-center gap-2 text-sm text-slate-200" for="testimonial-attr-public">
+              <input type="radio" name="testimonial-attribution" id="testimonial-attr-public" value="public" class="h-4 w-4 accent-sky-500">
+              <span>Public: Display my Torn username and player ID.</span>
+            </label>
+            <label class="flex items-center gap-2 text-sm text-slate-200" for="testimonial-attr-limited">
+              <input type="radio" name="testimonial-attribution" id="testimonial-attr-limited" value="limited" class="h-4 w-4 accent-sky-500">
+              <span>Limited: Display my Torn username only.</span>
+            </label>
+            <label class="flex items-center gap-2 text-sm text-slate-200" for="testimonial-attr-anonymous">
+              <input type="radio" name="testimonial-attribution" id="testimonial-attr-anonymous" value="anonymous" checked class="h-4 w-4 accent-sky-500">
+              <span>Anonymous: Display as a verified customer without identifying me.</span>
+            </label>
+          </div>
+        </fieldset>
+        <label class="flex items-center gap-2 text-sm text-slate-200 mt-2" for="testimonial-consent">
+          <input type="checkbox" id="testimonial-consent" class="h-4 w-4 accent-sky-500">
+          <span>I agree that my review may be published on this site with the attribution I chose above.</span>
         </label>
-        <p class="text-xs text-slate-400 mt-1">Testimonials appear on this page only after review. If you leave the box unticked, it is shown as "Verified customer".</p>
+        <p class="text-xs text-slate-400 mt-1">Testimonials appear on this page only after review.</p>
         <button type="submit" id="testimonial-submit" class="od-btn od-btn-primary od-btn-xs mt-2">Send testimonial</button>
         <p id="testimonial-result" class="text-sm mt-2" aria-live="polite"></p>
       </form>
