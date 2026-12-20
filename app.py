@@ -3281,9 +3281,11 @@ def owner_stats(conn, now):
 
 
 def dashboard(conn, now):
+    hj = conn.execute("SELECT COUNT(*), COALESCE(SUM(amount_xanax), 0) FROM policy_refunds WHERE status = 'eligible'").fetchone()
     return {"summary": summary(conn, now), "stats": owner_stats(conn, now), "claims": list_claims(conn, "open"),
             "recent_claims": [c for c in list_claims(conn, "all", 30) if c["status"] in ("paid", "rejected")],
             "unmatched": list_unmatched(conn, "open"), "refunds": list_refunds(conn),
+            "hj_refunds_eligible": int(hj[0] or 0), "hj_refunds_eligible_xanax": int(hj[1] or 0),   # t432u
             "forwards": list_forwarded(conn, "open"), "forwards_recent": list_forwarded(conn, "all", 30),   # t276u
             "pending_payments": list_pending_payments(conn, now), "overdoses": list_overdoses(conn, 30),
             "generated_at": now}
@@ -6616,7 +6618,7 @@ def action_end_coverage(conn, policy_id, reason, now):
         return False, "Reason must be text.", 400
     reason = " ".join(str(reason or "").split())[:MANUAL_END_REASON_MAX] or MANUAL_END_DEFAULT_REASON
     end = min(int(r["end_time"]), now) if r["end_time"] else now
-    cur = conn.execute("""UPDATE policies SET end_time = ?, end_reason = 'manual_end', manual_end_reason = ?, manual_ended_at = ?
+    cur = conn.execute("""UPDATE policies SET status = 'expired', end_time = ?, end_reason = 'manual_end', manual_end_reason = ?, manual_ended_at = ?
                           WHERE id = ? AND status IN ('active', 'expired') AND end_reason IS NULL AND end_time > ?""",
                        (end, reason, now, policy_id, now))
     if cur.rowcount != 1:
@@ -6640,7 +6642,26 @@ def admin_end_coverage(policy_id):
         conn.close()
     if not ok:
         return err(msg, code)
-    return jsonify({"success": True, "message": msg})
+    # t432u: immediately run the Happy Jump refund sweep so an eligible manually ended policy is
+    # registered in policy_refunds and triggers its Discord alert right away (instead of waiting for the poller).
+    hj_refund = None
+    try:
+        sweep_happy_jump_refunds(now=now, actor="owner")
+        conn = db()
+        try:
+            r = conn.execute("SELECT id, amount_xanax, status FROM policy_refunds WHERE policy_id = ?", (policy_id,)).fetchone()
+            if r is not None and r["status"] == "eligible":
+                hj_refund = dict(r)
+        finally:
+            conn.close()
+    except Exception:
+        log.exception("Happy Jump refund sweep after end-coverage failed")
+    out = {"success": True, "message": msg, "hj_refund_queued": bool(hj_refund)}
+    if hj_refund:
+        out["hj_refund_id"] = hj_refund["id"]
+        out["hj_refund_xanax"] = hj_refund["amount_xanax"]
+        out["message"] = f"{msg} Happy Jump refund #{hj_refund['id']} queued ({hj_refund['amount_xanax']} Xanax)."
+    return jsonify(out)
 
 
 @app.post("/api/admin/check-now")
@@ -10275,7 +10296,8 @@ def sweep_happy_jump_refunds(now=None, actor="sweep"):
                  ORDER BY p.id""", (now, cfg["cutoff_ts"])).fetchall()
             for p in rows:
                 info = _hj_claim_info(conn, p["id"])
-                reason = "Happy Jump coverage ended" + (
+                ended_how = "Happy Jump coverage ended manually" if _policy_field(p, "end_reason") == "manual_end" else "Happy Jump coverage ended"
+                reason = ended_how + (
                     " (only denied claim on policy)" if info["has_claim"] else " (no overdose claim)")
                 cur = conn.execute("""INSERT OR IGNORE INTO policy_refunds
                         (policy_id, player_id, player_name, policy_type, amount_xanax, status, reason, created_at)

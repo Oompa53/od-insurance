@@ -16,15 +16,26 @@ def _clear():
         conn.execute("DELETE FROM policy_snapshots WHERE policy_id IN (SELECT id FROM policies WHERE player_id BETWEEN 9720000 AND 9720999)")
         conn.execute("DELETE FROM claims WHERE player_id BETWEEN 9720000 AND 9720999")
         conn.execute("DELETE FROM od_trackers WHERE player_id BETWEEN 9720000 AND 9720999")
+        conn.execute("DELETE FROM policy_refund_audit WHERE policy_id IN (SELECT id FROM policies WHERE player_id BETWEEN 9720000 AND 9720999)")
+        conn.execute("DELETE FROM policy_refunds WHERE policy_id IN (SELECT id FROM policies WHERE player_id BETWEEN 9720000 AND 9720999)")
         conn.execute("DELETE FROM policies WHERE player_id BETWEEN 9720000 AND 9720999")
     conn.close()
 
 
 @pytest.fixture(autouse=True)
 def clean():
+    conn = A.db()
+    saved = {k: A.get_setting(conn, k) for k in ("happy_jump_refund_enabled", "happy_jump_refund_cutoff_ts")}
+    conn.close()
     _clear()
     yield
     _clear()
+    conn = A.db()
+    with conn:
+        for k, v in saved.items():
+            if v is not None:
+                conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (k, v))
+    conn.close()
 
 
 def make(pid=PID, ptype="monthly", status="active", paid=True, ends_in=10 * 86400, refund=None, dose_cap=None):
@@ -174,3 +185,95 @@ def test_frontend_button():
     assert "async function endCoverage(id)" in js
     html = open(os.path.join(ROOT, "index.html"), encoding="utf-8").read()
     assert "onclick=" not in html
+
+
+def _ensure_hj_special_enabled():
+    conn = A.db()
+    with conn:
+        conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('happy_jump_refund_enabled', 'on')")
+        conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('happy_jump_refund_cutoff_ts', ?)", (str(NOW - 86400),))
+    conn.close()
+
+
+def test_manual_end_fulljump_immediately_queues_refund_alerts_and_flags_dashboard(client, placeholder_webhook):
+    from conftest import sent
+    _ensure_hj_special_enabled()
+    sent()
+    i = make(ptype="fulljump")
+    r = end(client, i, {"reason": "Successful jump verified"})
+    assert r.status_code == 200, r.get_json()
+    body = r.get_json()
+    assert body["hj_refund_queued"] is True and body["hj_refund_id"] > 0 and body["hj_refund_xanax"] == 2
+    assert "Happy Jump refund #" in body["message"]
+    assert row(i)["status"] == "expired"
+    # Registered in policy_refunds immediately
+    conn = A.db()
+    ref = conn.execute("SELECT * FROM policy_refunds WHERE policy_id = ?", (i,)).fetchone()
+    conn.close()
+    assert ref is not None and ref["status"] == "eligible" and ref["amount_xanax"] == 2
+    assert "ended manually" in (ref["reason"] or "")
+    # Discord alert triggered immediately
+    A.notify_wait(5)
+    msgs = sent()
+    assert any("Happy Jump refund ready" in m and ("policy #%d" % i) in m for m in msgs), msgs
+    # Dashboard API flags it in hj_refunds_eligible and /api/admin/refunds lists it
+    lr = client.post("/api/admin/login", json={"api_key": OWNER_KEY})
+    hdrs = {"Authorization": "Bearer " + lr.get_json()["token"]}
+    dash = client.get("/api/admin/dashboard", headers=hdrs).get_json()
+    assert dash["hj_refunds_eligible"] >= 1 and dash["hj_refunds_eligible_xanax"] >= 2
+    refs = client.get("/api/admin/refunds?status=eligible", headers=hdrs).get_json()["refunds"]
+    assert any(x["policy_id"] == i for x in refs)
+
+
+def test_already_manually_ended_fulljump_caught_by_sweep():
+    _ensure_hj_special_enabled()
+    i = make(ptype="fulljump")
+    # Simulate a policy manually ended before this fix (status still 'active', end_time <= now, end_reason 'manual_end')
+    conn = A.db()
+    with conn:
+        conn.execute("UPDATE policies SET end_time = ?, end_reason = 'manual_end', manual_end_reason = 'Verified' WHERE id = ?",
+                     (NOW - 30, i))
+    conn.close()
+    n = A.sweep_happy_jump_refunds(now=int(time.time()))
+    assert n >= 1
+    conn = A.db()
+    ref = conn.execute("SELECT * FROM policy_refunds WHERE policy_id = ?", (i,)).fetchone()
+    conn.close()
+    assert ref is not None and ref["status"] == "eligible"
+
+
+def test_manual_end_fulljump_with_claim_or_test_mode_no_refund(client):
+    _ensure_hj_special_enabled()
+    # 1. With an existing non-rejected claim
+    i = make(ptype="fulljump")
+    conn = A.db()
+    with conn:
+        conn.execute("""INSERT INTO claims (policy_id, player_id, event_text, status, created_at)
+                        VALUES (?, ?, 'OD event', 'pending', ?)""", (i, PID, NOW - 60))
+    conn.close()
+    r = end(client, i)
+    assert r.status_code == 200 and r.get_json()["hj_refund_queued"] is False
+    # 2. Test-mode fulljump
+    j = make(pid=PID + 1, ptype="fulljump")
+    conn = A.db()
+    with conn:
+        conn.execute("UPDATE policies SET test_mode = 1 WHERE id = ?", (j,))
+    conn.close()
+    r2 = end(client, j)
+    assert r2.status_code == 200 and r2.get_json()["hj_refund_queued"] is False
+    conn = A.db()
+    assert conn.execute("SELECT COUNT(*) FROM policy_refunds WHERE policy_id IN (?, ?)", (i, j)).fetchone()[0] == 0
+    conn.close()
+
+
+def test_manual_end_non_fulljump_no_hj_refund(client):
+    _ensure_hj_special_enabled()
+    ids = []
+    for k, ptype in enumerate(("monthly", "weekprot", "xanax1")):
+        i = make(pid=PID + k, ptype=ptype)
+        ids.append(i)
+        r = end(client, i)
+        assert r.status_code == 200 and r.get_json()["hj_refund_queued"] is False
+    conn = A.db()
+    assert conn.execute("SELECT COUNT(*) FROM policy_refunds WHERE policy_id IN (?, ?, ?)", tuple(ids)).fetchone()[0] == 0
+    conn.close()

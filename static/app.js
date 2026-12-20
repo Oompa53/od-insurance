@@ -2127,6 +2127,7 @@
         ["Unmatched payments", (d.unmatched || []).filter(u => !u.status || u.status === "open").length, "od-sec-unmatched"],
         ["Forwarded events", (d.forwards || []).length, "od-sec-forwards"],
         ["Refunds owed", (d.refunds || []).length, "od-sec-refunds"],
+        ["Happy Jump refunds", Number(d.hj_refunds_eligible || 0), "od-sec-hj-refunds"],
       ];
       const total = items.reduce((a, x) => a + x[1], 0);
       box.innerHTML = (total ? "" : `<p class="od-att-clear">Nothing needs your attention right now.</p>`)
@@ -2259,7 +2260,7 @@
       } catch (e) {
         document.getElementById("dash-hj-refunds-message").textContent = "Could not reach the server.";
       }
-      loadHjRefunds();
+      loadDashboard();
     }
 
     async function sweepHjRefunds() {
@@ -2269,7 +2270,7 @@
       } catch (e) {
         document.getElementById("dash-hj-refunds-message").textContent = "Could not reach the server.";
       }
-      loadHjRefunds();
+      loadDashboard();
     }
 
     async function refundAction(policyId) {
