@@ -1239,6 +1239,22 @@
         return fmtTime(ts);
       }
     }
+    // t419u/t420u: Owner Dashboard Policies section only: date + TCT first, then US Central (CST/CDT).
+    // The Central date is added only when it differs from the TCT date, e.g. "2026-12-20 02:15 TCT / 2026-12-19 20:15 CST".
+    function fmtPolicyTs(ts) {
+      if (!ts) return "—";
+      const tct = fmtTime(ts);
+      try {
+        const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", year: "numeric", month: "2-digit",
+          day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZoneName: "short" }).formatToParts(new Date(ts * 1000));
+        const g = t => (parts.find(p => p.type === t) || {}).value || "";
+        const cdate = g("year") + "-" + g("month") + "-" + g("day");
+        const tdate = tct.slice(0, 10);
+        return tct + " / " + (cdate === tdate ? "" : cdate + " ") + g("hour") + ":" + g("minute") + " " + g("timeZoneName");
+      } catch (e) {
+        return tct;
+      }
+    }
     function playerLink(id, name) {
       if (!id) return esc(name || "?");
       return `<a href="https://www.torn.com/profiles.php?XID=${encodeURIComponent(id)}" target="_blank" class="od-link">${esc(name || "?")} [${esc(id)}]</a>`;
@@ -1997,8 +2013,8 @@
           <td class="od-strong">${esc(policyDisplayName(p.policy_type))}</td>
           <td class="od-r od-num">${esc(p.premium)}</td>
           <td>${odBadge(p.status_label || p.status, OD_POLICY_TONE[p.status] || "mute")}${p.end_reason_label ? `<div class="od-sub">${esc(p.end_reason_label)}</div>` : ""}</td>
-          <td class="od-nowrap">${fmtCentral(p.created_at)}</td>
-          <td class="od-nowrap">${fmtCentral(p.paid_at)}</td>
+          <td class="od-nowrap">${fmtPolicyTs(p.created_at)}</td>
+          <td class="od-nowrap">${fmtPolicyTs(p.paid_at)}</td>
           <td class="od-num od-nowrap">${esc(p.claims_used)} / ${esc(p.max_claims)}</td>
           <td class="od-nowrap">${p.dose_cap ? `${p.doses_used == null ? "—" : esc(p.doses_used)} / ${esc(p.dose_cap)} used (${p.doses_remaining == null ? "—" : esc(p.doses_remaining)} left)` : "—"}</td>
           <td>${p.has_overdose_x ? odBadge(p.odx_source === "declared" ? "Declared" : "Detected", p.odx_source === "declared" ? "warn" : "info") : `<span class="od-sub">No</span>`}</td>

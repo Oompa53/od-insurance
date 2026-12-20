@@ -55,8 +55,8 @@ def test_dashboard_uses_central_and_customer_keeps_tct():
     # customer renewal reminders stay in TCT
     assert "ends ${fmtTime(p.end_time)}" in js
     assert "Expired on ${fmtTime(p.end_time)}." in js
-    assert js.count("fmtTime(") == 4  # definition + fallback inside fmtCentral + two customer reminders
-    for needle in ["fmtCentral(c.od_time)", "fmtCentral(p.created_at)", "fmtCentral(p.paid_at)",
+    assert js.count("fmtTime(") == 5  # t420u fmtPolicyTs calls fmtTime; definition + fallback inside fmtCentral + two customer reminders
+    for needle in ["fmtCentral(c.od_time)", "fmtPolicyTs(p.created_at)", "fmtPolicyTs(p.paid_at)",   # t420u: Policies shows TCT then Central
                    "fmtCentral(r.created_at)", "fmtCentral(t.created_at)", "fmtCentral(u.event_time)",
                    'uwText("uw-asof", "As of " + fmtCentral(d.generated_at))',
                    "odTct(ts) { return fmtCentral(ts, \"never\"); }"]:
@@ -66,4 +66,5 @@ def test_dashboard_uses_central_and_customer_keeps_tct():
 def test_no_tct_left_in_dashboard_rendered_times():
     js = _src("static/app.js")
     assert '+ " TCT"' not in js.replace('if (upd) upd.textContent = "Updated " + (d.generated_at ? fmtCentral(d.generated_at) : d.updated_tct + " TCT");', "") \
-        .replace('function fmtTime(ts) { return ts ? new Date(ts * 1000).toISOString().slice(0, 16).replace("T", " ") + " TCT" : "—"; }', "")
+        .replace('function fmtTime(ts) { return ts ? new Date(ts * 1000).toISOString().slice(0, 16).replace("T", " ") + " TCT" : "—"; }', "") \
+        .replace("fmtPolicyTs", "")   # t420u: Policies-only dual-time helper, checked in test_policies_dual_time.py
