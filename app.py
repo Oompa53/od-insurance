@@ -92,7 +92,10 @@ POLICIES = {
                  "tiers": "stackcat", "dose_cap": 4, "premiums": {1: 4, 2: 7, 3: 12}},
     # Full Happy Jump: 2 / 4 / 6 / 8 Xanax = 1x-4x (already more than 1x-3x, unchanged). Xanax OD 7/9 x multiplier; Ecstasy OD
     # 22/26 x multiplier since t214u (20/24 before: see FULLJUMP_ECSTASY_VERSIONS, chosen by the row's payout_version).
-    "fulljump": {"base": 2,  "mults": [1, 2, 3, 4],    "hours": 72,  "message": "OD Happy Jump",     "max_claims": 1},
+    # t425u: back-end only dose caps for NEW Happy Jump rows: 4 Xanax (dose_cap) and 1 Ecstasy (ecstasy_dose_cap).
+    # Coverage ends only once BOTH caps are reached. Rows registered before keep 0 / 0 (grandfathered, no caps).
+    "fulljump": {"base": 2,  "mults": [1, 2, 3, 4],    "hours": 72,  "message": "OD Happy Jump",     "max_claims": 1,
+                 "dose_cap": 4, "ecstasy_dose_cap": 1},
     # Retired: the 7-day Xanax policy is no longer sold or matched (OD WEEKLY payments go to unmatched for
     # refund). Kept so existing weekly rows still display, follow the stacking rules and claim under their
     # original terms (2 claims, 16/20 x multiplier).
@@ -554,6 +557,8 @@ def init_db():
             # 0 = no cap (all rows registered before the cap existed for their type).
             # doses_used = Xanax taken counter rise since the policy's baseline snapshot, updated on every poll.
             ("dose_cap", "INTEGER NOT NULL DEFAULT 0"), ("doses_used", "INTEGER"), ("doses_checked_at", "INTEGER"),
+            # t425u: per-row Ecstasy dose cap (Happy Jump: 1 for new rows) and Ecstasy doses taken since the baseline snapshot.
+            ("ecstasy_dose_cap", "INTEGER NOT NULL DEFAULT 0"), ("ecstasy_doses_used", "INTEGER"),
             ("end_reason", "TEXT"), ("cap_reached_at", "INTEGER"),
             # Multiplier the policy was bought at (premium / base at registration); keeps old-price rows on their old terms.
             ("multiplier", "INTEGER"),
@@ -2062,6 +2067,14 @@ def choose_overdose_event(events, policy, now=None):
     return max(dated, key=lambda e: e["od_time"]) if dated else pool[-1]
 
 
+def _dose_cap_phrase(policy):
+    """'N-dose cap', or for a Happy Jump row with both caps '4 Xanax / 1 Ecstasy dose cap'."""
+    ecap = int(_policy_field(policy, "ecstasy_dose_cap", 0) or 0)
+    if ecap > 0:
+        return f"{int(_policy_field(policy, 'dose_cap', 0) or 0)} Xanax / {ecap} Ecstasy dose cap"
+    return f"{_policy_field(policy, 'dose_cap')}-dose cap"
+
+
 def assess_manual_claim(policy, parsed, now):
     """Validate a parsed overdose against a policy. Returns (ok, error).
     ok=False means reject the request without saving a claim.
@@ -2087,7 +2100,7 @@ def assess_manual_claim(policy, parsed, now):
     if not in_coverage(policy, t):
         if _policy_field(policy, "end_reason") == "dose_cap" and t > policy["end_time"]:
             return False, (f"This overdose was at {format_tct(t)} TCT, after this policy's "
-                           f"{_policy_field(policy, 'dose_cap')}-dose cap was reached (coverage ended at "
+                           f"{_dose_cap_phrase(policy)} was reached (coverage ended at "
                            f"{format_tct(policy['end_time'])} TCT), so it is not covered.")
         return False, f"This overdose was at {format_tct(t)} TCT, which is outside this policy's coverage."
     return True, None
@@ -2201,11 +2214,11 @@ def payment_auto_create(conn, eid, p, ptype, ts, raw, now, activated):
     cur = conn.execute(
         """INSERT INTO policies (player_id, player_name, policy_type, message, premium, xanax_sent, created_at, end_time,
                                  max_claims, has_overdose_x, status, duration_hours, test_mode, faction_id, faction_name,
-                                 odx_detected_at, loyalty_disabled, dose_cap, multiplier, tier_ladder, payout_version,
+                                 odx_detected_at, loyalty_disabled, dose_cap, ecstasy_dose_cap, multiplier, tier_ladder, payout_version,
                                  odx_declared, odx_source)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 'pending', ?, 0, NULL, NULL, NULL, ?, ?, ?, ?, ?, 0, 'none')""",
+           VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 'pending', ?, 0, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?, 0, 'none')""",
         (pid, name, ptype, cfg["message"], premium, premium, ts, cfg["max_claims"], cfg["hours"],
-         int(not cfg.get("loyalty", True)), int(cfg.get("dose_cap", 0)), _registered_multiplier(ptype, premium),
+         int(not cfg.get("loyalty", True)), int(cfg.get("dose_cap", 0)), int(cfg.get("ecstasy_dose_cap", 0)), _registered_multiplier(ptype, premium),
          STACKCAT_LADDER_CURRENT if ptype in PAYOUT_TIERS else None, PAYOUT_VERSION_CURRENT.get(ptype)))
     row = conn.execute("SELECT * FROM policies WHERE id = ?", (cur.lastrowid,)).fetchone()
     ok, _ = activate(conn, row, ts, now)
@@ -2511,6 +2524,18 @@ def verify_claim_counters(conn, policy, drug, now, stats=None, exclude_claim_id=
                               + f". An overdose on dose {cap} or earlier is covered; one after the cap is not. "
                               "The counters cannot show which dose this overdose was, so the owner must review it")
             return info["verdict"], info
+    ecstasy_cap = int(_policy_field(policy, "ecstasy_dose_cap", 0) or 0)
+    if ecstasy_cap > 0 and drug == "ecstasy":
+        info["ecstasy_dose_cap"] = ecstasy_cap
+        if info["drug_delta"] > ecstasy_cap:
+            info["verdict"] = "unconfirmed"
+            prev_eused = _policy_field(policy, "ecstasy_doses_used")
+            info["reason"] = (f"Ecstasy dose cap: the Ecstasy taken counter rose by {info['drug_delta']} since activation "
+                              f"(Ecstasy {baseline.get(drug)}→{current.get(drug)}), past the {ecstasy_cap}-dose Ecstasy cap"
+                              + (f" (last recorded before this check: {prev_eused} of {ecstasy_cap})" if prev_eused is not None else "")
+                              + f". An overdose on Ecstasy dose {ecstasy_cap} or earlier is covered; one after the cap is not. "
+                              "The counters cannot show which dose this overdose was, so the owner must review it")
+            return info["verdict"], info
     max_doses = None if cap > 0 else POLICIES.get(policy["policy_type"], {}).get("max_doses")
     if max_doses and drug == "xanax" and info["drug_delta"] > max_doses:
         info["verdict"] = "unconfirmed"
@@ -2645,7 +2670,7 @@ def classify_overdose(conn, player_id, od_count, drug, candidates, t0, t1, now, 
         if capped and (drug is None or drug in POLICY_DRUGS[capped["policy_type"]]):
             return ("not_covered", None, capped["id"],
                     f"Not covered: {_policy_label(capped)} ended at {format_tct(capped['end_time'])} TCT because its "
-                    f"{capped['dose_cap']}-dose cap was reached; this overdose happened after the cap.")
+                    f"{_dose_cap_phrase(capped)} was reached; this overdose happened after the cap.")
         return "not_covered", None, None, "No policy was active at that time."
     full = [p for p in pols if p["paid_at"] <= t0 and p["end_time"] >= t1]
     partial = [p for p in pols if p not in full]
@@ -2717,28 +2742,52 @@ def od_check_player(conn, player_id, stats, now):
 
 
 def update_dose_usage(conn, player_id, stats, now, prev=None):
-    """Live per-policy dose tracking for policies with a dose cap (30-Day Monthly Flex; Weekly / Catastrophic Stack rows sold since t127u).
+    """Live per-policy dose tracking for policies with a dose cap (30-Day Monthly Flex; Weekly / Catastrophic Stack rows sold since t127u;
+    Happy Jump rows sold since t425u, which also have an Ecstasy cap).
     doses_used = current Xanax taken counter - the policy's baseline snapshot (never decreases, floored at 0).
+    ecstasy_doses_used = the same for the Ecstasy taken counter, for rows with ecstasy_dose_cap > 0.
     When doses_used reaches the cap, coverage ends now: end_time = now, end_reason = 'dose_cap'.
+    t425u: a row with both caps (Happy Jump: 4 Xanax / 1 Ecstasy) ends only once BOTH caps are reached, so the 4th Xanax
+    alone does not end coverage while the Ecstasy dose is still unused.
     Returns a list of (policy_id, doses_used, cap_reached)."""
     x = stats.get("xanax") if stats else None
-    if x is None:
+    e = stats.get("ecstasy") if stats else None
+    if x is None and e is None:
         return []
     since = prev["checked_at"] if prev is not None else 0
-    rows = conn.execute("""SELECT p.*, s.xanax AS base_xanax FROM policies p JOIN policy_snapshots s ON s.policy_id = p.id
-                           WHERE p.player_id = ? AND p.status IN ('active', 'expired') AND p.dose_cap > 0 AND p.end_time > 0
+    rows = conn.execute("""SELECT p.*, s.xanax AS base_xanax, s.ecstasy AS base_ecstasy FROM policies p JOIN policy_snapshots s ON s.policy_id = p.id
+                           WHERE p.player_id = ? AND p.status IN ('active', 'expired') AND (p.dose_cap > 0 OR p.ecstasy_dose_cap > 0) AND p.end_time > 0
                              AND p.end_reason IS NULL AND p.end_time > ?""", (player_id, since)).fetchall()
     out = []
     for r in rows:
-        if r["base_xanax"] is None:
-            continue
-        used = max(0, int(x) - int(r["base_xanax"]), int(r["doses_used"] or 0))
-        conn.execute("UPDATE policies SET doses_used = ?, doses_checked_at = ? WHERE id = ?", (used, now, r["id"]))
-        reached = used >= r["dose_cap"] and status_of(r, now) == "active"
+        cap = int(r["dose_cap"] or 0)
+        ecap = int(_policy_field(r, "ecstasy_dose_cap", 0) or 0)
+        used = int(r["doses_used"] or 0)
+        eused = int(_policy_field(r, "ecstasy_doses_used") or 0)
+        if cap > 0:
+            if r["base_xanax"] is None or x is None:
+                if ecap <= 0:
+                    continue
+            else:
+                used = max(0, int(x) - int(r["base_xanax"]), used)
+                conn.execute("UPDATE policies SET doses_used = ?, doses_checked_at = ? WHERE id = ?", (used, now, r["id"]))
+        if ecap > 0 and r["base_ecstasy"] is not None and e is not None:
+            eused = max(0, int(e) - int(r["base_ecstasy"]), eused)
+            conn.execute("UPDATE policies SET ecstasy_doses_used = ?, doses_checked_at = ? WHERE id = ?", (eused, now, r["id"]))
+        if ecap > 0:
+            reached = (cap <= 0 or used >= cap) and eused >= ecap and status_of(r, now) == "active"
+        else:
+            if r["base_xanax"] is None or x is None:
+                continue
+            reached = used >= cap and status_of(r, now) == "active"
         if reached:
             conn.execute("""UPDATE policies SET end_time = ?, end_reason = 'dose_cap', cap_reached_at = ? WHERE id = ?""",
                          (min(r["end_time"], now), now, r["id"]))
-            log.info("Policy %s: dose cap reached (%s of %s Xanax doses); coverage ended", r["id"], used, r["dose_cap"])
+            if ecap > 0:
+                log.info("Policy %s: dose caps reached (%s of %s Xanax, %s of %s Ecstasy); coverage ended",
+                         r["id"], used, cap, eused, ecap)
+            else:
+                log.info("Policy %s: dose cap reached (%s of %s Xanax doses); coverage ended", r["id"], used, cap)
         out.append((r["id"], used, reached))
     return out
 
@@ -3461,6 +3510,25 @@ def _dose_fields(r, now):
             "end_reason": reason, "end_reason_label": END_REASON_LABELS.get(reason) if reason else None}
 
 
+def _customer_status_label(r, st, now):
+    label = status_label_of(r, st, now)
+    if r["policy_type"] == "fulljump" and label == "Ended (dose cap reached)":
+        return STATUS_LABELS.get("expired", "Expired")
+    return label
+
+
+def _customer_dose_fields(r, now):
+    """Dose fields for the customer's own policy history. t425u: Happy Jump dose caps are enforced back-end only, so
+    they are not shown to customers (dose fields stay empty and a dose-cap ending reads as a normal expiry)."""
+    d = _dose_fields(r, now)
+    if r["policy_type"] == "fulljump":
+        d.update(dose_cap=None, doses_used=None, doses_remaining=None, doses_checked_at=None)
+        if d.get("end_reason") == "dose_cap":
+            d["end_reason"] = "duration" if r["end_time"] and r["end_time"] <= now else None
+            d["end_reason_label"] = END_REASON_LABELS.get(d["end_reason"]) if d["end_reason"] else None
+    return d
+
+
 def query_policies(conn, now, flt):
     params = []
     where = _policy_where(flt, params)
@@ -3768,6 +3836,8 @@ def _metric_loss_by_tier(conn, use, now):
 def covered_dose_limit(ptype):
     """Doses a policy type covers when none are tracked: dose cap, max doses, number of stack tiers, else a fixed count."""
     cfg = POLICIES.get(ptype, {})
+    if ptype == "fulljump":   # t425u: dose_cap 4 counts Xanax only; the covered-dose figure stays 4 Xanax + 1 Ecstasy
+        return 5
     if cfg.get("dose_cap"):
         return int(cfg["dose_cap"])
     if cfg.get("max_doses"):
@@ -4557,11 +4627,11 @@ def credit_unmatched(conn, item_id, now, policy_id=None, create=False, confirm=F
         cur = conn.execute(
             """INSERT INTO policies (player_id, player_name, policy_type, message, premium, xanax_sent, created_at, end_time,
                                      max_claims, has_overdose_x, status, duration_hours, test_mode, faction_id, faction_name,
-                                     odx_detected_at, loyalty_disabled, dose_cap, multiplier, tier_ladder, payout_version,
+                                     odx_detected_at, loyalty_disabled, dose_cap, ecstasy_dose_cap, multiplier, tier_ladder, payout_version,
                                      odx_declared, odx_source)
-               VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 'pending', ?, 0, NULL, NULL, NULL, ?, ?, ?, ?, ?, 0, 'none')""",
+               VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 'pending', ?, 0, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?, 0, 'none')""",
             (u["sender_id"], name, ptype, cfg["message"], premium, premium, now, cfg["max_claims"], cfg["hours"],
-             int(not cfg.get("loyalty", True)), int(cfg.get("dose_cap", 0)), _registered_multiplier(ptype, premium),
+             int(not cfg.get("loyalty", True)), int(cfg.get("dose_cap", 0)), int(cfg.get("ecstasy_dose_cap", 0)), _registered_multiplier(ptype, premium),
              STACKCAT_LADDER_CURRENT if ptype in PAYOUT_TIERS else None, PAYOUT_VERSION_CURRENT.get(ptype)))
         policy_id = cur.lastrowid
         warnings = c["warnings"]
@@ -4577,11 +4647,11 @@ def credit_unmatched(conn, item_id, now, policy_id=None, create=False, confirm=F
         cur = conn.execute(
             """INSERT INTO policies (player_id, player_name, policy_type, message, premium, xanax_sent, created_at, end_time,
                                      max_claims, has_overdose_x, status, duration_hours, test_mode, faction_id, faction_name,
-                                     odx_detected_at, loyalty_disabled, dose_cap, multiplier, tier_ladder, payout_version,
+                                     odx_detected_at, loyalty_disabled, dose_cap, ecstasy_dose_cap, multiplier, tier_ladder, payout_version,
                                      odx_declared, odx_source)
-               VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 'pending', ?, 0, NULL, NULL, NULL, ?, ?, ?, ?, ?, 0, 'none')""",
+               VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 'pending', ?, 0, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?, 0, 'none')""",
             (u["sender_id"], name, ptype, cfg["message"], premium, premium, now, cfg["max_claims"], cfg["hours"],
-             int(not cfg.get("loyalty", True)), int(cfg.get("dose_cap", 0)), _registered_multiplier(ptype, premium),
+             int(not cfg.get("loyalty", True)), int(cfg.get("dose_cap", 0)), int(cfg.get("ecstasy_dose_cap", 0)), _registered_multiplier(ptype, premium),
              STACKCAT_LADDER_CURRENT if ptype in PAYOUT_TIERS else None, PAYOUT_VERSION_CURRENT.get(ptype)))
         policy_id = cur.lastrowid
         warnings = c["warnings"]
@@ -5796,6 +5866,9 @@ def compute_liability(conn, now, reserve=None):
         possible = remaining
         if covered and left is not None and _policy_field(r, "end_reason") != "dose_cap":
             possible = max(0, min(remaining, left))
+            ecap = int(_policy_field(r, "ecstasy_dose_cap", 0) or 0)
+            if ecap > 0 and int(_policy_field(r, "ecstasy_doses_used") or 0) < ecap:
+                possible = remaining   # t425u: Happy Jump stays covered until both the Xanax and Ecstasy caps are reached
         per, drug, tier = policy_max_claim_payout(conn, r, now)
         exposure = possible * per
         mult = _policy_field(r, "multiplier") or policy_multiplier(r["policy_type"], r["premium"]) or 1
@@ -6647,9 +6720,9 @@ def history(player_id=None):
             "created_at": r["created_at"], "paid_at": r["paid_at"], "end_time": r["end_time"] or None,
             "max_claims": r["max_claims"], "claims_used": r["claims_used"],
             "has_overdose_x": bool(r["has_overdose_x"]),
-            "status": st, "status_label": status_label_of(r, st, now), "note": rename_policy_display(r["note"]),
+            "status": st, "status_label": _customer_status_label(r, st, now), "note": rename_policy_display(r["note"]),
             "active": int(st == "active"), "claimable": int(bool(claimable(r, now))),
-            **_dose_fields(r, now),
+            **_customer_dose_fields(r, now),
             "multiplier": _policy_field(r, "multiplier"),   # t339u: Renew pre-selects the same coverage (priced today)
             **renewal_info(r, st, now, rows),
         })
@@ -6699,6 +6772,8 @@ def coverage_lookup(torn_id):
                     "status": st, "claims_used": int(r["claims_used"] or 0), "max_claims": int(r["max_claims"] or 0)}
             if st == "active" and r["paid_at"]:
                 cap, used, left = dose_info(r)
+                if r["policy_type"] == "fulljump":   # t425u: Happy Jump caps are back-end only
+                    cap, used, left = None, None, None
                 active.append(dict(base, status_label="Active", starts_at=r["paid_at"], ends_at=r["end_time"],
                                    claims_left=max(0, base["max_claims"] - base["claims_used"]),
                                    dose_cap=cap, doses_used=used, doses_remaining=left,
@@ -6707,7 +6782,7 @@ def coverage_lookup(torn_id):
                 pending.append(dict(base, status_label="Pending payment", registered_at=r["created_at"],
                                     pay_by=int(r["created_at"]) + PENDING_TTL, premium=int(r["premium"] or 0)))
             elif r["paid_at"] and st in ("expired", "claimed") and r["end_time"] and now - int(r["end_time"]) <= COVERAGE_LOOKUP_RECENT:
-                ended.append(dict(base, status_label=status_label_of(r, st, now), ends_at=r["end_time"]))
+                ended.append(dict(base, status_label=_customer_status_label(r, st, now), ends_at=r["end_time"]))
     finally:
         conn.close()
     recent = [] if (active or pending) else ended[:3]
@@ -6913,12 +6988,12 @@ def register():
             cur = conn.execute(
                 """INSERT INTO policies (player_id, player_name, policy_type, message, premium, xanax_sent,
                                          created_at, end_time, max_claims, has_overdose_x, status, duration_hours,
-                                         test_mode, faction_id, faction_name, odx_detected_at, loyalty_disabled, dose_cap, multiplier, tier_ladder, payout_version,
+                                         test_mode, faction_id, faction_name, odx_detected_at, loyalty_disabled, dose_cap, ecstasy_dose_cap, multiplier, tier_ladder, payout_version,
                                          odx_declared, odx_source)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (player_id, name, policy_type, cfg["message"], premium, premium, now,
                  cfg["max_claims"], int(odx), cfg["hours"], int(test_mode),
-                 fac_id, fac_name, now if odx_detected else None, int(not cfg.get("loyalty", True)), int(cfg.get("dose_cap", 0)),
+                 fac_id, fac_name, now if odx_detected else None, int(not cfg.get("loyalty", True)), int(cfg.get("dose_cap", 0)), int(cfg.get("ecstasy_dose_cap", 0)),
                  _registered_multiplier(policy_type, premium),
                  STACKCAT_LADDER_CURRENT if policy_type in PAYOUT_TIERS else None,
                  PAYOUT_VERSION_CURRENT.get(policy_type), int(declared), odx_source))
@@ -6939,7 +7014,7 @@ def register():
                     "status": status_of(row, now), "required_message": cfg["message"], "premium_xanax": premium,
                     "send_to": f"OompaX [{OWNER_ID}]", "pay_within_hours": PENDING_TTL // 3600,
                     "has_overdose_x": odx, "odx_source": odx_source, "odx_declared": declared, "end_time": row["end_time"] or None, "max_claims": cfg["max_claims"],
-                    "dose_cap": cfg.get("dose_cap")})
+                    "dose_cap": None if policy_type == "fulljump" else cfg.get("dose_cap")})
 
 
 def _norm_event_text(t):
