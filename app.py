@@ -5983,6 +5983,16 @@ def compute_liability(conn, now, reserve=None):
         res.update({"configured": True, "source": "request", "xanax": int(reserve),
                     "covers": int(reserve) >= total, "shortfall": max(0, total - int(reserve)),
                     "ratio": round(int(reserve) / total, 3) if total else None})
+    else:
+        # t448u: no what-if reserve typed -> compare with the Xanax held, read exactly as At-a-glance reads it
+        st = reserve_status(conn, now)
+        if st["xanax"] is not None:
+            held = int(st["xanax"])
+            held_label = st["source_label"]
+            res.update({"configured": True, "source": st["source"], "source_label": held_label, "xanax": held,
+                        "covers": held >= total, "shortfall": max(0, total - held),
+                        "ratio": round(held / total, 3) if total else None})
+    res["source_label"] = res.get("source_label") or ("what-if input (not stored)" if reserve is not None else None)
     pols.sort(key=lambda x: (-x["liability"], x["policy_id"]))
     return {"generated_at": now, "unit": "xanax", "totals": tot, "claims_owed": owed,
             "total_exposure": total, "reserve": res,
@@ -6296,26 +6306,52 @@ def _uw_last_xanax_price(conn):
 
 
 def uw_reserves(conn, now, liability, claims, expected, referrals, reserve=None, cash=None):
-    """Available reserves vs what is owed. The app holds no inventory or money data (it never reads the owner's items or
-    cash), so available Xanax / cash are a data gap unless the owner types what-if amounts (not stored)."""
+    """Available reserves vs what is owed. t448u: the Xanax held comes from reserve_status (the same figure At-a-glance
+    shows: Torn inventory, your manual count, or the app's ledger estimate) unless the owner types a what-if Xanax amount,
+    which overrides it and is never stored. Cash is never fetched; it only counts when entered as a what-if ($),
+    converted at the configured Xanax price."""
     max_need = round(liability["total_exposure"] + referrals["outstanding_xanax"], 2)
     exp_need = round(claims["totals"]["to_pay_xanax"] + claims["totals"]["review_stored_xanax"]
                      + expected["totals"]["expected_xanax"] + referrals["outstanding_xanax"], 2)
-    price, price_at = _uw_last_xanax_price(conn)
+    last_price, price_at = _uw_last_xanax_price(conn)
+    price = configured_xanax_price(conn)
     cash_x = round(cash / price, 2) if (cash is not None and price) else None
+    st = reserve_status(conn, now)
+    held = int(st["xanax"]) if st["xanax"] is not None else None
+    held_src = st["source"] if held is not None else None
+    held_label = st["source_label"] if held is not None else None
+    what_if = reserve is not None or cash is not None
+    xan = reserve if reserve is not None else held
     avail = None
-    if reserve is not None or cash_x is not None:
-        avail = round((reserve or 0) + (cash_x or 0), 2)
-    return {"data_available": False, "gap": "No Xanax inventory or cash balance is recorded or fetched by the app.",
-            "xanax_reserve": reserve, "cash_reserve": cash, "source": "what-if input (not stored)" if avail is not None else None,
-            "xanax_price_usd": price, "xanax_price_recorded_at": price_at, "cash_in_xanax": cash_x,
+    if xan is not None or cash_x is not None:
+        avail = round((xan or 0) + (cash_x or 0), 2)
+    if reserve is not None:
+        source = "what-if input (not stored)"
+    elif held is not None:
+        source = held_label + (" + cash what-if (not stored)" if cash is not None else "")
+    elif cash_x is not None:
+        source = "what-if input (not stored)"
+    else:
+        source = None
+    gap = None
+    if held is None and reserve is None:
+        gap = "No Xanax count is available from Torn inventory, a manual count or the app's records."
+    return {"data_available": avail is not None, "gap": gap,
+            "xanax_reserve": xan, "cash_reserve": cash, "source": source,
+            "what_if": what_if, "held_xanax": held, "held_source": held_src, "held_source_label": held_label,
+            "held_as_of": st["as_of"] if held is not None else None,
+            "xanax_used_from": ("what-if" if reserve is not None else (held_src if held is not None else None)),
+            "xanax_price_usd": price, "last_claim_xanax_price_usd": last_price, "xanax_price_recorded_at": price_at,
+            "cash_in_xanax": cash_x,
             "available_xanax": avail, "max_need_xanax": max_need, "expected_need_xanax": exp_need,
             "covers_max": None if avail is None else avail >= max_need,
             "covers_expected": None if avail is None else avail >= exp_need,
             "shortfall_max": None if avail is None else round(max(0, max_need - avail), 2),
+            "surplus_max": None if avail is None else round(max(0, avail - max_need), 2),
             "method": ("Maximum need = total liability exposure (maximum outstanding + claims to pay + in-review upper bound) + "
                        "referral obligations. Expected need = claims to pay + in review (calculated) + expected future claims "
-                       "+ referral obligations. Cash is converted at the last Xanax price recorded on a paid claim.")}
+                       "+ referral obligations. Xanax held is read the same way as At-a-glance (Torn inventory, your manual "
+                       "count, or the app's records). Cash is converted at the configured Xanax price.")}
 
 
 UW_SECTIONS = ["liability", "premiums", "claims", "expected", "od_rates", "referrals", "reserves", "profitability"]

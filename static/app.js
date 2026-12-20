@@ -1792,13 +1792,22 @@
       }
       if (d.reserves) {
         const V = d.reserves, yn = v => v === null || v === undefined ? "–" : (v ? "Yes" : "No");
-        uwText("uw-reserves-gap", V.available_xanax === null ? "Data gap: " + V.gap + " Enter what you hold to compare (not saved)." : "Using your what-if amounts (not saved). " + V.gap);
+        let gapLine;
+        if (V.available_xanax === null) {
+          gapLine = "Data gap: " + (V.gap || "No Xanax count is available.") + " Enter what you hold to compare (not saved).";
+        } else if (V.what_if) {
+          gapLine = "Using your what-if amounts (not saved)." + (V.held_xanax !== null && V.held_xanax !== undefined ? " Xanax held: " + uwN(V.held_xanax) + " (" + V.held_source_label + ")." : "") + " Cash balance is not fetched unless entered as a what-if.";
+        } else {
+          gapLine = "Using the Xanax you hold: " + uwN(V.held_xanax) + " (" + V.held_source_label + "), the same figure as At-a-glance. Cash balance is not fetched unless entered as a what-if.";
+        }
+        uwText("uw-reserves-gap", gapLine);
         uwTiles("uw-reserves-tiles", [
           ["Available", V.available_xanax === null ? "Not recorded" : uwN(V.available_xanax) + " Xanax",
-            V.cash_reserve === null ? "no cash entered" : (V.cash_in_xanax === null ? "$" + uwN(V.cash_reserve) + " (no recorded Xanax price)" : "$" + uwN(V.cash_reserve) + " = " + uwN(V.cash_in_xanax) + " Xanax at $" + uwN(V.xanax_price_usd))],
+            (V.xanax_used_from && V.xanax_used_from !== "what-if" ? "Xanax held: " + uwN(V.held_xanax) + " (" + V.held_source_label + ") · " : "") +
+            (V.cash_reserve === null ? (V.xanax_used_from === "what-if" ? "what-if Xanax (not saved) · no cash entered" : "no cash entered") : (V.cash_in_xanax === null ? "$" + uwN(V.cash_reserve) + " (no recorded Xanax price)" : "$" + uwN(V.cash_reserve) + " = " + uwN(V.cash_in_xanax) + " Xanax at $" + uwN(V.xanax_price_usd)))],
           ["Maximum need", uwN(V.max_need_xanax) + " Xanax", "covered: " + yn(V.covers_max) + (V.shortfall_max ? " · short " + uwN(V.shortfall_max) : "")],
           ["Expected need", uwN(V.expected_need_xanax) + " Xanax", "covered: " + yn(V.covers_expected)],
-          ["Xanax price", V.xanax_price_usd ? "$" + uwN(V.xanax_price_usd) : "Not recorded", "last price on a paid claim"]
+          ["Xanax price", V.xanax_price_usd ? "$" + uwN(V.xanax_price_usd) : "Not recorded", "configured price per Xanax"]
         ], ["od-tone-green", "od-tone-amber", "od-tone-sky", "od-tone-violet"]);
         uwText("uw-reserves-basis", V.method);
       }
@@ -1841,8 +1850,8 @@
       });
       const r = L.reserve || {};
       document.getElementById("uw-liability-reserve").textContent = r.configured
-        ? "Reserve " + n(r.xanax) + " Xanax: " + (r.covers ? "covers the total exposure." : "short by " + n(r.shortfall) + " Xanax.")
-        : "No reserve setting is configured; compare the total exposure with the Xanax you hold.";
+        ? (r.source && r.source !== "request" ? "Xanax held: " : "Reserve ") + n(r.xanax) + " Xanax" + (r.source && r.source !== "request" && r.source_label ? " (" + r.source_label + ")" : "") + ": " + (r.covers ? "covers the total exposure." : "short by " + n(r.shortfall) + " Xanax.")
+        : "No Xanax count is available; compare the total exposure with the Xanax you hold (what-if input).";
       const body = document.getElementById("uw-liability-types");
       body.textContent = "";
       (L.by_type || []).forEach(g => {
