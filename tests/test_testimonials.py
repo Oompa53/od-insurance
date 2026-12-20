@@ -158,7 +158,7 @@ def test_share_your_experience_is_right_under_select_your_policy():
     between = HTML[buy_end + len("\n  </div>"):share]
     assert re.sub(r"<!--.*?-->", "", between, flags=re.S).strip() == "", between
     for later in ('<section id="customer-status"', '<section id="how-it-works"', '<section id="claim-bot"',
-                  '<section id="owner-dashboard"', '<section id="testimonials"', '<section id="contact"'):
+                  '<section id="owner-dashboard"', '<section id="contact"'):   # t451u: reviews moved above Select Your Policy
         assert share < HTML.index(later), later
     seg = HTML[share:HTML.index("</section>", share)]
     assert '<summary class="od-feedback-title">Your feedback matters — tell us how we did!</summary>' in seg   # t399u

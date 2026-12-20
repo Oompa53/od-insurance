@@ -52,6 +52,20 @@
     <p id="sales-banner-text" class="text-sm text-amber-200 mt-1"></p>
   </div>
 
+  <!-- t340u / t451u: approved customer testimonials only; the section stays hidden when there are none.
+       t451u: a collapsible card (closed by default) right above Select Your Policy. -->
+  <section id="testimonials" class="hidden collapsible-card card rounded-xl p-6 mb-8" aria-labelledby="testimonials-title">
+    <div class="collapse-head">
+      <h2 id="testimonials-title" class="text-2xl font-bold text-orange-400 mb-4">What Customers Say <span id="testimonials-count" class="text-base font-semibold text-slate-400"></span></h2>
+      <button type="button" id="toggle-testimonials" class="collapse-toggle" data-click="toggleCollapsible" data-args='["testimonials"]' aria-expanded="false" aria-controls="testimonials-body" aria-labelledby="testimonials-title">
+        <svg class="store-section-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+    </div>
+    <div id="testimonials-body" class="collapse-body" hidden>
+    <div id="testimonials-list" class="grid gap-3 md:grid-cols-2"></div>
+    </div>
+  </section>
+
   <div id="buy-a-policy">
     <div class="buy-policy-head">
       <h2 id="buy-a-policy-title" class="buy-policy-title">Select Your Policy</h2>
@@ -1032,12 +1046,6 @@
         </div>
       </div>
     </div>
-  </section>
-
-  <!-- t340u: approved customer testimonials only; the section stays hidden when there are none -->
-  <section id="testimonials" class="hidden card rounded-xl p-6 mb-8" aria-labelledby="testimonials-title">
-    <h2 id="testimonials-title" class="text-2xl font-bold text-orange-400 mb-4">What Customers Say</h2>
-    <div id="testimonials-list" class="grid gap-3 md:grid-cols-2"></div>
   </section>
 
   <section id="contact" class="quicknav-target card rounded-xl p-6 mb-8 text-center">

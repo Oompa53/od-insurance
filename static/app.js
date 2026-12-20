@@ -2826,7 +2826,9 @@
         const d = await res.json();
         items = res.ok && d && Array.isArray(d.testimonials) ? d.testimonials : [];
       } catch (e) { items = []; }
-      if (!items.length) { list.innerHTML = ""; sec.classList.add("hidden"); return; }
+      const cnt = document.getElementById("testimonials-count");
+      if (!items.length) { list.innerHTML = ""; if (cnt) cnt.textContent = ""; sec.classList.add("hidden"); return; }
+      if (cnt) cnt.textContent = "(" + items.length + (items.length === 1 ? " review" : " reviews") + ")";   // t451u
       list.innerHTML = items.map(t => `
         <figure class="bg-slate-800/50 rounded p-3" data-testimonial="${Number(t.id)}">
           <blockquote class="text-slate-200">&ldquo;${t.text}&rdquo;</blockquote>
