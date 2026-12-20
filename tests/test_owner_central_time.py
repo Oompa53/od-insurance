@@ -1,4 +1,4 @@
-"""t391u: Owner Dashboard timestamps display in US Central Time (America/Chicago, CST/CDT)."""
+"""t391u/t422u: Owner Dashboard timestamps display as Torn date DD/MM/YY + TCT, then US Central (CST/CDT)."""
 import calendar
 import json
 import os
@@ -22,7 +22,7 @@ def _ts(y, mo, d, h, mi, s=0):
 
 def _fmt(values):
     js = _src("static/app.js")
-    start = js.index("    function fmtTime(ts)")
+    start = js.index("    const tornDate =")
     end = js.index("    function playerLink(")
     code = js[start:end] + "\nconsole.log(JSON.stringify(INPUT.map(v => fmtCentral(v))));"
     code = "const INPUT = " + json.dumps(values) + ";\n" + code
@@ -32,12 +32,12 @@ def _fmt(values):
 
 @pytest.mark.skipif(NODE is None, reason="node not installed")
 def test_central_winter_is_cst():
-    assert _fmt([_ts(2026, 12, 17, 23, 58, 6)]) == ["12/17/26, 5:58 PM CST"]
+    assert _fmt([_ts(2026, 12, 17, 23, 58, 6)]) == ["17/12/26 23:58 TCT / 17:58 CST"]
 
 
 @pytest.mark.skipif(NODE is None, reason="node not installed")
 def test_central_summer_is_cdt():
-    assert _fmt([_ts(2026, 7, 15, 18, 30)]) == ["07/15/26, 1:30 PM CDT"]
+    assert _fmt([_ts(2026, 7, 15, 18, 30)]) == ["15/07/26 18:30 TCT / 13:30 CDT"]
 
 
 @pytest.mark.skipif(NODE is None, reason="node not installed")
@@ -45,8 +45,8 @@ def test_central_dst_transitions_and_rollover():
     # 2026 DST: starts Mar 8 08:00 UTC, ends Nov 1 07:00 UTC. 03:00 UTC Dec 18 is 9 PM CST Dec 17.
     got = _fmt([_ts(2026, 3, 8, 7, 59), _ts(2026, 3, 8, 8, 0), _ts(2026, 11, 1, 6, 59), _ts(2026, 11, 1, 7, 0),
                 _ts(2026, 12, 18, 3, 0), None])
-    assert got == ["03/08/26, 1:59 AM CST", "03/08/26, 3:00 AM CDT", "11/01/26, 1:59 AM CDT",
-                   "11/01/26, 1:00 AM CST", "12/17/26, 9:00 PM CST", "—"]
+    assert got == ["08/03/26 07:59 TCT / 01:59 CST", "08/03/26 08:00 TCT / 03:00 CDT", "01/11/26 06:59 TCT / 01:59 CDT",
+                   "01/11/26 07:00 TCT / 01:00 CST", "18/12/26 03:00 TCT / 17/12/26 21:00 CST", "—"]
 
 
 def test_dashboard_uses_central_and_customer_keeps_tct():
@@ -55,7 +55,7 @@ def test_dashboard_uses_central_and_customer_keeps_tct():
     # customer renewal reminders stay in TCT
     assert "ends ${fmtTime(p.end_time)}" in js
     assert "Expired on ${fmtTime(p.end_time)}." in js
-    assert js.count("fmtTime(") == 5  # t420u fmtPolicyTs calls fmtTime; definition + fallback inside fmtCentral + two customer reminders
+    assert js.count("fmtTime(") == 4  # definition + fmtCentral + two customer reminders
     for needle in ["fmtCentral(c.od_time)", "fmtPolicyTs(p.created_at)", "fmtPolicyTs(p.paid_at)",   # t420u: Policies shows TCT then Central
                    "fmtCentral(r.created_at)", "fmtCentral(t.created_at)", "fmtCentral(u.event_time)",
                    'uwText("uw-asof", "As of " + fmtCentral(d.generated_at))',
@@ -66,5 +66,5 @@ def test_dashboard_uses_central_and_customer_keeps_tct():
 def test_no_tct_left_in_dashboard_rendered_times():
     js = _src("static/app.js")
     assert '+ " TCT"' not in js.replace('if (upd) upd.textContent = "Updated " + (d.generated_at ? fmtCentral(d.generated_at) : d.updated_tct + " TCT");', "") \
-        .replace('function fmtTime(ts) { return ts ? new Date(ts * 1000).toISOString().slice(0, 16).replace("T", " ") + " TCT" : "—"; }', "") \
+        .replace('function fmtTime(ts) { return ts ? tornDate(new Date(ts * 1000).toISOString()) + new Date(ts * 1000).toISOString().slice(10, 16).replace("T", " ") + " TCT" : "—"; }', "") \
         .replace("fmtPolicyTs", "")   # t420u: Policies-only dual-time helper, checked in test_policies_dual_time.py

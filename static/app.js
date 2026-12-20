@@ -1224,37 +1224,28 @@
     function esc(v) {
       return String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     }
-    function fmtTime(ts) { return ts ? new Date(ts * 1000).toISOString().slice(0, 16).replace("T", " ") + " TCT" : "—"; }
-    // t391u: Owner Dashboard times in US Central Time (America/Chicago, CST/CDT automatically). Display only;
-    // stored Unix timestamps and customer-facing TCT times are unchanged.
+    // t422u: Torn date format DD/MM/YY everywhere a timestamp is displayed.
+    const tornDate = iso => iso.slice(8, 10) + "/" + iso.slice(5, 7) + "/" + iso.slice(2, 4);   // "2026-12-20" -> "20/12/26"
+    function fmtTime(ts) { return ts ? tornDate(new Date(ts * 1000).toISOString()) + new Date(ts * 1000).toISOString().slice(10, 16).replace("T", " ") + " TCT" : "—"; }
+    // t391u: Owner Dashboard times were US Central only. t422u: every Owner Dashboard timestamp now shows the Torn date +
+    // TCT first, then US Central (America/Chicago, CST/CDT automatically), 24-hour. Display only; stored Unix timestamps unchanged.
     const OWNER_TIME_COLS = new Set(["created_at", "paid_at", "end_time", "od_time", "event_time", "resolved_at", "refunded_at", "expires_at", "detected_at", "registered_at", "first_paid_at"]);
     function fmtCentral(ts, fallback) {
       if (!ts) return fallback === undefined ? "—" : fallback;
-      try {
-        const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", year: "numeric", month: "2-digit",
-          day: "2-digit", hour: "numeric", minute: "2-digit", hour12: true, timeZoneName: "short" }).formatToParts(new Date(ts * 1000));
-        const g = t => (parts.find(p => p.type === t) || {}).value || "";
-        return g("month") + "/" + g("day") + "/" + g("year").slice(-2) + ", " + g("hour") + ":" + g("minute") + " " + g("dayPeriod").toUpperCase() + " " + g("timeZoneName");
-      } catch (e) {
-        return fmtTime(ts);
-      }
-    }
-    // t419u/t420u: Owner Dashboard Policies section only: date + TCT first, then US Central (CST/CDT).
-    // The Central date is added only when it differs from the TCT date, e.g. "2026-12-20 02:15 TCT / 2026-12-19 20:15 CST".
-    function fmtPolicyTs(ts) {
-      if (!ts) return "—";
       const tct = fmtTime(ts);
       try {
         const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", year: "numeric", month: "2-digit",
           day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZoneName: "short" }).formatToParts(new Date(ts * 1000));
         const g = t => (parts.find(p => p.type === t) || {}).value || "";
-        const cdate = g("year") + "-" + g("month") + "-" + g("day");
-        const tdate = tct.slice(0, 10);
-        return tct + " / " + (cdate === tdate ? "" : cdate + " ") + g("hour") + ":" + g("minute") + " " + g("timeZoneName");
+        const cdate = g("day") + "/" + g("month") + "/" + g("year").slice(-2);
+        // The Central date is added only when it differs from the TCT date, e.g. "09/12/26 02:24 TCT / 08/12/26 20:24 CST".
+        return tct + " / " + (cdate === tct.slice(0, 8) ? "" : cdate + " ") + g("hour") + ":" + g("minute") + " " + g("timeZoneName");
       } catch (e) {
         return tct;
       }
     }
+    // t419u-t422u: Owner Dashboard Policies section uses the same dashboard format.
+    const fmtPolicyTs = fmtCentral;
     function playerLink(id, name) {
       if (!id) return esc(name || "?");
       return `<a href="https://www.torn.com/profiles.php?XID=${encodeURIComponent(id)}" target="_blank" class="od-link">${esc(name || "?")} [${esc(id)}]</a>`;
@@ -1498,7 +1489,7 @@
         document.getElementById("report-totals").textContent = Object.keys(tot).length
           ? "Totals: " + Object.entries(tot).map(([k,v]) => k + " " + (v === null || v === undefined ? "—" : v)).join(" · ") : "";
         const cols = data.columns || [];
-        const rows = (data.rows || []).map(r => `<tr>${cols.map(c => `<td>${esc(c === "policy_type" ? policyDisplayName(r[c]) : (OWNER_TIME_COLS.has(c) && typeof r[c] === "number" && r[c] > 0 ? fmtCentral(r[c]) : r[c]))}</td>`).join("")}</tr>`);   // t391u
+        const rows = (data.rows || []).map(r => `<tr>${cols.map(c => `<td>${esc(c === "policy_type" ? policyDisplayName(r[c]) : (OWNER_TIME_COLS.has(c) && typeof r[c] === "number" && r[c] > 0 ? fmtCentral(r[c]) : ((c === "day" || c === "period") && typeof r[c] === "string" && /^\d{4}-\d{2}-\d{2}$/.test(r[c]) ? tornDate(r[c]) : r[c])))}</td>`).join("")}</tr>`);   // t391u
         document.getElementById("report-table").innerHTML = dashTable(cols, rows, "No rows for this report.");
         reportShownQuery = reportQueryKey();
         reportSelectionChanged();
@@ -2761,7 +2752,7 @@
       list.innerHTML = items.map(t => `
         <figure class="bg-slate-800/50 rounded p-3" data-testimonial="${Number(t.id)}">
           <blockquote class="text-slate-200">&ldquo;${t.text}&rdquo;</blockquote>
-          <figcaption class="text-xs text-slate-400 mt-2">&mdash; ${t.name || (t.verified === false ? "Customer" : "Verified customer")}, ${esc(t.date)}</figcaption>
+          <figcaption class="text-xs text-slate-400 mt-2">&mdash; ${t.name || (t.verified === false ? "Customer" : "Verified customer")}, ${esc(typeof t.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(t.date) ? tornDate(t.date) : t.date)}</figcaption>
         </figure>`).join("");
       sec.classList.remove("hidden");
     }
