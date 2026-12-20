@@ -2003,7 +2003,7 @@
           <td>${playerLink(p.player_id, p.player_name)}</td>
           <td class="od-strong">${esc(policyDisplayName(p.policy_type))}</td>
           <td class="od-r od-num">${esc(p.premium)}</td>
-          <td>${odBadge(p.status_label || p.status, OD_POLICY_TONE[p.status] || "mute")}${p.end_reason_label ? `<div class="od-sub">${esc(p.end_reason_label)}</div>` : ""}</td>
+          <td>${odBadge(p.status_label || p.status, OD_POLICY_TONE[p.status] || "mute")}${p.end_reason_label ? `<div class="od-sub">${esc(p.end_reason_label)}</div>` : ""}${p.manual_end_reason ? `<div class="od-sub">${esc(p.manual_end_reason)}</div>` : ""}${p.status === "active" && !p.refund_status ? `<div>${actBtn("End Coverage", ["endCoverage", Number(p.id)], "amber")}</div>` : ""}</td>
           <td class="od-nowrap">${fmtPolicyTs(p.created_at)}</td>
           <td class="od-nowrap">${fmtPolicyTs(p.paid_at)}</td>
           <td class="od-num od-nowrap">${esc(p.claims_used)} / ${esc(p.max_claims)}</td>
@@ -2280,6 +2280,14 @@
     async function checkNow() {
       await dashAct("/api/admin/check-now", {});
       setTimeout(loadDashboard, 5000);
+    }
+
+    // t428u: owner ends coverage on an active policy by hand (external verification of a successful dose / jump / period).
+    async function endCoverage(id) {
+      const reason = prompt(`End coverage on policy #${id} now? Optional reason (for example: successful jump verified):`, "");
+      if (reason === null) return;
+      if (!confirm(`End coverage on policy #${id} now? This cannot be undone.`)) return;
+      await dashAct(`/api/admin/policies/${id}/end-coverage`, { reason: reason.trim() });
     }
 
     async function dashAct(path, body) {

@@ -560,6 +560,8 @@ def init_db():
             # t425u: per-row Ecstasy dose cap (Happy Jump: 1 for new rows) and Ecstasy doses taken since the baseline snapshot.
             ("ecstasy_dose_cap", "INTEGER NOT NULL DEFAULT 0"), ("ecstasy_doses_used", "INTEGER"),
             ("end_reason", "TEXT"), ("cap_reached_at", "INTEGER"),
+            # t428u: optional owner reason for a manual end of coverage (end_reason 'manual_end'). Owner dashboard only.
+            ("manual_end_reason", "TEXT"), ("manual_ended_at", "INTEGER"),
             # Multiplier the policy was bought at (premium / base at registration); keeps old-price rows on their old terms.
             ("multiplier", "INTEGER"),
             # Metric snapshots (nullable; NULL = unknown for rows that predate them): the buyer's loyalty tier / qualifying
@@ -809,7 +811,7 @@ def claimable(r, now):
             and r["end_time"] and now < r["end_time"] + CLAIM_GRACE)
 
 
-END_REASON_LABELS = {"dose_cap": "Dose cap reached", "max_claims": "Maximum claims used",
+END_REASON_LABELS = {"dose_cap": "Dose cap reached", "manual_end": "Ended manually", "max_claims": "Maximum claims used",
                      "duration": "Coverage period ended"}
 
 
@@ -831,6 +833,8 @@ def end_reason_of(r, now):
         return None
     if _policy_field(r, "end_reason") == "dose_cap":
         return "dose_cap"
+    if _policy_field(r, "end_reason") == "manual_end":
+        return "manual_end"
     if r["claims_used"] >= r["max_claims"]:
         return "max_claims"
     if r["end_time"] and r["end_time"] <= now:
@@ -842,6 +846,8 @@ def status_label_of(r, st, now):
     label = STATUS_LABELS.get(st, st.title() if st else st)
     if st == "expired" and end_reason_of(r, now) == "dose_cap":
         label = "Ended (dose cap reached)"
+    if st == "expired" and end_reason_of(r, now) == "manual_end":
+        label = "Ended manually"
     return label
 
 
@@ -2098,6 +2104,9 @@ def assess_manual_claim(policy, parsed, now):
     if now - t > CLAIM_GRACE + CLAIM_CLOCK_SLACK:
         return False, "Manual claims must be filed within 24 hours of the overdose."
     if not in_coverage(policy, t):
+        if _policy_field(policy, "end_reason") == "manual_end" and t > policy["end_time"]:
+            return False, (f"This overdose was at {format_tct(t)} TCT, after coverage on this policy was ended manually "
+                           f"(coverage ended at {format_tct(policy['end_time'])} TCT), so it is not covered.")
         if _policy_field(policy, "end_reason") == "dose_cap" and t > policy["end_time"]:
             return False, (f"This overdose was at {format_tct(t)} TCT, after this policy's "
                            f"{_dose_cap_phrase(policy)} was reached (coverage ended at "
@@ -2667,6 +2676,14 @@ def classify_overdose(conn, player_id, od_count, drug, candidates, t0, t1, now, 
         capped = conn.execute("""SELECT * FROM policies WHERE player_id = ? AND status IN ('active', 'expired') AND end_reason = 'dose_cap'
                                  AND end_time <= ? AND end_time > ? ORDER BY end_time DESC, id DESC LIMIT 1""",
                               (player_id, t1, t0 - 30 * 86400)).fetchone()
+        if capped is None:
+            ended = conn.execute("""SELECT * FROM policies WHERE player_id = ? AND status IN ('active', 'expired') AND end_reason = 'manual_end'
+                                    AND end_time <= ? AND end_time > ? ORDER BY end_time DESC, id DESC LIMIT 1""",
+                                 (player_id, t1, t0 - 30 * 86400)).fetchone()
+            if ended and (drug is None or drug in POLICY_DRUGS[ended["policy_type"]]):
+                return ("not_covered", None, ended["id"],
+                        f"Not covered: {_policy_label(ended)} coverage was ended manually at {format_tct(ended['end_time'])} TCT; "
+                        f"this overdose happened after that.")
         if capped and (drug is None or drug in POLICY_DRUGS[capped["policy_type"]]):
             return ("not_covered", None, capped["id"],
                     f"Not covered: {_policy_label(capped)} ended at {format_tct(capped['end_time'])} TCT because its "
@@ -3507,12 +3524,15 @@ def _dose_fields(r, now):
     reason = end_reason_of(r, now)
     return {"dose_cap": cap, "doses_used": used, "doses_remaining": left,
             "doses_checked_at": _policy_field(r, "doses_checked_at"),
-            "end_reason": reason, "end_reason_label": END_REASON_LABELS.get(reason) if reason else None}
+            "end_reason": reason, "end_reason_label": END_REASON_LABELS.get(reason) if reason else None,
+            "manual_end_reason": _policy_field(r, "manual_end_reason") if reason == "manual_end" else None}
 
 
 def _customer_status_label(r, st, now):
     label = status_label_of(r, st, now)
     if r["policy_type"] == "fulljump" and label == "Ended (dose cap reached)":
+        return STATUS_LABELS.get("expired", "Expired")
+    if label == "Ended manually":   # t428u: customers see a normal expiry
         return STATUS_LABELS.get("expired", "Expired")
     return label
 
@@ -3521,6 +3541,10 @@ def _customer_dose_fields(r, now):
     """Dose fields for the customer's own policy history. t425u: Happy Jump dose caps are enforced back-end only, so
     they are not shown to customers (dose fields stay empty and a dose-cap ending reads as a normal expiry)."""
     d = _dose_fields(r, now)
+    d.pop("manual_end_reason", None)   # t428u: the owner's reason is never shown to customers
+    if d.get("end_reason") == "manual_end":   # t428u
+        d["end_reason"] = "duration" if r["end_time"] and r["end_time"] <= now else None
+        d["end_reason_label"] = END_REASON_LABELS.get(d["end_reason"]) if d["end_reason"] else None
     if r["policy_type"] == "fulljump":
         d.update(dose_cap=None, doses_used=None, doses_remaining=None, doses_checked_at=None)
         if d.get("end_reason") == "dose_cap":
@@ -6569,6 +6593,54 @@ def admin_unmatched_credit(item_id):
 @app.post("/api/admin/refunds/<int:policy_id>/refunded")
 def admin_refund_action(policy_id):
     return _admin_action(action_refund_policy, policy_id)
+
+
+MANUAL_END_DEFAULT_REASON = "Manually ended by owner"
+MANUAL_END_REASON_MAX = 200
+
+
+def action_end_coverage(conn, policy_id, reason, now):
+    """t428u: owner ends coverage on an active paid policy now. Returns (ok, message, http_status)."""
+    r = conn.execute("SELECT * FROM policies WHERE id = ?", (policy_id,)).fetchone()
+    if r is None:
+        return False, "Policy not found.", 404
+    if _policy_field(r, "refund_status"):
+        return False, f"Policy #{policy_id} was refunded; its coverage cannot be ended.", 400
+    if _policy_field(r, "end_reason") == "manual_end":
+        return False, f"Coverage on policy #{policy_id} was already ended manually.", 400
+    st = status_of(r, now)
+    if not r["paid_at"] or st != "active":
+        label = status_label_of(r, st, now)
+        return False, f"Policy #{policy_id} is not active ({label}); only active policies can be ended.", 400
+    if isinstance(reason, (dict, list)):
+        return False, "Reason must be text.", 400
+    reason = " ".join(str(reason or "").split())[:MANUAL_END_REASON_MAX] or MANUAL_END_DEFAULT_REASON
+    end = min(int(r["end_time"]), now) if r["end_time"] else now
+    cur = conn.execute("""UPDATE policies SET end_time = ?, end_reason = 'manual_end', manual_end_reason = ?, manual_ended_at = ?
+                          WHERE id = ? AND status IN ('active', 'expired') AND end_reason IS NULL AND end_time > ?""",
+                       (end, reason, now, policy_id, now))
+    if cur.rowcount != 1:
+        return False, f"Policy #{policy_id} is no longer active.", 409
+    log.info("Policy %s: coverage ended manually by owner at %s", policy_id, end)
+    return True, f"Coverage on policy #{policy_id} ended ({reason}).", 200
+
+
+@app.post("/api/admin/policies/<int:policy_id>/end-coverage")
+def admin_end_coverage(policy_id):
+    problem = require_owner()
+    if problem:
+        return problem
+    data = json_body() or {}
+    now = int(time.time())
+    conn = db()
+    try:
+        with conn:
+            ok, msg, code = action_end_coverage(conn, policy_id, data.get("reason"), now)
+    finally:
+        conn.close()
+    if not ok:
+        return err(msg, code)
+    return jsonify({"success": True, "message": msg})
 
 
 @app.post("/api/admin/check-now")
