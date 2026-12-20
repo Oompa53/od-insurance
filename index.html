@@ -945,11 +945,11 @@
       <p class="od-help" id="od-owner-key-check" hidden></p>
       <div id="api-access-settings"></div>
       <div class="od-card" id="od-testimonials">
-        <div class="od-card-head"><svg class="od-ico" aria-hidden="true"><use href="#od-i-file"/></svg><h3>Testimonials</h3><span class="od-card-note">only approved testimonials are shown on the site</span></div>
+        <div class="od-card-head"><svg class="od-ico" aria-hidden="true"><use href="#od-i-file"/></svg><h3>Testimonials &amp; reviews</h3><span id="od-testimonial-pending-count" class="od-count" title="reviews waiting for review"></span><span class="od-card-note">Publish a review to show it on the site; only published (approved) reviews are shown</span></div>
         <div class="od-card-body">
           <p class="od-help od-daily-row">
             <label class="od-label">Show <select id="od-testimonial-filter" class="od-input" data-change="loadTestimonialsAdmin">
-              <option value="pending">Waiting for review</option><option value="approved">Approved</option><option value="rejected">Rejected</option><option value="all">All</option>
+              <option value="pending">Waiting for review</option><option value="approved">Published (approved)</option><option value="rejected">Rejected</option><option value="all">All</option>
             </select></label>
           </p>
           <p id="od-testimonial-result" class="od-msg"></p>

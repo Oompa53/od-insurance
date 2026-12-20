@@ -3305,6 +3305,7 @@ def dashboard(conn, now):
             "hj_refunds_eligible": int(hj[0] or 0), "hj_refunds_eligible_xanax": int(hj[1] or 0),   # t432u
             "forwards": list_forwarded(conn, "open"), "forwards_recent": list_forwarded(conn, "all", 30),   # t276u
             "pending_payments": list_pending_payments(conn, now), "overdoses": list_overdoses(conn, 30),
+            "testimonials_pending": testimonials_pending_count(conn),   # OIB-128: reviews waiting for moderation
             "generated_at": now}
 
 

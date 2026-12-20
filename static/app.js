@@ -1340,7 +1340,8 @@
       if (stTab) stTab.className = "od-tab" + (tab === "settings" ? " od-tab-on" : "");
       if (tab === "settings" && typeof odSyncSales === "function") odSyncSales();
       if (tab === "settings" && typeof loadDaily === "function") loadDaily();   // t337u
-      if (tab === "settings" && typeof loadTestimonialsAdmin === "function") loadTestimonialsAdmin();   // t340u
+      if (typeof odPlaceTestimonials === "function") odPlaceTestimonials(tab);   // OIB-128
+      if ((tab === "settings" || tab === "ops") && typeof loadTestimonialsAdmin === "function") loadTestimonialsAdmin();   // t340u, OIB-128
       if (tab === "settings" && typeof loadVisitorExclusion === "function") loadVisitorExclusion();   // t341u
       if (typeof discordAlerts !== "undefined" && discordAlerts && typeof renderDiscordAlerts === "function") renderDiscordAlerts(discordAlerts);   // t300u: both places from the shared state
       if (tab === "reports") loadReportList();
@@ -2015,6 +2016,9 @@
       renderPager("dash-policies-page", d.policiesPage || { items: [], total: 0, limit: DASH_PAGE, offset: 0 }, "policies");
       if (typeof loadReferralAdmin === "function") loadReferralAdmin();
       if (typeof odRenderAttention === "function") odRenderAttention(d);   // t289u
+      if (typeof odPlaceTestimonials === "function") odPlaceTestimonials(dashTab);   // OIB-128
+      if (typeof odSetTestimonialPending === "function" && d.testimonials_pending !== undefined) odSetTestimonialPending(d.testimonials_pending);   // OIB-128
+      if (typeof loadTestimonialsAdmin === "function") loadTestimonialsAdmin();   // OIB-128: reviews load with the dashboard, not only in Settings
     }
 
     // t289u: owner dashboard section navigation, sales state and "needs attention" strip (display only).
@@ -2031,10 +2035,11 @@
         || String(id || "").replace(/^od-sec-/, "");
       if (OD_NAV[key]) { odNav(key); return; }
       showDashTab("ops");
+      if (id === "od-testimonials" && typeof odOpenPendingReviews === "function") odOpenPendingReviews();   // OIB-128
       const el = document.getElementById(id);
       if (!el) return;
       odNavLockUntil = Date.now() + 1200;
-      const group = [["od-sec-unmatched", "attention"], ["od-sec-forwards", "attention"], ["od-sec-refunds", "attention"],
+      const group = [["od-testimonials", "attention"], ["od-sec-unmatched", "attention"], ["od-sec-forwards", "attention"], ["od-sec-refunds", "attention"],
                      ["od-sec-pending", "payments"], ["od-sec-policies", "payments"], ["od-sec-overdoses", "payments"], ["owner-stats", "overview"]]
         .find(([tid]) => tid === id);
       if (group) odSetNavActive(group[1]);
@@ -2129,6 +2134,7 @@
         ["Forwarded events", (d.forwards || []).length, "od-sec-forwards"],
         ["Refunds owed", (d.refunds || []).length, "od-sec-refunds"],
         ["Happy Jump refunds", Number(d.hj_refunds_eligible || 0), "od-sec-hj-refunds"],
+        ["Pending reviews", Number(d.testimonials_pending || 0), "od-testimonials"],   // OIB-128
       ];
       const total = items.reduce((a, x) => a + x[1], 0);
       box.innerHTML = (total ? "" : `<p class="od-att-clear">Nothing needs your attention right now.</p>`)
@@ -2912,7 +2918,32 @@
         say("Could not send your testimonial. Please try again.", false);
       } finally { testimonialBusy = false; }
     }
-    // Owner dashboard (Settings tab): review queue.
+    // OIB-128: the review moderation card sits at the top of "2 · Needs your attention" on the Operations view, so the
+    // owner sees waiting reviews as soon as the dashboard opens. The Settings tab keeps it (existing links/tests), so the
+    // card moves back there while Settings is open. The markup itself is unchanged.
+    function odPlaceTestimonials(tab) {
+      const card = document.getElementById("od-testimonials");
+      if (!card) return;
+      if (tab === "settings") {
+        const howto = document.getElementById("od-howto");
+        if (howto && howto.parentNode && card.nextElementSibling !== howto) howto.parentNode.insertBefore(card, howto);
+        return;
+      }
+      const claims = document.getElementById("od-sec-claims");
+      if (claims && claims.parentNode && claims.previousElementSibling !== card) claims.parentNode.insertBefore(card, claims);
+    }
+    function odSetTestimonialPending(n) {
+      n = Number(n || 0);
+      const badge = document.getElementById("od-testimonial-pending-count");
+      if (badge) { badge.textContent = n + " waiting for review"; badge.setAttribute("data-hot", n > 0 ? "true" : "false"); }
+    }
+    function odOpenPendingReviews() {
+      odPlaceTestimonials("ops");
+      const f = document.getElementById("od-testimonial-filter");
+      if (f) f.value = "pending";
+      if (typeof loadTestimonialsAdmin === "function") loadTestimonialsAdmin();
+    }
+    // Owner dashboard: review queue (Operations "Needs your attention", and the Settings tab).
     async function loadTestimonialsAdmin() {
       const list = document.getElementById("od-testimonial-list");
       if (!adminToken || !list) return;
@@ -2923,13 +2954,23 @@
         if (!res.ok) { list.innerHTML = `<p class="od-help">${esc(d.error || ("HTTP " + res.status))}</p>`; return; }
         const items = Array.isArray(d.items) ? d.items : [];
         if (!items.length) { list.innerHTML = `<p class="od-help">No testimonials here.</p>`; return; }
+        if (d.pending !== undefined) odSetTestimonialPending(d.pending);
         const btn = (id, action, label, cls) => `<button type="button" class="od-btn ${cls} od-btn-xs" data-click="testimonialAction" data-args='[${Number(id)}, "${action}"]'>${label}</button>`;
-        const rows = items.map(t => `<tr>
-            <td>#${Number(t.id)}</td><td>${t.verified === false ? `${esc(t.player_name || "(no name)")} <span class="od-count">Unverified</span>` : `${esc(t.player_name || "?")} [${Number(t.player_id)}]`}</td><td>${(() => { const lab = { public: "Public", limited: "Limited", anonymous: "Anonymous" }[t.attribution]; const shown = t.verified === false ? (t.attribution === "anonymous" || !t.player_name ? "Customer" : "Name shown") : (t.attribution === "public" ? "Name + ID shown" : (t.show_name ? "Name shown" : "Verified customer")); return (lab ? esc(lab) + ": " : "") + shown + (t.consent_given ? " (consent given)" : ""); })()}</td>
-            <td>${esc(t.text)}</td><td>${esc(t.status)}</td><td>${fmtCentral(t.created_at)}</td>
-            <td class="whitespace-nowrap">${t.status !== "approved" ? btn(t.id, "approve", "Approve", "od-btn-ok") : ""} ${t.status !== "rejected" ? btn(t.id, "reject", "Reject", "od-btn-muted") : ""} ${btn(t.id, "delete", "Delete", "od-btn-danger")}</td>
-          </tr>`).join("");
-        list.innerHTML = `<table class="od-table"><thead><tr><th>ID</th><th>Player</th><th>On the site</th><th>Testimonial</th><th>Status</th><th>Sent</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table>`;
+        const statusLabel = { pending: "Waiting for review", approved: "Published", rejected: "Rejected" };
+        const rows = items.map(t => {
+          const who = t.verified === false
+            ? `${esc(t.player_name || "(no name)")} <span class="od-count">Unverified</span><div class="od-sub">No player ID (sent without a key)</div>`
+            : `${esc(t.player_name || "?")} [${Number(t.player_id)}]<div class="od-sub">Player ID ${Number(t.player_id)}</div>`;
+          const lab = { public: "Public", limited: "Limited", anonymous: "Anonymous" }[t.attribution];
+          const shown = t.verified === false ? (t.attribution === "anonymous" || !t.player_name ? "Customer" : "Name shown") : (t.attribution === "public" ? "Name + ID shown" : (t.show_name ? "Name shown" : "Verified customer"));
+          const consent = t.consent_given ? "Consent given" : "No consent recorded";
+          return `<tr>
+            <td>#${Number(t.id)}</td><td>${who}</td><td>${(lab ? `<b>${esc(lab)}</b>: ` : "") + shown}<div class="od-sub">${consent}</div></td>
+            <td>${esc(t.text)}</td><td>${esc(statusLabel[t.status] || t.status)}${statusLabel[t.status] ? `<div class="od-sub">${esc(t.status)}</div>` : ""}</td><td class="od-nowrap">${fmtCentral(t.created_at)}</td>
+            <td class="whitespace-nowrap">${t.status !== "approved" ? btn(t.id, "approve", "Approve & Publish", "od-btn-ok") : ""} ${t.status !== "rejected" ? btn(t.id, "reject", "Reject", "od-btn-muted") : ""} ${btn(t.id, "delete", "Delete", "od-btn-danger")}</td>
+          </tr>`;
+        }).join("");
+        list.innerHTML = `<table class="od-table"><thead><tr><th>ID</th><th>Reviewer</th><th>Attribution &amp; consent</th><th>Review</th><th>Status</th><th>Submitted</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table>`;
       } catch (e) { list.innerHTML = `<p class="od-help">Could not load testimonials.</p>`; }
     }
     async function testimonialAction(id, action) {
@@ -2942,6 +2983,7 @@
       } catch (e) { if (out) out.textContent = "Could not reach the server."; }
       loadTestimonialsAdmin();
       loadTestimonials();
+      if (typeof loadDashboard === "function" && adminToken) loadDashboard();   // OIB-128: refresh the Pending reviews count
     }
     loadTestimonials();
 
