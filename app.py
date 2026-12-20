@@ -622,6 +622,7 @@ def init_db():
         init_testimonial_schema(conn)   # t340u
         init_visitor_schema(conn)   # t341u
         init_hj_refund_schema(conn)   # t368u
+        backfill_paid_claim_prices(conn)   # t446u: unpriced paid claims -> configured Xanax price
         ensure_snapshot_guards(conn)
         expire_due_policies(conn, int(time.time()))   # t202u: persist anything that lapsed while the app was down
         expire_unpaid(conn, int(time.time()))        # t204u: sunset registrations left unpaid for 24h while down
@@ -4421,6 +4422,40 @@ def format_report_text(report):
     return "\n".join(lines) + "\n"
 
 
+# t442u: configured Xanax price ($ per Xanax) used for claims and paid Happy Jump refunds, "until further notice".
+# Change DEFAULT_XANAX_PRICE_USD here, or set the settings row 'xanax_price_usd' (whole $ per Xanax) to override it
+# without a code change. The owner can still set a custom price on any single paid claim (price_source 'manual').
+DEFAULT_XANAX_PRICE_USD = 820_000
+XANAX_PRICE_SETTING = "xanax_price_usd"
+
+
+def configured_xanax_price(conn=None):
+    """The configured price per Xanax (whole $): settings 'xanax_price_usd' if it holds a valid price, else
+    DEFAULT_XANAX_PRICE_USD."""
+    own = conn is None
+    if own:
+        conn = db()
+    try:
+        raw = get_setting(conn, XANAX_PRICE_SETTING, None)
+    finally:
+        if own:
+            conn.close()
+    try:
+        v = int(str(raw).strip().replace(",", "").lstrip("$")) if raw is not None else None
+    except ValueError:
+        v = None
+    if v is not None and 1 <= v <= MAX_XANAX_PRICE:
+        return v
+    return DEFAULT_XANAX_PRICE_USD
+
+
+def claim_xanax_price(conn):
+    """Price recorded when a claim or Happy Jump refund is marked paid (t442u): always the configured price
+    (settings 'xanax_price_usd' or DEFAULT_XANAX_PRICE_USD), so the owner never has to enter it per claim.
+    Returns (price, price_source)."""
+    return configured_xanax_price(conn), "default"
+
+
 def action_pay_claim(conn, claim_id, now):
     r = conn.execute("SELECT * FROM claims WHERE id = ?", (claim_id,)).fetchone()
     if r is None:
@@ -4429,12 +4464,12 @@ def action_pay_claim(conn, claim_id, now):
         return False, f"Claim #{claim_id} is '{r['status']}'; only claims to pay can be marked paid."
     # Snapshot the Xanax market price for the owner stats. Looked up before the UPDATE so no DB write lock is held
     # during the network call; a failed lookup leaves the price NULL and the claim is still paid.
-    price = fetch_xanax_price()
+    price, source = claim_xanax_price(conn)
     usd = r["payout"] * price if price is not None and r["payout"] is not None else None
     # Conditional update: if two requests race, only one moves the claim from 'pending' to 'paid'.
     if conn.execute("""UPDATE claims SET status = 'paid', paid_at = ?, xanax_price_usd = ?, usd_value = ?,
                        price_source = ?, price_recorded_at = ? WHERE id = ? AND status = 'pending'""",
-                    (now, price, usd, "torn_api" if usd is not None else None, now if usd is not None else None,
+                    (now, price, usd, source if usd is not None else None, now if usd is not None else None,
                      claim_id)).rowcount != 1:
         return False, f"Claim #{claim_id} was already marked paid."
     # t327u: one payout per overdose, whatever path filed it (same detected counter, or the same overdose time)
@@ -10258,6 +10293,37 @@ def init_hj_refund_schema(conn):
     backfill_hj_refund_prices(conn)
 
 
+def backfill_paid_claim_prices(conn):
+    """t446u: idempotent startup backfill. Paid claims with no recorded Xanax price (or no $ value) get the configured
+    price per Xanax ($820,000 until further notice) so the Owner stats $ equivalent includes them. A row that already
+    has both xanax_price_usd and usd_value is never touched; a row with a recorded price but no $ value keeps its price."""
+    now = int(time.time())
+    rows = conn.execute(
+        """SELECT id, payout, xanax_price_usd, usd_value FROM claims
+           WHERE status = 'paid' AND payout IS NOT NULL AND (xanax_price_usd IS NULL OR usd_value IS NULL)""").fetchall()
+    n = 0
+    default_price = None
+    for r in rows:
+        payout = int(r["payout"] or 0)
+        if r["xanax_price_usd"] is not None:
+            conn.execute("UPDATE claims SET usd_value = ? WHERE id = ? AND usd_value IS NULL",
+                         (payout * int(r["xanax_price_usd"]), r["id"]))
+            n += 1
+            continue
+        if default_price is None:
+            default_price = configured_xanax_price(conn)
+        price = default_price
+        usd = payout * price if r["usd_value"] is None else int(r["usd_value"])
+        conn.execute(
+            """UPDATE claims SET xanax_price_usd = ?, usd_value = ?, price_source = 'backfill', price_recorded_at = ?
+               WHERE id = ? AND xanax_price_usd IS NULL""",
+            (price, usd, now, r["id"]))
+        n += 1
+    if n:
+        log.info("Backfilled Xanax price on %d paid claim(s)", n)
+    return n
+
+
 def _nearest_xanax_price(conn, ts):
     """Best recorded Xanax market price ($ each) from priced paid claims nearest to timestamp ts."""
     r = conn.execute(
@@ -10270,19 +10336,27 @@ def _nearest_xanax_price(conn, ts):
 
 def backfill_hj_refund_prices(conn):
     """t436u/t437u: idempotent startup backfill for historical paid Happy Jump refunds back to the first real policy.
-    Fills xanax_price_usd / usd_value from the nearest priced paid claim when missing (never overwrites an existing price)."""
+    Fills missing xanax_price_usd / usd_value (never overwrites a recorded price). t446u: an unpriced refund
+    gets the configured price per Xanax ($820,000 until further notice)."""
     now = int(time.time())
     rows = conn.execute(
-        """SELECT r.id, r.amount_xanax, COALESCE(r.resolved_at, r.created_at) AS ts
+        """SELECT r.id, r.amount_xanax, r.xanax_price_usd, r.usd_value
            FROM policy_refunds r JOIN policies p ON p.id = r.policy_id
            WHERE p.test_mode = 0 AND p.paid_at IS NOT NULL
-             AND r.status = 'paid' AND r.xanax_price_usd IS NULL""").fetchall()
+             AND r.status = 'paid' AND (r.xanax_price_usd IS NULL OR r.usd_value IS NULL)""").fetchall()
     n = 0
+    default_price = None
     for r in rows:
-        price = _nearest_xanax_price(conn, r["ts"])
-        if price is None:
-            continue
         amt = int(r["amount_xanax"] or 0)
+        if r["xanax_price_usd"] is not None:   # price recorded but $ value missing: keep the recorded price
+            conn.execute("""UPDATE policy_refunds SET usd_value = ? WHERE id = ? AND usd_value IS NULL""",
+                         (amt * int(r["xanax_price_usd"]), r["id"]))
+            n += 1
+            continue
+        # t446u: unpriced paid refunds use the configured price per Xanax ($820,000 until further notice)
+        if default_price is None:
+            default_price = configured_xanax_price(conn)
+        price = default_price
         conn.execute(
             """UPDATE policy_refunds SET xanax_price_usd = ?, usd_value = ?, price_source = 'backfill',
                price_recorded_at = ? WHERE id = ? AND xanax_price_usd IS NULL""",
@@ -10460,8 +10534,8 @@ def resolve_hj_refund(refund_id, action, note=None, by="owner", now=None):
     now = int(now if now is not None else time.time())
     new_status = {"pay": "paid", "void": "voided"}[action]
     note = (str(note).strip()[:500] or None) if note is not None else None
-    # t436u: snapshot Xanax market price before taking the DB write lock (matching action_pay_claim).
-    price = fetch_xanax_price() if action == "pay" else None
+    # t436u/t442u: price per Xanax from the configured price, read before taking the DB write lock.
+    price, price_source = claim_xanax_price(None) if action == "pay" else (None, None)
     conn = db()
     try:
         with conn:
@@ -10484,7 +10558,7 @@ def resolve_hj_refund(refund_id, action, note=None, by="owner", now=None):
                               price_source = ?, price_recorded_at = ?
                        WHERE id = ? AND status = 'eligible'""",
                     (new_status, now, "owner", note, price, usd,
-                     "torn_api" if usd is not None else None, now if usd is not None else None, refund_id))
+                     price_source if usd is not None else None, now if usd is not None else None, refund_id))
             else:
                 cur = conn.execute("""UPDATE policy_refunds SET status = ?, resolved_at = ?, resolved_by = ?,
                                              note = COALESCE(?, note) WHERE id = ? AND status = 'eligible'""",
