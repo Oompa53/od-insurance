@@ -3271,12 +3271,28 @@ def owner_stats(conn, now):
                          COALESCE(SUM(CASE WHEN c.xanax_price_usd IS NULL THEN c.payout END), 0)
                   FROM claims c JOIN policies p ON p.id = c.policy_id
                   WHERE p.test_mode = 0 AND c.status = 'paid'""")
+    # t436u/t437u/t438u: ticker/tracker (owner_stats) ONLY — include every paid real Happy Jump refund
+    # (back to the first real policy, no date cutoff) as a paid claim + Xanax $ cost.
+    ref_paid = one("""SELECT COUNT(*), COALESCE(SUM(r.amount_xanax), 0),
+                             COALESCE(SUM(CASE WHEN r.xanax_price_usd IS NOT NULL THEN 1 ELSE 0 END), 0),
+                             COALESCE(SUM(CASE WHEN r.xanax_price_usd IS NOT NULL THEN r.usd_value END), 0),
+                             COALESCE(SUM(CASE WHEN r.xanax_price_usd IS NULL THEN 1 ELSE 0 END), 0),
+                             COALESCE(SUM(CASE WHEN r.xanax_price_usd IS NULL THEN r.amount_xanax END), 0)
+                      FROM policy_refunds r JOIN policies p ON p.id = r.policy_id
+                      WHERE p.test_mode = 0 AND p.paid_at IS NOT NULL AND r.status = 'paid'""")
     return {
         "policies_sold": sold, "policies_registered": registered,
-        "claims_total": sum(by.values()), "claims_paid": by.get("paid", 0), "claims_pending": by.get("pending", 0),
+        "claims_total": sum(by.values()) + ref_paid[0],
+        "claims_paid": by.get("paid", 0) + ref_paid[0],
+        "claims_pending": by.get("pending", 0),
         "claims_needs_review": by.get("needs_review", 0), "claims_denied": by.get("rejected", 0),
-        "xanax_paid_total": paid[1], "usd_paid_priced": paid[3], "paid_claims_priced": paid[2],
-        "paid_claims_unpriced": paid[4], "xanax_paid_unpriced": paid[5], "generated_at": now,
+        "xanax_paid_total": paid[1] + ref_paid[1],
+        "usd_paid_priced": paid[3] + ref_paid[3],
+        "paid_claims_priced": paid[2] + ref_paid[2],
+        "paid_claims_unpriced": paid[4] + ref_paid[4],
+        "xanax_paid_unpriced": paid[5] + ref_paid[5],
+        "refunds_paid_count": ref_paid[0], "refunds_paid_xanax": ref_paid[1],
+        "generated_at": now,
     }
 
 
@@ -10177,10 +10193,51 @@ def init_hj_refund_schema(conn):
     conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('happy_jump_refund_enabled', 'on')")
     conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('happy_jump_refund_xanax', ?)",
                  (str(HJ_REFUND_DEFAULT_XANAX),))
+    # t436u: track Xanax $ cost on paid refunds for the Owner stats tracker (backdated to the first real policy).
+    _add_columns(conn, "policy_refunds", [
+        ("xanax_price_usd", "INTEGER"), ("usd_value", "INTEGER"),
+        ("price_source", "TEXT"), ("price_recorded_at", "INTEGER"),
+    ])
     # Cutoff = first migration time: Happy Jump policies that already expired before it are not queued retroactively;
     # every Happy Jump policy still open at migration is included once it expires.
     conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('happy_jump_refund_cutoff_ts', ?)",
                  (str(int(time.time())),))
+    backfill_hj_refund_prices(conn)
+
+
+def _nearest_xanax_price(conn, ts):
+    """Best recorded Xanax market price ($ each) from priced paid claims nearest to timestamp ts."""
+    r = conn.execute(
+        """SELECT c.xanax_price_usd FROM claims c JOIN policies p ON p.id = c.policy_id
+           WHERE p.test_mode = 0 AND c.status = 'paid' AND c.xanax_price_usd IS NOT NULL
+           ORDER BY ABS(COALESCE(c.paid_at, c.price_recorded_at, c.created_at) - ?) ASC, c.id DESC LIMIT 1""",
+        (int(ts or 0),)).fetchone()
+    return int(r["xanax_price_usd"]) if r else None
+
+
+def backfill_hj_refund_prices(conn):
+    """t436u/t437u: idempotent startup backfill for historical paid Happy Jump refunds back to the first real policy.
+    Fills xanax_price_usd / usd_value from the nearest priced paid claim when missing (never overwrites an existing price)."""
+    now = int(time.time())
+    rows = conn.execute(
+        """SELECT r.id, r.amount_xanax, COALESCE(r.resolved_at, r.created_at) AS ts
+           FROM policy_refunds r JOIN policies p ON p.id = r.policy_id
+           WHERE p.test_mode = 0 AND p.paid_at IS NOT NULL
+             AND r.status = 'paid' AND r.xanax_price_usd IS NULL""").fetchall()
+    n = 0
+    for r in rows:
+        price = _nearest_xanax_price(conn, r["ts"])
+        if price is None:
+            continue
+        amt = int(r["amount_xanax"] or 0)
+        conn.execute(
+            """UPDATE policy_refunds SET xanax_price_usd = ?, usd_value = ?, price_source = 'backfill',
+               price_recorded_at = ? WHERE id = ? AND xanax_price_usd IS NULL""",
+            (price, amt * price, now, r["id"]))
+        n += 1
+    if n:
+        log.info("Backfilled Xanax price on %d historical paid Happy Jump refund(s)", n)
+    return n
 
 
 def hj_refund_settings(conn):
@@ -10350,6 +10407,8 @@ def resolve_hj_refund(refund_id, action, note=None, by="owner", now=None):
     now = int(now if now is not None else time.time())
     new_status = {"pay": "paid", "void": "voided"}[action]
     note = (str(note).strip()[:500] or None) if note is not None else None
+    # t436u: snapshot Xanax market price before taking the DB write lock (matching action_pay_claim).
+    price = fetch_xanax_price() if action == "pay" else None
     conn = db()
     try:
         with conn:
@@ -10363,9 +10422,20 @@ def resolve_hj_refund(refund_id, action, note=None, by="owner", now=None):
             if r["status"] != "eligible":
                 return False, (f"Happy Jump refund #{refund_id} is already {r['status']}; only an eligible refund "
                                "can be marked paid or voided."), hj_refund_row(conn, r)
-            cur = conn.execute("""UPDATE policy_refunds SET status = ?, resolved_at = ?, resolved_by = ?,
-                                         note = COALESCE(?, note) WHERE id = ? AND status = 'eligible'""",
-                               (new_status, now, "owner", note, refund_id))
+            if action == "pay":
+                amt = int(r["amount_xanax"] or 0)
+                usd = amt * price if price is not None else None
+                cur = conn.execute(
+                    """UPDATE policy_refunds SET status = ?, resolved_at = ?, resolved_by = ?,
+                              note = COALESCE(?, note), xanax_price_usd = ?, usd_value = ?,
+                              price_source = ?, price_recorded_at = ?
+                       WHERE id = ? AND status = 'eligible'""",
+                    (new_status, now, "owner", note, price, usd,
+                     "torn_api" if usd is not None else None, now if usd is not None else None, refund_id))
+            else:
+                cur = conn.execute("""UPDATE policy_refunds SET status = ?, resolved_at = ?, resolved_by = ?,
+                                             note = COALESCE(?, note) WHERE id = ? AND status = 'eligible'""",
+                                   (new_status, now, "owner", note, refund_id))
             if cur.rowcount != 1:
                 return False, f"Happy Jump refund #{refund_id} was changed by another request.", None
             _hj_refund_audit(conn, refund_id, r["policy_id"], new_status, by, note, now)

@@ -66,7 +66,8 @@ def test_schema_and_settings_exist():
     cols = [r["name"] for r in conn.execute("PRAGMA table_info(policy_refunds)")]
     conn.close()
     assert cols == ["id", "policy_id", "player_id", "player_name", "policy_type", "amount_xanax", "status", "reason",
-                    "created_at", "resolved_at", "resolved_by", "note"]
+                    "created_at", "resolved_at", "resolved_by", "note",
+                    "xanax_price_usd", "usd_value", "price_source", "price_recorded_at"]
     cfg_conn = A.db()
     cfg = A.hj_refund_settings(cfg_conn)
     cfg_conn.close()
