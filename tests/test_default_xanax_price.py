@@ -233,8 +233,9 @@ def test_owner_stats_counts_default_priced_refund_in_tracker_only():
     conn.close()
     assert st["refunds_paid_count"] == base["refunds_paid_count"] + 1
     assert st["usd_paid_priced"] == base["usd_paid_priced"] + 2 * 820000
-    assert uw["paid_count"] == base_uw["paid_count"] and uw["paid_xanax"] == base_uw["paid_xanax"]
-    assert daily["claims_paid"] == base_daily["claims_paid"]
+    # t457u: paid Happy Jump refunds are also counted as claim payments in underwriting and daily summary
+    assert uw["paid_count"] == base_uw["paid_count"] + 1 and uw["paid_xanax"] == base_uw["paid_xanax"] + 2
+    assert daily["claims_paid"] == base_daily["claims_paid"] + 1
 
 
 def test_init_db_backfills_three_unpriced_paid_rows_totalling_six_xanax(client, owner_headers):
@@ -245,6 +246,7 @@ def test_init_db_backfills_three_unpriced_paid_rows_totalling_six_xanax(client, 
         # start from a clean slate for the whole stats population so the totals are exact
         conn.execute("DELETE FROM policy_refund_audit")
         conn.execute("DELETE FROM policy_refunds")
+        conn.execute("DELETE FROM referral_rewards")
         conn.execute("DELETE FROM claims")
     base_others = None
     conn.close()

@@ -114,13 +114,13 @@ def test_paid_refund_counted_in_tracker_only_not_underwriting_or_daily(monkeypat
     assert st["refunds_paid_count"] == base_stats["refunds_paid_count"] + 1
     assert st["refunds_paid_xanax"] == base_stats["refunds_paid_xanax"] + 2
 
-    # Underwriting, summary, and daily summary remain untouched (t438u)
-    assert sm["xanax_paid_out"] == base_sum["xanax_paid_out"]
-    assert ds["claims_paid"] == base_daily["claims_paid"]
-    assert ds["xanax_paid_out"] == base_daily["xanax_paid_out"]
-    assert uw_c["paid_count"] == base_uw_c["paid_count"]
-    assert uw_c["paid_xanax"] == base_uw_c["paid_xanax"]
-    assert uw_p["paid_claims"] == base_uw_p["paid_claims"]
+    # t457u: all Xanax payouts are now counted as claim payments across summary, daily summary, and underwriting too
+    assert sm["xanax_paid_out"] == base_sum["xanax_paid_out"] + 2
+    assert ds["claims_paid"] == base_daily["claims_paid"] + 1
+    assert ds["xanax_paid_out"] == base_daily["xanax_paid_out"] + 2
+    assert uw_c["paid_count"] == base_uw_c["paid_count"] + 1
+    assert uw_c["paid_xanax"] == base_uw_c["paid_xanax"] + 2
+    assert uw_p["paid_claims"] == base_uw_p["paid_claims"] + 2
 
 
 def test_paid_refund_priced_at_configured_default_when_market_price_unavailable(monkeypatch):

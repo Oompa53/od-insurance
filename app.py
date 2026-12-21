@@ -3235,7 +3235,15 @@ def summary(conn, now):
     recv_pol = one("SELECT COALESCE(SUM(premium), 0) FROM policies WHERE paid_at IS NOT NULL AND test_mode = 0")[0]
     recv_unm = one("SELECT COALESCE(SUM(qty), 0) FROM unmatched_payments WHERE (item = 'Xanax' OR LOWER(item) = 'xanax') "
                    "AND status != 'credited'")[0]   # t245u: a credited payment is counted once, as its policy's premium
-    paid_out = one("SELECT COALESCE(SUM(payout), 0) FROM claims WHERE status = 'paid'")[0]
+    paid_claims = one("""SELECT COALESCE(SUM(c.payout), 0) FROM claims c JOIN policies p ON p.id = c.policy_id
+                         WHERE p.test_mode = 0 AND c.status = 'paid'""")[0]
+    paid_hj = one("""SELECT COALESCE(SUM(r.amount_xanax), 0) FROM policy_refunds r JOIN policies p ON p.id = r.policy_id
+                     WHERE p.test_mode = 0 AND p.paid_at IS NOT NULL AND r.status = 'paid'""")[0]
+    try:
+        paid_rew = one("SELECT COALESCE(SUM(amount_xanax), 0) FROM referral_rewards WHERE status = 'paid'")[0]
+    except sqlite3.Error:
+        paid_rew = 0
+    paid_out = paid_claims + paid_hj + paid_rew
     refunded = one("SELECT COALESCE(SUM(premium), 0) FROM policies WHERE refund_status = 'refunded'")[0] + \
         one("SELECT COALESCE(SUM(qty), 0) FROM unmatched_payments WHERE status = 'refunded'")[0]
     return {
@@ -3272,8 +3280,8 @@ def owner_stats(conn, now):
                          COALESCE(SUM(CASE WHEN c.xanax_price_usd IS NULL THEN c.payout END), 0)
                   FROM claims c JOIN policies p ON p.id = c.policy_id
                   WHERE p.test_mode = 0 AND c.status = 'paid'""")
-    # t436u/t437u/t438u: ticker/tracker (owner_stats) ONLY — include every paid real Happy Jump refund
-    # (back to the first real policy, no date cutoff) as a paid claim + Xanax $ cost.
+    # t436u/t437u/t438u/t457u: count every paid Xanax payout (paid claims, paid Happy Jump refunds,
+    # and paid referral rewards) as a paid claim payment + Xanax $ cost in the tracker.
     ref_paid = one("""SELECT COUNT(*), COALESCE(SUM(r.amount_xanax), 0),
                              COALESCE(SUM(CASE WHEN r.xanax_price_usd IS NOT NULL THEN 1 ELSE 0 END), 0),
                              COALESCE(SUM(CASE WHEN r.xanax_price_usd IS NOT NULL THEN r.usd_value END), 0),
@@ -3281,18 +3289,29 @@ def owner_stats(conn, now):
                              COALESCE(SUM(CASE WHEN r.xanax_price_usd IS NULL THEN r.amount_xanax END), 0)
                       FROM policy_refunds r JOIN policies p ON p.id = r.policy_id
                       WHERE p.test_mode = 0 AND p.paid_at IS NOT NULL AND r.status = 'paid'""")
+    try:
+        rew_paid = one("""SELECT COUNT(*), COALESCE(SUM(amount_xanax), 0),
+                                 COALESCE(SUM(CASE WHEN xanax_price_usd IS NOT NULL THEN 1 ELSE 0 END), 0),
+                                 COALESCE(SUM(CASE WHEN xanax_price_usd IS NOT NULL THEN usd_value END), 0),
+                                 COALESCE(SUM(CASE WHEN xanax_price_usd IS NULL THEN 1 ELSE 0 END), 0),
+                                 COALESCE(SUM(CASE WHEN xanax_price_usd IS NULL THEN amount_xanax END), 0)
+                          FROM referral_rewards
+                          WHERE status = 'paid'""")
+    except sqlite3.Error:
+        rew_paid = (0, 0, 0, 0, 0, 0)
     return {
         "policies_sold": sold, "policies_registered": registered,
-        "claims_total": sum(by.values()) + ref_paid[0],
-        "claims_paid": by.get("paid", 0) + ref_paid[0],
+        "claims_total": sum(by.values()) + ref_paid[0] + rew_paid[0],
+        "claims_paid": by.get("paid", 0) + ref_paid[0] + rew_paid[0],
         "claims_pending": by.get("pending", 0),
         "claims_needs_review": by.get("needs_review", 0), "claims_denied": by.get("rejected", 0),
-        "xanax_paid_total": paid[1] + ref_paid[1],
-        "usd_paid_priced": paid[3] + ref_paid[3],
-        "paid_claims_priced": paid[2] + ref_paid[2],
-        "paid_claims_unpriced": paid[4] + ref_paid[4],
-        "xanax_paid_unpriced": paid[5] + ref_paid[5],
+        "xanax_paid_total": paid[1] + ref_paid[1] + rew_paid[1],
+        "usd_paid_priced": paid[3] + ref_paid[3] + rew_paid[3],
+        "paid_claims_priced": paid[2] + ref_paid[2] + rew_paid[2],
+        "paid_claims_unpriced": paid[4] + ref_paid[4] + rew_paid[4],
+        "xanax_paid_unpriced": paid[5] + ref_paid[5] + rew_paid[5],
         "refunds_paid_count": ref_paid[0], "refunds_paid_xanax": ref_paid[1],
+        "referral_rewards_paid_count": rew_paid[0], "referral_rewards_paid_xanax": rew_paid[1],
         "generated_at": now,
     }
 
@@ -4906,6 +4925,43 @@ def init_referral_schema(conn):
     start = int(get_setting(conn, "referral_pilot_start", now))
     conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('referral_pilot_end', ?)",
                  (str(start + REFERRAL_PILOT_DAYS * 86400),))
+    _add_columns(conn, "referral_rewards", [
+        ("xanax_price_usd", "INTEGER"),
+        ("usd_value", "INTEGER"),
+        ("price_source", "TEXT"),
+        ("price_recorded_at", "INTEGER"),
+    ])
+    backfill_referral_reward_prices(conn)
+
+
+def backfill_referral_reward_prices(conn):
+    """t457u: idempotent backfill of Xanax $ price on historical paid referral rewards lacking one. Never overwrites
+    a recorded price; unpriced paid referral rewards get the configured price per Xanax ($820,000 default)."""
+    now = int(time.time())
+    rows = conn.execute(
+        """SELECT id, amount_xanax, xanax_price_usd, usd_value
+           FROM referral_rewards
+           WHERE status = 'paid' AND (xanax_price_usd IS NULL OR usd_value IS NULL)""").fetchall()
+    n = 0
+    default_price = None
+    for r in rows:
+        amt = int(r["amount_xanax"] or 0)
+        if r["xanax_price_usd"] is not None:
+            conn.execute("UPDATE referral_rewards SET usd_value = ? WHERE id = ? AND usd_value IS NULL",
+                         (amt * int(r["xanax_price_usd"]), r["id"]))
+            n += 1
+            continue
+        if default_price is None:
+            default_price = configured_xanax_price(conn)
+        price = default_price
+        conn.execute(
+            """UPDATE referral_rewards SET xanax_price_usd = ?, usd_value = ?, price_source = 'backfill',
+               price_recorded_at = ? WHERE id = ? AND xanax_price_usd IS NULL""",
+            (price, amt * price, now, r["id"]))
+        n += 1
+    if n:
+        log.info("Backfilled Xanax price on %d historical paid referral reward(s)", n)
+    return n
 
 
 def fmt_hundredths(h):
@@ -5127,7 +5183,13 @@ def action_referral_reward(conn, reward_id, new_status, now):
     if r["status"] != "queued":
         return False, f"Payout {r['txn_id']} is already {r['status']}."
     if new_status == "paid":
-        conn.execute("UPDATE referral_rewards SET status = 'paid', paid_at = ? WHERE id = ?", (now, reward_id))
+        price, price_source = claim_xanax_price(conn)
+        amt = int(r["amount_xanax"] or 0)
+        usd = amt * price if price is not None else None
+        conn.execute(
+            """UPDATE referral_rewards SET status = 'paid', paid_at = ?, xanax_price_usd = ?, usd_value = ?,
+               price_source = ?, price_recorded_at = ? WHERE id = ?""",
+            (now, price, usd, price_source if usd is not None else None, now if usd is not None else None, reward_id))
         return True, f"Payout {r['txn_id']} marked paid ({r['amount_xanax']} Xanax to [{r['player_id']}])."
     conn.execute("UPDATE referral_rewards SET status = 'void', voided_at = ? WHERE id = ?", (now, reward_id))
     extra = " The amount goes back into the referrer's balance." if r["kind"] == "commission" else " Welcome rewards are not re-issued."
@@ -5178,9 +5240,14 @@ def _player_names(conn):
 
 
 def _reward_dict(r, names=None):
+    keys = r.keys() if hasattr(r, "keys") else ()
     return {"id": r["id"], "txn_id": r["txn_id"], "kind": r["kind"], "player_id": r["player_id"],
             "player_name": (names or {}).get(r["player_id"]), "amount_xanax": r["amount_xanax"], "status": r["status"],
-            "created_at": r["created_at"], "paid_at": r["paid_at"], "voided_at": r["voided_at"], "note": r["note"]}
+            "created_at": r["created_at"], "paid_at": r["paid_at"], "voided_at": r["voided_at"], "note": r["note"],
+            "xanax_price_usd": r["xanax_price_usd"] if "xanax_price_usd" in keys else None,
+            "usd_value": r["usd_value"] if "usd_value" in keys else None,
+            "price_source": r["price_source"] if "price_source" in keys else None,
+            "price_recorded_at": r["price_recorded_at"] if "price_recorded_at" in keys else None}
 
 
 def customer_referral_info(conn, player_id, now):
@@ -6100,13 +6167,27 @@ def uw_claims(conn, now):
         if st == "needs_review":
             up = max(amt, policy_max_claim_payout(conn, c, now)[0])
             tot["review_upper_xanax"] += up; g["review_upper_xanax"] += up
+    for r in conn.execute("""SELECT r.amount_xanax AS refund_xanax, p.*
+                             FROM policy_refunds r JOIN policies p ON p.id = r.policy_id
+                             WHERE p.test_mode = 0 AND p.paid_at IS NOT NULL AND r.status = 'paid'"""):
+        g = groups.setdefault(_uw_key(r), dict(_uw_group(_uw_key(r)), **blank()))
+        amt = int(r["refund_xanax"] or 0)
+        for a in (tot, g):
+            a["paid_count"] += 1; a["paid_xanax"] += amt
+    try:
+        rew = conn.execute("SELECT COUNT(*), COALESCE(SUM(amount_xanax), 0) FROM referral_rewards WHERE status = 'paid'").fetchone()
+    except sqlite3.Error:
+        rew = (0, 0)
+    tot["paid_count"] += int(rew[0] or 0)
+    tot["paid_xanax"] += int(rew[1] or 0)
     tot["outstanding_xanax"] = tot["to_pay_xanax"] + tot["review_stored_xanax"]
     for g in groups.values():
         g["outstanding_xanax"] = g["to_pay_xanax"] + g["review_stored_xanax"]
     return {"totals": tot, "by_type": sorted(groups.values(), key=lambda g: (g["policy_type"], g["multiplier"])),
-            "method": ("Every claim on a non-test policy (refunded policies included: a paid claim is still a cost). Amounts are "
-                       "the payout stored on the claim. Outstanding = to pay + in review (calculated amount); the in-review "
-                       "upper bound values each at the policy's largest claim.")}
+            "method": ("Every claim on a non-test policy (refunded policies included: a paid claim is still a cost), plus paid "
+                       "Happy Jump refunds and paid referral payouts counted as claim payments. Amounts are each payout's stored "
+                       "Xanax. Outstanding = to pay + in review (calculated amount); the in-review upper bound values each at the "
+                       "policy's largest claim.")}
 
 
 UW_MIN_SAMPLE = 5        # fewer completed policies (or overdoses) than this: "insufficient data", no estimate
@@ -6294,6 +6375,10 @@ def uw_profitability(conn, now):
             g["paid_claims"] += amt
         elif c["claim_status"] in ("pending", "needs_review"):
             g["outstanding_claims"] += amt
+    for r in conn.execute("""SELECT r.amount_xanax AS refund_xanax, p.*
+                             FROM policy_refunds r JOIN policies p ON p.id = r.policy_id
+                             WHERE p.test_mode = 0 AND p.paid_at IS NOT NULL AND r.status = 'paid'"""):
+        g_for(r)["paid_claims"] += int(r["refund_xanax"] or 0)
     for r in conn.execute("""SELECT p.*, rc.amount_hundredths AS rc_amt FROM referral_commissions rc JOIN policies p ON p.id = rc.policy_id
                              WHERE rc.status = 'credited' AND p.test_mode = 0"""):
         g_for(r)["commissions"] += int(r["rc_amt"]) / 100
@@ -6313,9 +6398,10 @@ def uw_profitability(conn, now):
     tot["loss_ratio"] = _ratio(claims, tot["earned"])
     tot["combined_ratio"] = _ratio(claims + tot["commissions"] + welcome, tot["earned"])
     return {"totals": tot, "by_type": rows,
-            "method": ("Profit = earned premium - paid claims - outstanding claims (to pay + in review, calculated) - referral "
-                       "commissions credited on the policy; welcome rewards are not tied to a policy and are taken off the "
-                       "total only. Loss ratio = claims / earned premium; combined ratio adds referral costs. Excludes test "
+            "method": ("Profit = earned premium - paid claims (including paid Happy Jump refunds) - outstanding claims (to pay + "
+                       "in review, calculated) - referral commissions credited on the policy; welcome rewards are not tied to a "
+                       "policy and are taken off the total only (referral payouts are counted in referral costs, not double-counted "
+                       "in paid claims). Loss ratio = claims / earned premium; combined ratio adds referral costs. Excludes test "
                        "purchases; refunded policies add no premium but their claims count.")}
 
 
@@ -8476,16 +8562,22 @@ def _claim_daily(conn, key, now):
 
 # ---- reserve ------------------------------------------------------------------------------------------------------
 def reserve_ledger(conn):
-    """The app's own Xanax ledger: received (premiums + uncredited Xanax payments) minus claims paid, refunds and referral
-    rewards paid. It does not know the owner's starting stock or other uses, so it is an estimate, not the inventory."""
+    """The app's own Xanax ledger: received (premiums + uncredited Xanax payments) minus all Xanax payouts paid out
+    (claims, Happy Jump refunds, referral rewards) and refunded rejected/unmatched payments. It does not know the owner's
+    starting stock or other uses, so it is an estimate, not the inventory."""
     s = summary(conn, int(time.time()))
     try:
         rewards = conn.execute("SELECT COALESCE(SUM(amount_xanax), 0) FROM referral_rewards WHERE status = 'paid'").fetchone()[0]
     except sqlite3.Error:
         rewards = 0
+    try:
+        hj_paid = conn.execute("""SELECT COALESCE(SUM(r.amount_xanax), 0) FROM policy_refunds r JOIN policies p ON p.id = r.policy_id
+                                  WHERE p.test_mode = 0 AND p.paid_at IS NOT NULL AND r.status = 'paid'""").fetchone()[0]
+    except sqlite3.Error:
+        hj_paid = 0
     received, paid, refunded = int(s["xanax_received"] or 0), int(s["xanax_paid_out"] or 0), int(s["xanax_refunded"] or 0)
-    return {"xanax": received - paid - refunded - int(rewards or 0), "received": received, "paid_out": paid,
-            "refunded": refunded, "referral_rewards_paid": int(rewards or 0)}
+    return {"xanax": received - paid - refunded, "received": received, "paid_out": paid,
+            "refunded": refunded, "referral_rewards_paid": int(rewards or 0), "hj_refunds_paid": int(hj_paid or 0)}
 
 
 def _parse_inventory_xanax(data):
@@ -8738,13 +8830,25 @@ def daily_summary_data(conn, now=None):
                    AND c.created_at > ? AND c.created_at <= ?""", since, now)[0]
     paid = one("""SELECT COUNT(*), COALESCE(SUM(c.payout), 0) FROM claims c JOIN policies p ON p.id = c.policy_id
                   WHERE p.test_mode = 0 AND c.status = 'paid' AND c.paid_at > ? AND c.paid_at <= ?""", since, now)
+    hj_paid = one("""SELECT COUNT(*), COALESCE(SUM(r.amount_xanax), 0) FROM policy_refunds r
+                     JOIN policies p ON p.id = r.policy_id
+                     WHERE p.test_mode = 0 AND p.paid_at IS NOT NULL AND r.status = 'paid'
+                       AND r.resolved_at > ? AND r.resolved_at <= ?""", since, now)
+    try:
+        rew_paid = one("""SELECT COUNT(*), COALESCE(SUM(amount_xanax), 0) FROM referral_rewards
+                          WHERE status = 'paid' AND paid_at > ? AND paid_at <= ?""", since, now)
+    except sqlite3.Error:
+        rew_paid = (0, 0)
     denied = one("""SELECT COUNT(*) FROM claims c JOIN policies p ON p.id = c.policy_id WHERE p.test_mode = 0
                     AND c.status = 'rejected' AND c.reviewed_at > ? AND c.reviewed_at <= ?""", since, now)[0]
     exp = lambda a, b: one("""SELECT COUNT(*) FROM policies WHERE status = 'active' AND test_mode = 0 AND paid_at IS NOT NULL
                               AND end_time > ? AND end_time <= ?""", a, b)[0]
     return {"generated_at": now, "window_start": since,
             "sold_count": sold[0], "sold_premiums_xanax": sold[1], "active_policies": s["active_policies"],
-            "claims_filed": filed, "claims_paid": paid[0], "xanax_paid_out": paid[1], "claims_denied": denied,
+            "claims_filed": filed,
+            "claims_paid": paid[0] + hj_paid[0] + rew_paid[0],
+            "xanax_paid_out": paid[1] + hj_paid[1] + rew_paid[1],
+            "claims_denied": denied,
             "claims_to_pay": s["claims_to_pay"], "claims_to_pay_xanax": s["claims_to_pay_xanax"],
             "claims_needing_review": s["claims_needing_review"],
             "unmatched_open": s["unmatched_open"], "unmatched_open_xanax": s["unmatched_open_xanax"],
@@ -9003,7 +9107,7 @@ def cli_reserve(args):
         print("  Manual count: " + (f"{_fmt_x(m['count'])} entered {format_tct(m['entered_at'])} TCT, now {_fmt_x(m['estimate'])}" if m["count"] is not None else "not set"))
         lg = st["ledger"]
         print(f"  Ledger estimate: {_fmt_x(lg['xanax'])} (received {_fmt_x(lg['received'])} - paid out {_fmt_x(lg['paid_out'])} - "
-              f"refunded {_fmt_x(lg['refunded'])} - referral rewards {_fmt_x(lg['referral_rewards_paid'])})")
+              f"refunded {_fmt_x(lg['refunded'])})")
         print(f"  Source setting: {st['preference']}; alerts {'on' if st['alerts_enabled'] else 'off'}; alert state {st['alert_state']}")
         return 0
     finally:
