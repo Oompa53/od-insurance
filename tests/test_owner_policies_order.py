@@ -1,5 +1,5 @@
 """t453u: Owner Dashboard Policies list: active policies first, other non-expired policies next,
-expired policies at the bottom in chronological order (oldest expiry first)."""
+expired policies at the bottom, most recent expiry first (t455u)."""
 import os
 import time
 
@@ -67,18 +67,18 @@ def test_active_first_others_middle_expired_bottom_chronological(client, owner_h
     # others between, newest first
     mid = [ids["replaced"], ids["rejected"], ids["pending"]]
     assert got[2:5] == [ids["replaced"], ids["rejected"], ids["pending"]], got
-    # expired at the bottom, oldest expiry first (the lapsed-but-stored-active one shows as expired)
-    assert got[5:] == [ids["exp_old"], ids["exp_mid"], ids["exp_manual"], ids["exp_lapsed"], ids["exp_new"]], got
+    # expired at the bottom, most recent expiry first (the lapsed-but-stored-active one shows as expired)
+    assert got[5:] == [ids["exp_new"], ids["exp_lapsed"], ids["exp_manual"], ids["exp_mid"], ids["exp_old"]], got
     assert all(p["status"] == "expired" for p in items[5:])
     ends = [p["end_time"] for p in items[5:]]
-    assert ends == sorted(ends)
+    assert ends == sorted(ends, reverse=True)
 
 
 def test_expired_filter_is_chronological_and_unpaid_filter_unchanged(client, owner_headers):
     ids = _seed()
     exp = _list(client, owner_headers, policy_status="expired")
     exp_ids = [p["id"] for p in exp if p["id"] in ids.values()]
-    assert exp_ids == [ids["exp_old"], ids["exp_mid"], ids["exp_manual"], ids["exp_lapsed"], ids["exp_new"]]
+    assert exp_ids == [ids["exp_new"], ids["exp_lapsed"], ids["exp_manual"], ids["exp_mid"], ids["exp_old"]]
     act = [p["id"] for p in _list(client, owner_headers, policy_status="active") if p["id"] in ids.values()]
     assert act == [ids["act_b"], ids["act_a"]]
     unp = [p["id"] for p in _list(client, owner_headers, policy_status="unpaid") if p["id"] in ids.values()]
@@ -97,5 +97,23 @@ def test_paging_keeps_global_order(client, owner_headers):
 def test_help_text_describes_new_order():
     html = open(os.path.join(ROOT, "index.html"), encoding="utf-8").read()
     assert "Every policy, newest first." not in html
-    assert ("Active policies first (newest first), then other policies, with expired policies at the bottom in "
-            "chronological order (oldest expiry first).") in html
+    assert "oldest expiry first" not in html
+    assert ("Active policies first (newest first), then other policies, with expired policies at the bottom, "
+            "most recent expiry first.") in html
+
+
+def test_expired_ties_and_missing_end_time(client, owner_headers):
+    """t455u: same expiry time -> higher id first; missing end_time falls back to paid_at, then created_at."""
+    now = int(time.time())
+    d = 86400
+    same = now - 7 * d
+    a = _insert(20, "expired", now - 12 * d, now - 12 * d, same)
+    b = _insert(21, "expired", now - 11 * d, now - 11 * d, same)
+    # end_time 0 -> falls back to paid_at (20 days ago), so it is older than the pair above
+    c = _insert(22, "expired", now - 21 * d, now - 20 * d, 0)
+    # end_time 0 and no paid_at -> falls back to created_at (50 days ago), oldest of all
+    e = _insert(23, "expired", now - 50 * d, None, 0)
+    got = [p["id"] for p in _list(client, owner_headers, policy_status="expired")]
+    mine = [i for i in got if i in (a, b, c, e)]
+    assert b > a
+    assert mine == [b, a, c, e], mine
