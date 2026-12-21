@@ -84,8 +84,8 @@ def test_page_reports_the_expired_session_instead_of_an_empty_list():
 def test_visitor_tiles_owner_only_and_csp_clean():
     html = (ROOT / "index.html").read_text(encoding="utf-8")
     i = html.index('id="od-visit-counter"')
-    assert html.index('id="owner-dashboard"') < html.index('id="od-sec-overview"') < i < html.index('id="od-overview-status"')
+    assert html.index('id="owner-dashboard"') < html.index('id="od-overview-status"') < html.index('id="od-sec-overview"') < i < html.index('id="od-attention"')
     for label in ("Visits today", "Visits this week", "Visits this month"):
         assert html.count(label) == 1
-    block = html[i:html.index('id="od-overview-status"')]
+    block = html[i:html.index('id="od-attention"')]
     assert " style=" not in block and " onclick" not in block

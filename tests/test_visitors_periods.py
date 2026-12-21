@@ -111,5 +111,5 @@ def test_tiles_markup_order_and_js():
     assert 'id="od-visits-last-month-unique"' in html and 'id="od-visits-year-unique"' in html
     assert 'setVisitTile("last-month", d.last_month)' in js and 'setVisitTile("year", d.year)' in js
     assert ".od-tiles.od-visit-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }" in css
-    block = html[html.index('id="od-visit-counter"'):html.index('id="od-overview-status"')]
+    block = html[html.index('id="od-visit-counter"'):html.index('id="od-attention"')]
     assert " style=" not in block and " onclick" not in block

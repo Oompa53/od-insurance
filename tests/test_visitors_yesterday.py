@@ -90,5 +90,5 @@ def test_yesterday_tile_markup_and_js():
     assert "Visits yesterday</p>" in html and 'id="od-visits-yesterday-unique"' in html
     assert 'setVisitTile("yesterday", d.yesterday)' in js
     assert "repeat(4, minmax(0, 1fr))" in css
-    block = html[html.index('id="od-visit-counter"'):html.index('id="od-overview-status"')]
+    block = html[html.index('id="od-visit-counter"'):html.index('id="od-attention"')]
     assert " style=" not in block and " onclick" not in block

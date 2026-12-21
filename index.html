@@ -510,6 +510,15 @@
     </div>
     <p id="dash-message" class="od-msg"></p>
     <p id="dash-status" class="od-statusline"></p>
+    <div id="od-overview-status" class="od-overview">
+      <div class="od-ov-item"><span class="od-ov-label">Policy sales</span> <span id="od-sales-state" class="od-sales-state" data-state="">…</span>
+        <button type="button" id="od-sales-btn" data-click="toggleSales" class="od-btn od-btn-muted od-btn-xs">Pause / resume sales</button>
+        <span class="od-ov-help">Same switch as the Sales button in the page header. Paused sales block new purchases only; existing policies, payments and claims keep working.</span></div>
+      <div class="od-ov-item" id="od-ov-notify"><span class="od-ov-label">Discord alerts</span> <span id="od-ov-notify-state" class="od-sales-state" data-state="">…</span>
+        <button type="button" id="od-ov-notify-btn" data-click="toggleDiscordAlerts" class="od-btn od-btn-muted od-btn-xs">Turn alerts on / off</button>
+        <span class="od-ov-help" id="od-ov-notify-hook"></span></div>
+      <p class="od-notify-result" id="od-ov-notify-msg" role="status" aria-live="polite"></p>
+    </div>
     <nav id="od-secnav" class="od-secnav" aria-label="Owner dashboard sections">
       <button type="button" data-od-nav="overview" data-click="odNav" data-args='["overview"]'>1 · Overview</button>
       <button type="button" data-od-nav="attention" data-click="odNav" data-args='["attention"]'>2 · Needs attention <span id="od-nav-attention" class="od-navcount" hidden></span></button>
@@ -531,15 +540,6 @@
         <div class="od-tile od-tone-pink"><p class="od-tile-label"><svg class="od-ico" aria-hidden="true"><use href="#od-i-users"/></svg>Visits this year</p><p class="od-tile-num" id="od-visits-year">…</p><p class="od-tile-sub" id="od-visits-year-unique">&nbsp;</p></div>
       </div>
       <p class="od-tile-sub od-visit-updated" id="od-visit-updated" role="status" aria-live="polite"></p>
-    </div>
-    <div id="od-overview-status" class="od-overview">
-      <div class="od-ov-item"><span class="od-ov-label">Policy sales</span> <span id="od-sales-state" class="od-sales-state" data-state="">…</span>
-        <button type="button" id="od-sales-btn" data-click="toggleSales" class="od-btn od-btn-muted od-btn-xs">Pause / resume sales</button>
-        <span class="od-ov-help">Same switch as the Sales button in the page header. Paused sales block new purchases only; existing policies, payments and claims keep working.</span></div>
-      <div class="od-ov-item" id="od-ov-notify"><span class="od-ov-label">Discord alerts</span> <span id="od-ov-notify-state" class="od-sales-state" data-state="">…</span>
-        <button type="button" id="od-ov-notify-btn" data-click="toggleDiscordAlerts" class="od-btn od-btn-muted od-btn-xs">Turn alerts on / off</button>
-        <span class="od-ov-help" id="od-ov-notify-hook"></span></div>
-      <p class="od-notify-result" id="od-ov-notify-msg" role="status" aria-live="polite"></p>
     </div>
     <div id="od-attention" class="od-attention" aria-live="polite"></div>
     <p class="od-group-label">At a glance</p>
