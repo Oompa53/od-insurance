@@ -3581,9 +3581,19 @@ def query_policies(conn, now, flt):
         params.append(now - PENDING_TTL)
     total = conn.execute(f"SELECT COUNT(*) FROM policies p WHERE {where}", params).fetchone()[0]
     limit, offset = _page(flt)
+    # t453u: owner Policies list: active policies first, then other non-expired policies (pending, replaced, rejected,
+    # unpaid ...), each newest first as before; expired policies last, in chronological order by when coverage ended
+    # (end_time, oldest first). A policy still stored 'active' whose end_time has passed counts as expired, exactly as
+    # policy_dict shows it. Ordered in SQL before LIMIT/OFFSET so paging keeps the same order.
+    lapsed = "(p.status = 'active' AND p.end_time IS NOT NULL AND p.end_time > 0 AND p.end_time <= ?)"
+    tier = f"CASE WHEN p.status = 'expired' OR {lapsed} THEN 2 WHEN p.status = 'active' THEN 0 ELSE 1 END"
+    expired_end = (f"CASE WHEN p.status = 'expired' OR {lapsed} "
+                   "THEN COALESCE(NULLIF(p.end_time, 0), p.paid_at, p.created_at) END")
+    expired_id = f"CASE WHEN p.status = 'expired' OR {lapsed} THEN p.id END"
     rows = conn.execute(
-        f"SELECT * FROM policies p WHERE {where} ORDER BY p.id DESC LIMIT ? OFFSET ?",
-        params + [limit, offset]).fetchall()
+        f"SELECT * FROM policies p WHERE {where} ORDER BY {tier} ASC, {expired_end} ASC, {expired_id} ASC, "
+        f"p.id DESC LIMIT ? OFFSET ?",
+        params + [now, now, now, limit, offset]).fetchall()
     return _paged_result([policy_dict(r, now) for r in rows], total, flt)
 
 
