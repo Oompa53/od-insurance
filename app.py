@@ -3573,19 +3573,29 @@ def _customer_dose_fields(r, now):
     return d
 
 
-def query_policies(conn, now, flt):
+def query_policies(conn, now, flt, owner_list=False):
     params = []
     where = _policy_where(flt, params)
+    count_params = None
     if not flt.get("policy_status"):   # t204u: sunset (unpaid) registrations only show under the "Unpaid" filter
         where += " AND p.status != 'unpaid' AND NOT (p.status = 'pending' AND p.paid_at IS NULL AND p.created_at <= ?)"
         params.append(now - PENDING_TTL)
-    total = conn.execute(f"SELECT COUNT(*) FROM policies p WHERE {where}", params).fetchone()[0]
+    # t456u: the Owner Dashboard Policies list leaves out OompaX's own expired policies (matched by player id or name),
+    # whether stored 'expired' or still stored 'active' after coverage ended. Only this list is filtered: the rows stay
+    # in the database and reports, stats, revenue, claims and underwriting are unchanged. Applied before COUNT so the
+    # total and paging match the rows shown.
+    lapsed = "(p.status = 'active' AND p.end_time IS NOT NULL AND p.end_time > 0 AND p.end_time <= ?)"
+    if owner_list:
+        where += (f" AND NOT ((p.status = 'expired' OR {lapsed}) AND "
+                  "(p.player_id = ? OR LOWER(TRIM(COALESCE(p.player_name, ''))) = 'oompax'))")
+        count_params = params + [now, OWNER_ID]
+    total = conn.execute(f"SELECT COUNT(*) FROM policies p WHERE {where}",
+                         params if count_params is None else count_params).fetchone()[0]
     limit, offset = _page(flt)
     # t453u: owner Policies list: active policies first, then other non-expired policies (pending, replaced, rejected,
     # unpaid ...), each newest first as before; expired policies last, ordered by when coverage ended
     # (end_time, most recent first, oldest last; t455u). A policy still stored 'active' whose end_time has passed counts as expired, exactly as
     # policy_dict shows it. Ordered in SQL before LIMIT/OFFSET so paging keeps the same order.
-    lapsed = "(p.status = 'active' AND p.end_time IS NOT NULL AND p.end_time > 0 AND p.end_time <= ?)"
     tier = f"CASE WHEN p.status = 'expired' OR {lapsed} THEN 2 WHEN p.status = 'active' THEN 0 ELSE 1 END"
     expired_end = (f"CASE WHEN p.status = 'expired' OR {lapsed} "
                    "THEN COALESCE(NULLIF(p.end_time, 0), p.paid_at, p.created_at) END")
@@ -3593,7 +3603,7 @@ def query_policies(conn, now, flt):
     rows = conn.execute(
         f"SELECT * FROM policies p WHERE {where} ORDER BY {tier} ASC, {expired_end} DESC, {expired_id} DESC, "
         f"p.id DESC LIMIT ? OFFSET ?",
-        params + [now, now, now, limit, offset]).fetchall()
+        (params if count_params is None else count_params) + [now, now, now, limit, offset]).fetchall()
     return _paged_result([policy_dict(r, now) for r in rows], total, flt)
 
 
@@ -6565,9 +6575,13 @@ def admin_list(what):
             which = flt.get("which") or ("open" if what in ("claims", "unmatched") else None)
             if what in ("claims", "unmatched"):
                 return jsonify(paged[what](conn, now, flt, which=which))
+            if what == "policies":   # t456u: Owner Dashboard Policies list hides OompaX's expired policies
+                return jsonify(query_policies(conn, now, flt, owner_list=True))
             return jsonify(paged[what](conn, now, flt))
         if what in lists:
             return jsonify(lists[what](conn, now))
+        if what == "policies":   # t456u: Owner Dashboard Policies list hides OompaX's expired policies
+            return jsonify(query_policies(conn, now, flt, owner_list=True))
         return jsonify(paged[what](conn, now, flt))
     finally:
         conn.close()
