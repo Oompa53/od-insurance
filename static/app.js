@@ -1220,6 +1220,8 @@
     // the server returns a 30-minute signed session token kept only in this page's memory.
     let adminToken = null;
     let showClosedUnmatched = false;   // t247u: "Show closed" on the Unmatched payments table
+    let showClosedForwards = false;    // OIB-138: "Show closed" on the Forwarded events table
+    let forwardsClosedRows = null;
 
     function esc(v) {
       return String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -1624,6 +1626,10 @@
           const policies = await adminFetch("/api/admin/policies?limit=" + DASH_PAGE + "&offset=" + (dashPages.policies || 0));
           d.policiesPage = asItems(policies);
         }
+        if (showClosedForwards) {
+          try { const fwc = await adminFetch("/api/admin/forwards?show_closed=1"); forwardsClosedRows = (fwc && !fwc.error && Array.isArray(fwc)) ? fwc : (fwc && fwc.items) || null; }
+          catch (e) { forwardsClosedRows = null; }
+        }
         renderDashboard(d);
       } catch (e) {
         document.getElementById("dash-message").textContent = "Could not reach the server.";
@@ -1943,15 +1949,20 @@
       const fw = document.getElementById("dash-forwards");
       if (fw) {
         setCount("dash-forwards-count", (d.forwards || []).length, true);
+        const fwClosedBox = document.getElementById("dash-forwards-closed"); if (fwClosedBox) fwClosedBox.checked = showClosedForwards;
+        const fwRows = (showClosedForwards && forwardsClosedRows) ? forwardsClosedRows : (d.forwards || []);
+        const fwOpen = r => r.open !== undefined ? !!r.open : (!["filed", "merged", "not_overdose"].includes(r.outcome) && !r.resolved_at);
+        const fwResult = r => fwOpen(r) ? r.outcome : (r.resolution || r.outcome);
         fw.innerHTML = dashTable(
-          ["Forwarded", "From", "Overdose", "Drug", "Result", "Reason"],
-          (d.forwards || []).map(r => `<tr>
+          ["Forwarded", "From", "Overdose", "Drug", "Result", "Reason", "Actions"],
+          fwRows.map(r => `<tr${fwOpen(r) ? "" : ' class="od-row-closed"'}>
           <td class="od-nowrap">${fmtCentral(r.event_time)}</td>
           <td>${r.sender_id ? playerLink(r.sender_id, r.sender_name) : esc(r.sender_name || "?")}</td>
           <td class="od-nowrap">${r.od_time ? fmtCentral(r.od_time) : "—"}</td>
           <td>${esc(r.drug || "—")}</td>
-          <td>${odBadge(esc(r.outcome), r.outcome === "needs_review" ? "warn" : "mute")}${r.policy_id ? `<div class="od-sub">policy #${esc(r.policy_id)}</div>` : ""}</td>
-          <td class="od-note" title="${esc(r.raw_text || "")}">${esc(r.reason || "")}</td>
+          <td>${odBadge(esc(fwResult(r)), fwOpen(r) ? (r.outcome === "needs_review" ? "warn" : "mute") : ({ duplicate: "info", dismissed: "mute", filed: "ok", merged: "ok" }[fwResult(r)] || "mute"))}${r.policy_id ? `<div class="od-sub">policy #${esc(r.policy_id)}</div>` : ""}${!fwOpen(r) && r.claim_id ? `<div class="od-sub">claim #${esc(r.claim_id)}</div>` : ""}${!fwOpen(r) && r.resolved_at ? `<div class="od-sub">Closed ${esc(fmtCentral(r.resolved_at))}</div>` : ""}</td>
+          <td class="od-note" title="${esc(r.raw_text || "")}">${esc(r.reason || "")}${!fwOpen(r) && r.resolved_note ? `<div class="od-sub">Note: ${esc(r.resolved_note)}</div>` : ""}</td>
+          <td>${fwOpen(r) ? `<div class="od-actions">${actBtn("File claim", ["forwardFileClaim", r.id, r.policy_id || ""], "bg-green-700 hover:bg-green-600")}${actBtn("Duplicate", ["forwardResolve", r.id, "duplicate"], "bg-slate-600 hover:bg-slate-500")}${actBtn("Dismiss", ["forwardResolve", r.id, "dismiss"], "bg-slate-600 hover:bg-slate-500")}</div>` : ""}</td>
         </tr>`), "Nothing waiting. Forwarded events that need a look appear here.");
       }
 
@@ -2231,6 +2242,25 @@
     }
 
     function toggleClosedUnmatched(on) { showClosedUnmatched = !!on; loadDashboard(); }
+
+    // OIB-138: review forwarded events needing attention (File claim / Duplicate / Dismiss).
+    function toggleClosedForwards(on) { showClosedForwards = !!on; loadDashboard(); }
+    async function forwardResolve(id, action) {
+      const note = prompt(action === "duplicate" ? "Why is this a duplicate? (optional):" : "Why dismiss? (optional):", "");
+      if (note === null) return;
+      if (!confirm(action === "duplicate" ? `Mark forwarded event #${id} as a duplicate? It will be closed and leave this list.` : `Dismiss forwarded event #${id}? It will be closed without filing a claim.`)) return;
+      await dashAct(`/api/admin/forwards/${id}/${action}`, { note });
+    }
+    async function forwardFileClaim(id, policyId) {
+      const pick = prompt(`File the claim for forwarded event #${id} by hand. Policy #:`, policyId ? String(policyId) : "");
+      if (pick === null) return;
+      const pid = String(pick).trim().replace(/^#/, "");
+      if (!/^\d+$/.test(pid)) { document.getElementById("dash-message").textContent = "Enter a policy number."; return; }
+      const note = prompt("Note (optional):", "");
+      if (note === null) return;
+      if (!confirm(`File a claim by hand for forwarded event #${id} on policy #${pid}?`)) return;
+      await dashAct(`/api/admin/forwards/${id}/file_claim`, { policy_id: Number(pid), note });
+    }
     async function markUnmatchedSeen() { await dashAct("/api/admin/unmatched/seen", {}); }
 
     // t368u: Happy Jump Refunds (owner dashboard only)

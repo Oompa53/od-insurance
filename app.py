@@ -547,6 +547,9 @@ def init_db():
                 created_at  INTEGER NOT NULL
             )""")
         conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('forwards_since', ?)", (str(int(time.time())),))
+        # OIB-138: owner review of forwarded events (duplicate / dismissed / filed by hand / merged)
+        _add_columns(conn, "forwarded_events", [("resolved_at", "INTEGER"), ("resolved_note", "TEXT"),
+                                                 ("resolution", "TEXT"), ("resolved_via", "TEXT")])
         _add_columns(conn, "policies", [
             ("status", "TEXT"), ("paid_at", "INTEGER"), ("duration_hours", "INTEGER"), ("note", "TEXT"),
             ("has_overdose_x", "INTEGER NOT NULL DEFAULT 0"), ("test_mode", "INTEGER NOT NULL DEFAULT 0"),
@@ -6641,7 +6644,8 @@ def admin_referral_reconciliation():
 def admin_list(what):
     lists = {"claims": lambda c, n: list_claims(c, request.args.get("which", "open")),
              "unmatched": lambda c, n: list_unmatched(c, request.args.get("which", "open")),
-             "refunds": lambda c, n: list_refunds(c), "forwards": lambda c, n: list_forwarded(c, request.args.get("which", "open")),
+             "refunds": lambda c, n: list_refunds(c), "forwards": lambda c, n: list_forwarded(c, "all" if (request.args.get("which") == "all" or str(
+                 request.args.get("show_closed", "")).lower() in ("1", "true", "yes")) else request.args.get("which", "open")),
              "overdoses": lambda c, n: list_overdoses(c, 200),
              "pending": list_pending_payments, "summary": summary}
     paged = {"claims": query_claims, "unmatched": query_unmatched, "policies": query_policies,
@@ -6758,6 +6762,35 @@ def admin_unmatched_action(item_id, action):
     if action not in ("refunded", "ignored"):
         return err("Not found", 404)
     return _admin_action(_action_unmatched_dashboard, item_id, action, (json_body() or {}).get("note"))
+
+
+@app.post("/api/admin/forwards/<int:fwd_id>/<action>")
+def admin_forward_action(fwd_id, action):
+    """OIB-138: owner review of a forwarded event needing attention: duplicate / dismiss / file_claim."""
+    if action not in ("duplicate", "dismiss", "file_claim"):
+        return err("Not found", 404)
+    problem = require_owner()
+    if problem:
+        return problem
+    data = json_body() or {}
+    now = int(time.time())
+    conn = db()
+    try:
+        with conn:
+            if action == "file_claim":
+                ok, msg, code, claim_id, outcome = file_forward_claim(conn, fwd_id, data.get("policy_id"), data.get("note"), now)
+            else:
+                ok, msg, code = resolve_forward(conn, fwd_id, "duplicate" if action == "duplicate" else "dismissed",
+                                                data.get("note"), now)
+                claim_id = outcome = None
+    finally:
+        conn.close()
+    if not ok:
+        return err(msg, code)
+    out = {"success": True, "message": msg}
+    if action == "file_claim":
+        out.update({"claim_id": claim_id, "outcome": outcome})
+    return jsonify(out)
 
 
 @app.get("/api/admin/unmatched/<int:item_id>/credit-options")
@@ -7876,10 +7909,98 @@ def _handle_forward(conn, eid, f, ts, raw, now, filed):
 
 
 def list_forwarded(conn, which="open", limit=200):
-    where = "1=1" if which == "all" else "outcome NOT IN ('filed', 'merged', 'not_overdose')"
+    where = "1=1" if which == "all" else FORWARD_OPEN_WHERE
     rows = conn.execute(f"SELECT * FROM forwarded_events WHERE {where} ORDER BY event_time DESC, id DESC LIMIT ?",
                         (limit,)).fetchall()
-    return [{**dict(r), "profile_url": _profile(r["sender_id"]) if r["sender_id"] else None} for r in rows]
+    return [{**dict(r), "profile_url": _profile(r["sender_id"]) if r["sender_id"] else None,
+             "open": forward_is_open(r)} for r in rows]
+
+
+# OIB-138: owner review of forwarded events needing attention (duplicate / dismissed / filed by hand / merged).
+# The original outcome and reason are kept; the owner's decision goes in resolution / resolved_at / resolved_note.
+FORWARD_OPEN_WHERE = "outcome NOT IN ('filed', 'merged', 'not_overdose') AND resolved_at IS NULL"
+
+
+def forward_is_open(r):
+    return r["outcome"] not in ("filed", "merged", "not_overdose") and ("resolved_at" not in r.keys() or r["resolved_at"] is None)
+
+
+def _forward_row(conn, fwd_id):
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
+    r = conn.execute("SELECT * FROM forwarded_events WHERE id = ?", (fwd_id,)).fetchone()
+    if r is None:
+        return None, "Forwarded event not found.", 404
+    if not forward_is_open(r):
+        what = (r["resolution"] if "resolution" in r.keys() else None) or r["outcome"]
+        return None, f"Forwarded event #{r['id']} is already closed ({what}).", 409
+    return r, None, 200
+
+
+def _forward_close(conn, fwd_id, resolution, note, now, via, **cols):
+    sets = {"resolution": resolution, "resolved_at": now, "resolved_note": str(note or "").strip()[:300] or None,
+            "resolved_via": via, **cols}
+    conn.execute(f"UPDATE forwarded_events SET {', '.join(k + ' = ?' for k in sets)} WHERE id = ?", (*sets.values(), fwd_id))
+    log.info("Forwarded event %s marked %s by owner (%s)", fwd_id, resolution, via)
+
+
+def resolve_forward(conn, fwd_id, action, note, now, via="dashboard"):
+    """Mark an open forwarded event as 'duplicate' or 'dismissed'. Returns (ok, message, http_status)."""
+    r, msg, code = _forward_row(conn, fwd_id)
+    if r is None:
+        return False, msg, code
+    _forward_close(conn, fwd_id, action, note, now, via)
+    return True, f"Forwarded event #{fwd_id} marked as {'a duplicate' if action == 'duplicate' else 'dismissed'}.", 200
+
+
+def file_forward_claim(conn, fwd_id, policy_id, note, now, via="dashboard"):
+    """File the claim for an open forwarded event by hand on policy policy_id (default: the row's policy).
+    Returns (ok, message, http_status, claim_id, outcome)."""
+    def bad(msg, code):
+        return False, msg, code, None, None
+    r, msg, code = _forward_row(conn, fwd_id)
+    if r is None:
+        return bad(msg, code)
+    raw_pid = policy_id if policy_id not in (None, "") else r["policy_id"]
+    if raw_pid in (None, ""):
+        return bad("Enter the policy number to file this claim on.", 400)
+    try:
+        pid = int(str(raw_pid).strip().lstrip("#")) if not isinstance(raw_pid, bool) else None
+        if pid is None:
+            raise ValueError
+    except (TypeError, ValueError):
+        return bad("Policy number must be a whole number.", 400)
+    policy = conn.execute("SELECT * FROM policies WHERE id = ?", (pid,)).fetchone()
+    if policy is None:
+        return bad(f"Policy #{pid} not found.", 404)
+    if policy["paid_at"] is None:
+        return bad(f"Policy #{pid} was never paid, so no claim can be filed on it.", 409)
+    if r["sender_id"] and policy["player_id"] != r["sender_id"]:
+        return bad(f"Policy #{pid} belongs to another player, not {r['sender_name'] or 'the sender'} [{r['sender_id']}].", 409)
+    f = parse_forwarded_event(r["raw_text"] or "")
+    if not f or not f.get("overdose"):
+        return bad("The forwarded event text is not a readable overdose event, so no claim can be filed from it.", 409)
+    try:
+        stats, fetch_error = read_fresh_stats(policy["player_id"], now)
+        prefetch_player_faction(policy["player_id"], now)
+    except Exception:   # Torn unavailable: file for review, never crash
+        stats, fetch_error = None, "could not verify"
+    kind, a, b = file_manual_claim(conn, policy, f["inner"], now, stats=stats, fetch_error=fetch_error,
+                                   source="forward", assess_at=r["event_time"] or now)
+    if kind == "error":
+        return bad(f"Could not file the claim on policy #{pid}: {a}", b if isinstance(b, int) and b >= 400 else 409)
+    outcome = "filed" if kind == "ok" else "merged"
+    reason = (f"Claim #{a} filed by hand on policy #{pid} from the Owner Dashboard." if outcome == "filed"
+              else f"{b} Linked by hand from the Owner Dashboard.")
+    _forward_close(conn, fwd_id, outcome, note, now, via, outcome=outcome, reason=reason, claim_id=a, policy_id=pid)
+    try:
+        notify_forward(conn, r["event_id"], outcome, a)   # sends the deferred new-claim alert for a new claim
+    except Exception as ex:
+        log.warning("Forwarded event %s notification skipped: %s", fwd_id, type(ex).__name__)
+    msg = (f"Claim #{a} filed on policy #{pid}. Forwarded event #{fwd_id} closed." if outcome == "filed"
+           else f"{b} Forwarded event #{fwd_id} linked to claim #{a} and closed.")
+    return True, msg, 200, a, outcome
+
 
 
 # ----------------------------------------------------------------------------- Discord owner notifications (t290u)

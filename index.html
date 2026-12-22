@@ -648,9 +648,10 @@
       <div id="od-sec-forwards" class="ods-6233687a od-card">
         <div class="od-card-head">
           <svg class="od-ico" aria-hidden="true"><use href="#od-i-inbox"/></svg><h3>Forwarded events needing attention</h3><span id="dash-forwards-count" class="od-count" title="rows shown"></span>
+          <div class="od-card-tools"><label class="od-check"><input type="checkbox" id="dash-forwards-closed" data-change="toggleClosedForwards" data-args='["$checked"]'> Show closed</label></div>
         </div>
         <div class="od-card-body od-flush">
-          <p class="od-help">Overdose events customers forwarded to OompaX that did not become a claim automatically. Read the reason, then file the claim by hand if it is covered. This list is for checking only; there are no buttons here.</p>
+          <p class="od-help">Overdose events customers forwarded to OompaX that did not become a claim automatically. Read the reason, then choose an action. <b>File claim</b> files the claim by hand on the policy number you confirm. <b>Duplicate</b> closes a forwarded event that repeats one already handled. <b>Dismiss</b> closes it when no claim is due. Tick <b>Show closed</b> to see closed forwarded events.</p>
           <div id="dash-forwards" class="od-table-wrap"></div>
         </div>
       </div>
@@ -1018,6 +1019,7 @@
               <li>Open <button type="button" class="od-linkbtn" data-click="odGo" data-args='["od-sec-forwards"]'>Forwarded events needing attention</button>.</li>
               <li>Read the Result and Reason: for example the sender could not be identified, no policy covered the overdose, or the drug is not covered.</li>
               <li>If the overdose is covered, ask the customer to file it in the Claim Bot, or file it for them by hand. If it is not covered, no claim is due.</li>
+              <li>Use <b>File claim</b> to file it on a policy, <b>Duplicate</b> to close a repeat, or <b>Dismiss</b> to close it when no claim is due. Tick <b>Show closed</b> to see closed forwarded events.</li>
             </ol>
             <p class="od-cli">Terminal: <code>venv/bin/python app.py forwards</code></p>
           </details>
