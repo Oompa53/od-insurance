@@ -623,6 +623,7 @@ def init_db():
         init_visitor_schema(conn)   # t341u
         init_hj_refund_schema(conn)   # t368u
         backfill_paid_claim_prices(conn)   # t446u: unpriced paid claims -> configured Xanax price
+        migrate_claim_1_ecstasy(conn)   # t465u: one-time fix, Claim #1 was an Ecstasy OD (not Xanax)
         ensure_snapshot_guards(conn)
         expire_due_policies(conn, int(time.time()))   # t202u: persist anything that lapsed while the app was down
         expire_unpaid(conn, int(time.time()))        # t204u: sunset registrations left unpaid for 24h while down
@@ -10402,6 +10403,109 @@ def cli_visitors(args):
 
 
 # ----------------------------------------------------------------------------- t368u/t388u: Happy Jump refunds
+CLAIM1_ECSTASY_MIGRATION_KEY = "migration_claim_1_ecstasy_v1"
+
+
+def migrate_claim_1_ecstasy(conn):
+    """One-time startup fix (t465u): Claim #1 was an Ecstasy overdose, not Xanax. Records drug 'ecstasy' on the claim, its
+    stored breakdown / verification details and linked overdose / forwarded-event rows. If the stored payout is exactly the
+    Xanax-OD payout for that policy (same multiplier, payout version, Overdose X, stored loyalty bonus) it becomes the
+    Ecstasy-OD payout and usd_value follows the recorded Xanax price; an already corrected, overridden or custom payout is
+    kept. Runs once (settings flag, also written when claim #1 does not exist yet)."""
+    key = CLAIM1_ECSTASY_MIGRATION_KEY
+    if get_setting(conn, key): return None
+    now, res = int(time.time()), {"claim_id": 1, "changed": False}
+    swap = lambda t: re.sub(r"\bxanax\b", "ecstasy", re.sub(r"\bXanax\b", "Ecstasy", t)) if isinstance(t, str) else t
+    def js(t):
+        try: v = json.loads(t) if t else None
+        except (TypeError, ValueError): v = None
+        return v if isinstance(v, dict) else None
+    c = conn.execute("SELECT * FROM claims WHERE id = 1").fetchone()
+    pol = conn.execute("SELECT * FROM policies WHERE id = ?", (c["policy_id"],)).fetchone() if c is not None else None
+    if c is None: res["skipped"] = "no claim #1 at startup"
+    elif pol is None or int(_policy_field(pol, "test_mode", 0) or 0) != 0:
+        res["skipped"] = "claim #1 has no policy" if pol is None else "test-mode policy"
+    elif str(c["drug"] or "").strip().lower() != "xanax": res["skipped"] = "claim #1 drug is %r, not xanax" % (c["drug"],)
+    else:
+        old = {k: c[k] for k in ("drug", "payout", "usd_value", "base_payout", "loyalty_bonus")}
+        bd = js(c["payout_json"])
+        new_payout, new_bd, pnote = c["payout"], bd, "kept"
+        try:
+            odx = bd.get("has_overdose_x") if bd is not None and "has_overdose_x" in bd else None
+            tier = bd.get("tier") if bd is not None else None
+            x_total, x_bd = calc_payout(conn, pol, "xanax", c["created_at"] or now, odx=odx, tier=tier)
+            e_total, e_bd = calc_payout(conn, pol, "ecstasy", c["created_at"] or now, odx=odx, tier=tier)
+            sb = None   # loyalty bonus stored on the claim, kept as it was
+            if bd is not None and bd.get("override") is None and bd.get("loyalty_bonus") is not None: sb = max(0, int(bd.get("loyalty_bonus") or 0))
+            elif bd is None and c["loyalty_bonus"] is not None: sb = max(0, int(c["loyalty_bonus"]))
+            if sb is not None:
+                x_total, e_total = x_total - int(x_bd["loyalty_bonus"] or 0) + sb, e_total - int(e_bd["loyalty_bonus"] or 0) + sb
+            x_total, e_total = int(x_total), int(e_total)
+            res.update(expected_xanax_payout=x_total, expected_ecstasy_payout=e_total)
+            if bd is not None and bd.get("override") is not None: pnote = "kept (owner payout override)"
+            elif c["payout"] is None: pnote = "kept (no stored payout)"
+            elif int(c["payout"]) == e_total: pnote = "kept (already the Ecstasy-overdose payout)"
+            elif int(c["payout"]) == x_total and x_total != e_total:
+                new_payout, pnote = e_total, "updated to the Ecstasy-overdose payout"
+                if bd is not None:
+                    new_bd = dict(bd)
+                    bonus = sb if sb is not None else int(e_bd["loyalty_bonus"] or 0)
+                    new_bd.update({k: e_bd[k] for k in ("drug", "per_multiplier", "fulljump_ecstasy", "base_total", "standard_total",
+                                                         "odx_total", "loyalty_qualifying_premium", "loyalty_tier") if k in e_bd})
+                    new_bd.update(loyalty_bonus=bonus, total=e_total)
+                    new_bd["formula"] = ("%s x %s%s%s + %s loyalty = %s" % (
+                        e_bd["per_multiplier"], int(e_bd.get("multiplier") or 1), " (Happy Jump Protection Ecstasy)" if e_bd.get("fulljump_ecstasy") else "",
+                        " (Overdose X)" if e_bd.get("payout_kind") == "overdose_x" else "", bonus, e_total))
+            else: pnote = "kept (custom amount, not the Xanax-overdose payout)"
+        except Exception as e:   # never block startup; the drug is still corrected
+            pnote = "kept (payout check failed: %s)" % type(e).__name__
+        if new_bd is not None and str(new_bd.get("drug") or "").lower() == "xanax": new_bd = dict(new_bd, drug="ecstasy")
+        new_usd, new_price = c["usd_value"], c["xanax_price_usd"]
+        if new_payout is not None and (c["usd_value"] is not None or c["xanax_price_usd"] is not None):
+            price = int(c["xanax_price_usd"]) if c["xanax_price_usd"] is not None else configured_xanax_price(conn)
+            new_usd, new_price = int(new_payout) * price, price
+        conn.execute("UPDATE claims SET drug = 'ecstasy', payout = ?, payout_json = ?, usd_value = ?, xanax_price_usd = ? WHERE id = 1",
+                     (new_payout, json.dumps(new_bd) if new_bd is not None else c["payout_json"], new_usd, new_price))
+        vj = js(c["verify_json"])   # verification details; the stored verdict is never changed
+        if vj is not None:
+            vj = dict(vj, drug="ecstasy")
+            b, cur_ = vj.get("baseline"), vj.get("current")
+            if isinstance(b, dict) and isinstance(cur_, dict) and b.get("ecstasy") is not None and cur_.get("ecstasy") is not None \
+                    and pol["policy_type"] not in PAYOUT_TIERS and conn.execute("SELECT 1 FROM policy_snapshots WHERE policy_id = ?", (pol["id"],)).fetchone():
+                try:
+                    _, nv = verify_claim_counters(conn, pol, "ecstasy", now, stats=dict(cur_), exclude_claim_id=1)
+                    vj.update({k: nv[k] for k in ("reason", "drug_delta", "covered_drugs") if k in nv})
+                except Exception: pass
+            else: vj["reason"] = swap(vj.get("reason"))
+            conn.execute("UPDATE claims SET verify_json = ? WHERE id = 1", (json.dumps(vj),))
+        if c["note"] and re.search(r"\bxanax\b", c["note"], re.I):
+            conn.execute("UPDATE claims SET note = ? WHERE id = 1", (swap(c["note"]),))
+        stamp_claim(conn, 1)
+        # linked overdose rows: by claim link, or the same player + overdose counter
+        od_rows = conn.execute("""SELECT id, note FROM overdoses WHERE LOWER(COALESCE(drug, '')) IN ('xanax', '') AND (claim_id = 1
+                                      OR (? IS NOT NULL AND player_id = ? AND od_count = ?))""", (c["od_count"], c["player_id"], c["od_count"])).fetchall()
+        for o in od_rows: conn.execute("UPDATE overdoses SET drug = 'ecstasy', note = ? WHERE id = ?", (swap(o["note"]), o["id"]))
+        # linked forwarded events: by claim link, or (no claim link) the same sender + overdose time, naming Claim #1
+        fw_rows = conn.execute("""SELECT id FROM forwarded_events WHERE LOWER(COALESCE(drug, '')) IN ('xanax', '') AND (claim_id = 1
+                                      OR (claim_id IS NULL AND sender_id = ? AND ? IS NOT NULL AND od_time IS NOT NULL
+                                          AND ABS(od_time - ?) <= ? AND COALESCE(reason, '') LIKE 'Claim #1 %'))""",
+                               (c["player_id"], c["od_time"], c["od_time"], CLAIM_CLOCK_SLACK)).fetchall()
+        for f in fw_rows: conn.execute("UPDATE forwarded_events SET drug = 'ecstasy' WHERE id = ?", (f["id"],))
+        a = conn.execute("SELECT * FROM claims WHERE id = 1").fetchone()
+        res.update(changed=True, policy_id=pol["id"], policy_type=pol["policy_type"], status=a["status"], old=old,
+                   new={k: a[k] for k in ("drug", "payout", "usd_value", "base_payout", "loyalty_bonus")}, payout=pnote,
+                   overdoses_updated=[o["id"] for o in od_rows], forwarded_events_updated=[f["id"] for f in fw_rows])
+        log.info("Claim #1 corrected to Ecstasy OD: drug %s -> %s, payout %s -> %s (%s), usd_value %s -> %s; overdoses updated %s; forwarded events updated %s",
+                 old["drug"], a["drug"], old["payout"], a["payout"], pnote, old["usd_value"], a["usd_value"], res["overdoses_updated"], res["forwarded_events_updated"])
+        if a["status"] == "paid" and old["payout"] is not None and a["payout"] != old["payout"]:
+            log.warning("Claim #1 was already paid at %s Xanax; it is now recorded as %s Xanax. If the difference was not actually sent or recovered, "
+                        "the Xanax ledger / reserve estimate moves by %s Xanax.", old["payout"], a["payout"], int(old["payout"]) - int(a["payout"]))
+    res["at"] = now
+    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, json.dumps(res, sort_keys=True)))
+    if not res["changed"]: log.info("Claim #1 Ecstasy fix: nothing changed (%s)", res.get("skipped"))
+    return res
+
+
 # Temporary customer acquisition special (t388u): a paid Happy Jump policy (policy_type 'fulljump') whose coverage has
 # ended on or after the cutoff becomes eligible for a Happy Jump refund (default 2 Xanax) ONLY if it has no overdose
 # claim, i.e. no claim on the policy in a status other than 'rejected' (denied claims do not block). A claim filed later
