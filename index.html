@@ -287,7 +287,7 @@
       </div>
       <ul class="space-y-2 text-sm text-slate-200">
       <li>• <strong>Standard vs ODX:</strong> every card shows two payouts per claim. <strong>Standard</strong> is the payout for players without the Overdose X perk. <strong>ODX</strong> is the higher payout for players with the verified Overdose X faction perk. Both amounts are in Xanax, and the loyalty bonus (where it applies) is added on top.</li>
-      <li>• We automatically detect overdoses on every paid policy through the Torn API and file claims for you, with or without an API key. If a claim doesn't appear, forward your overdose event to <a href="https://www.torn.com/profiles.php?XID=4504627" target="_blank" rel="noopener" class="text-sky-400 underline">OompaX [4504627]</a> within 24 hours (steps in the <a href="#claim-bot" class="text-sky-400 underline">Claim Bot below</a>), or use the Claim Bot as a backup.</li>
+      <li>• We automatically detect overdoses on every paid policy through the Torn API and file claims for you, with or without an API key. If a claim doesn't appear, forward your overdose event to <a href="https://www.torn.com/profiles.php?XID=4504627" target="_blank" rel="noopener" class="text-sky-400 underline">OompaX [4504627]</a> (steps in the <a href="#claim-bot" class="text-sky-400 underline">Claim Bot below</a>), or use the Claim Bot as a backup.</li>
       <li id="rule-api-key-odx">• A Custom API Key is only needed for the Overdose X benefit. The referral program needs a Public or Custom API Key. Otherwise you can buy with your Torn player ID or a Public API Key.</li>
       </ul>
     </div>
@@ -653,6 +653,21 @@
         <div class="od-card-body od-flush">
           <p class="od-help">Overdose events customers forwarded to OompaX that did not become a claim automatically. Read the reason, then choose an action. <b>File claim</b> files the claim by hand on the policy number you confirm. <b>Duplicate</b> closes a forwarded event that repeats one already handled. <b>Dismiss</b> closes it when no claim is due. Tick <b>Show closed</b> to see closed forwarded events.</p>
           <div id="dash-forwards" class="od-table-wrap"></div>
+        </div>
+      </div>
+      <div id="od-sec-monitored" class="od-card">
+        <div class="od-card-head">
+          <svg class="od-ico" aria-hidden="true"><use href="#od-i-shield"/></svg><h3>Monitored customers</h3><span id="dash-monitored-count" class="od-count" title="rows shown"></span>
+        </div>
+        <div class="od-card-body od-flush">
+          <p class="od-help">Customers flagged so you can keep an eye on their claim history. Flagged customers show a <b>Monitored</b> badge in Claims, Policies and Forwarded events. Only you can see this.</p>
+          <div class="od-card-tools">
+            <label class="od-label">Player ID <input type="text" id="monitored-player-id" class="od-input" inputmode="numeric" autocomplete="off" placeholder="e.g. 4389958"></label>
+            <label class="od-label">Note <input type="text" id="monitored-note" class="od-input" maxlength="300" autocomplete="off" placeholder="Monitor claim history"></label>
+            <button type="button" id="monitored-add" data-click="monitoredAdd" class="od-btn od-btn-ghost od-btn-xs">Flag customer</button>
+          </div>
+          <p id="dash-monitored-message" class="od-help" role="status"></p>
+          <div id="dash-monitored" class="od-table-wrap"></div>
         </div>
       </div>
       <div id="od-sec-refunds" class="ods-fcd6835b od-card">

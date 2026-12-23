@@ -1252,6 +1252,11 @@
       if (!id) return esc(name || "?");
       return `<a href="https://www.torn.com/profiles.php?XID=${encodeURIComponent(id)}" target="_blank" class="od-link">${esc(name || "?")} [${esc(id)}]</a>`;
     }
+    // OIB-140: owner-only claim-history monitoring badge (admin rows carry monitored / monitored_note).
+    function monitoredBadge(r) {
+      if (!r || !r.monitored) return "";
+      return ` <span class="od-badge od-b-orange" title="${esc(r.monitored_note || "Monitor claim history")}">Monitored</span>`;
+    }
     function dashTable(headers, rows, empty) {
       if (!rows.length) return `<p class="od-empty">${esc(empty)}</p>`;
       const ths = headers.map((h, i) => {
@@ -1600,7 +1605,8 @@
     async function loadDashboard() {
       if (!adminToken) return;
       if (typeof loadVisitorTiles === "function") loadVisitorTiles();
-      if (typeof loadHjRefunds === "function") loadHjRefunds();   // t368u   // t343u: Overview (re)load refreshes the visitor counter
+      if (typeof loadHjRefunds === "function") loadHjRefunds();
+      if (typeof renderMonitored === "function") renderMonitored();   // OIB-140   // t368u   // t343u: Overview (re)load refreshes the visitor counter
       if (typeof loadSalesStatus === "function") loadSalesStatus();   // t305u: Refresh also re-reads the sales switch
       fillFilterTypes();
       try {
@@ -1935,7 +1941,7 @@
         ["Claim", "Player", "Policy", "Drug", "OD time", { label: "Payout", right: true }, "Status", "Verification", "Note", ""],
         (d.claims || []).map(c => `<tr>
           <td><span class="od-id">#${esc(c.id)}</span><div class="od-sub">${esc(c.source)}</div></td>
-          <td>${playerLink(c.player_id, c.player_name)}${sendBlock(c)}</td>
+          <td>${playerLink(c.player_id, c.player_name)}${monitoredBadge(c)}${sendBlock(c)}</td>
           <td><div class="od-strong">${esc(policyDisplayName(c.policy_type))} <span class="od-sub">(ID ${esc(c.policy_id)})</span></div><div class="od-sub">${esc(c.premium)} Xanax${c.has_overdose_x ? (c.odx_source === "declared" ? ", Overdose X (declared)" : ", Overdose X") : ""}</div></td>
           <td>${esc(c.drug || "?")}</td>
           <td class="od-nowrap">${fmtCentral(c.od_time)}</td>
@@ -1957,7 +1963,7 @@
           ["Forwarded", "From", "Overdose", "Drug", "Result", "Reason", "Actions"],
           fwRows.map(r => `<tr${fwOpen(r) ? "" : ' class="od-row-closed"'}>
           <td class="od-nowrap">${fmtCentral(r.event_time)}</td>
-          <td>${r.sender_id ? playerLink(r.sender_id, r.sender_name) : esc(r.sender_name || "?")}</td>
+          <td>${r.sender_id ? playerLink(r.sender_id, r.sender_name) : esc(r.sender_name || "?")}${monitoredBadge(r)}</td>
           <td class="od-nowrap">${r.od_time ? fmtCentral(r.od_time) : "—"}</td>
           <td>${esc(r.drug || "—")}</td>
           <td>${odBadge(esc(fwResult(r)), fwOpen(r) ? (r.outcome === "needs_review" ? "warn" : "mute") : ({ duplicate: "info", dismissed: "mute", filed: "ok", merged: "ok" }[fwResult(r)] || "mute"))}${r.policy_id ? `<div class="od-sub">policy #${esc(r.policy_id)}</div>` : ""}${!fwOpen(r) && r.claim_id ? `<div class="od-sub">claim #${esc(r.claim_id)}</div>` : ""}${!fwOpen(r) && r.resolved_at ? `<div class="od-sub">Closed ${esc(fmtCentral(r.resolved_at))}</div>` : ""}</td>
@@ -2022,7 +2028,7 @@
         ["Policy", "Player", "Type", { label: "Premium", right: true }, "Status", "Created", "Activated", "Claims", "Doses", "ODX"],
         pols.map(p => `<tr>
           <td><span class="od-id">#${esc(p.id)}</span></td>
-          <td>${playerLink(p.player_id, p.player_name)}</td>
+          <td>${playerLink(p.player_id, p.player_name)}${monitoredBadge(p)}</td>
           <td class="od-strong">${esc(policyDisplayName(p.policy_type))}</td>
           <td class="od-r od-num">${esc(p.premium)}</td>
           <td>${odBadge(p.status_label || p.status, OD_POLICY_TONE[p.status] || "mute")}${p.end_reason_label ? `<div class="od-sub">${esc(p.end_reason_label)}</div>` : ""}${p.manual_end_reason ? `<div class="od-sub">${esc(p.manual_end_reason)}</div>` : ""}${p.status === "active" && !p.refund_status ? `<div>${actBtn("End Coverage", ["endCoverage", Number(p.id)], "amber", "od-btn-xxs")}</div>` : ""}</td>
@@ -3194,3 +3200,77 @@
       if (typeof document === "undefined" || typeof document.addEventListener !== "function") return;   // not a browser page
       ["click", "submit", "change"].forEach(k => document.addEventListener(k, e => run(k, e)));
     })();
+
+
+    // ---- OIB-140: Monitored customers (owner dashboard only) ------------------------------------------
+    function monitoredClaimsText(m) {
+      const bs = m.claims_by_status || {}, bd = m.claims_by_drug || {};
+      const lab = { pending: "To pay", needs_review: "Needs review", paid: "Paid", rejected: "Denied" };
+      const parts = Object.keys(bs).map(k => `${esc(bs[k])} ${esc(lab[k] || k)}`);
+      const drugs = Object.keys(bd).map(k => `${esc(bd[k])} ${esc(k)}`);
+      return `${esc(m.claim_count || 0)}${parts.length ? `<div class="od-sub">${parts.join(" · ")}</div>` : ""}${drugs.length ? `<div class="od-sub">${drugs.join(" · ")}</div>` : ""}`;
+    }
+    function renderMonitoredRows(list) {
+      const box = document.getElementById("dash-monitored");
+      if (!box) return;
+      const rows = Array.isArray(list) ? list : [];
+      const cnt = document.getElementById("dash-monitored-count");
+      if (cnt) cnt.textContent = String(rows.length);
+      box.innerHTML = dashTable(
+        ["Customer", "Note", { label: "Policies", right: true }, "Claims", { label: "Xanax paid", right: true }, "Flagged", "Actions"],
+        rows.map(m => `<tr>
+          <td>${playerLink(m.player_id, m.player_name)} <span class="od-badge od-b-orange">Monitored</span></td>
+          <td class="od-note">${esc(m.note || "")}</td>
+          <td class="od-r od-num">${esc(m.policy_count || 0)}</td>
+          <td>${monitoredClaimsText(m)}</td>
+          <td class="od-r od-num">${esc(m.paid_xanax || 0)}</td>
+          <td class="od-nowrap">${esc(fmtCentral(m.flagged_at))}</td>
+          <td><div class="od-actions">${actBtn("Edit note", ["monitoredEditNote", String(m.player_id), m.note || ""], "bg-slate-600 hover:bg-slate-500")}${actBtn("Unflag", ["monitoredUnflag", String(m.player_id)], "bg-red-800 hover:bg-red-700")}</div></td>
+        </tr>`), "No customers are flagged for monitoring.");
+    }
+    async function renderMonitored() {
+      if (!adminToken || !document.getElementById("dash-monitored")) return;
+      try {
+        const d = await adminFetch("/api/admin/monitored");
+        if (d.error) { document.getElementById("dash-monitored-message").textContent = d.error; return; }
+        renderMonitoredRows(d.customers);
+      } catch (e) {
+        document.getElementById("dash-monitored-message").textContent = "Could not reach the server.";
+      }
+    }
+    async function monitoredSend(path, method, body) {
+      const msg = document.getElementById("dash-monitored-message");
+      try {
+        const res = await fetch(`${API_BASE}${path}`, {
+          method,
+          headers: Object.assign({ "Authorization": `Bearer ${adminToken}` }, body ? { "Content-Type": "application/json" } : {}),
+          cache: "no-store",
+          body: body ? JSON.stringify(body) : undefined
+        });
+        const data = await res.json();
+        if (res.status === 401) odSessionExpired();
+        if (msg) msg.textContent = data.message || data.error || "";
+        if (data.customers) renderMonitoredRows(data.customers);
+      } catch (e) {
+        if (msg) msg.textContent = "Could not reach the server.";
+      }
+      loadDashboard();
+    }
+    async function monitoredAdd() {
+      const idEl = document.getElementById("monitored-player-id"), noteEl = document.getElementById("monitored-note");
+      const pid = String((idEl && idEl.value) || "").trim();
+      if (!/^[0-9]{1,10}$/.test(pid)) { document.getElementById("dash-monitored-message").textContent = "Enter a valid Torn player ID (numbers only)."; return; }
+      const note = String((noteEl && noteEl.value) || "").trim();
+      await monitoredSend("/api/admin/monitored", "POST", note ? { player_id: pid, note } : { player_id: pid });
+      if (idEl) idEl.value = "";
+      if (noteEl) noteEl.value = "";
+    }
+    async function monitoredEditNote(pid, current) {
+      const note = prompt(`Monitoring note for player [${pid}]:`, current || "");
+      if (note === null) return;
+      await monitoredSend("/api/admin/monitored", "POST", { player_id: pid, note: note.trim() || "Monitor claim history" });
+    }
+    async function monitoredUnflag(pid) {
+      if (!confirm(`Stop monitoring player [${pid}]? The Monitored badge will be removed.`)) return;
+      await monitoredSend(`/api/admin/monitored/${encodeURIComponent(pid)}`, "DELETE");
+    }

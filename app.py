@@ -428,6 +428,95 @@ def _add_columns(conn, table, columns):
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
 
 
+
+# ----------------------------------------------------------------------------- OIB-140: monitored customers
+# Owner-only claim-history monitoring flags. Never exposed on customer-facing pages or public endpoints.
+MONITORED_JERBEARSKY_KEY = "migration_flag_jerbearsky_4389958_v1"
+MONITORED_NOTE_MAX = 300
+
+
+def init_monitored_customers(conn):
+    """Create monitored_customers and seed JerBearsky [4389958] once. The settings flag is written in the same
+    transaction, so if the owner later unflags 4389958 a restart never re-flags them."""
+    conn.execute("""CREATE TABLE IF NOT EXISTS monitored_customers (
+        player_id   TEXT PRIMARY KEY,
+        player_name TEXT,
+        note        TEXT,
+        flagged_at  INTEGER NOT NULL,
+        updated_at  INTEGER
+    )""")
+    if get_setting(conn, MONITORED_JERBEARSKY_KEY):
+        return
+    now = int(time.time())
+    conn.execute("""INSERT OR IGNORE INTO monitored_customers (player_id, player_name, note, flagged_at, updated_at)
+                    VALUES ('4389958', 'JerBearsky', 'Monitor claim history', ?, ?)""", (now, now))
+    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, '1')", (MONITORED_JERBEARSKY_KEY,))
+
+
+def _monitored_map(conn):
+    try:
+        rows = conn.execute("SELECT player_id, note FROM monitored_customers").fetchall()
+    except sqlite3.OperationalError:
+        return {}
+    return {str(r["player_id"]): r["note"] for r in rows}
+
+
+def mark_monitored(conn, items, key="player_id"):
+    """Add monitored / monitored_note to owner list rows (admin endpoints only)."""
+    m = _monitored_map(conn)
+    for it in items:
+        pid = it.get(key)
+        hit = pid is not None and str(pid) in m
+        it["monitored"] = bool(hit)
+        it["monitored_note"] = m.get(str(pid)) if hit else None
+    return items
+
+
+def _monitored_summary(conn, pid):
+    rows = conn.execute("SELECT * FROM policies WHERE player_id = ?", (pid,)).fetchall()
+    name = None
+    for r in sorted(rows, key=lambda r: r["id"], reverse=True):
+        if r["player_name"]:
+            name = r["player_name"]
+            break
+    paid_policies = [r for r in rows if r["paid_at"] is not None]
+    claims = conn.execute("SELECT status, drug, payout FROM claims WHERE player_id = ?", (pid,)).fetchall()
+    by_status, by_drug, paid_xanax = {}, {}, 0
+    for c in claims:
+        st = c["status"] or "unknown"
+        by_status[st] = by_status.get(st, 0) + 1
+        dg = (c["drug"] or "unknown").lower()
+        by_drug[dg] = by_drug.get(dg, 0) + 1
+        if st == "paid":
+            paid_xanax += int(c["payout"] or 0)
+    return {"latest_name": name, "policy_count": len(paid_policies), "policy_rows": len(rows),
+            "claim_count": len(claims), "claims_by_status": by_status, "claims_by_drug": by_drug,
+            "paid_xanax": paid_xanax}
+
+
+def list_monitored_customers(conn):
+    try:
+        rows = conn.execute("SELECT * FROM monitored_customers ORDER BY flagged_at, player_id").fetchall()
+    except sqlite3.OperationalError:
+        return []
+    out = []
+    for r in rows:
+        pid = str(r["player_id"])
+        summ = _monitored_summary(conn, int(pid) if pid.isdigit() else pid)
+        out.append({"player_id": pid, "player_name": summ["latest_name"] or r["player_name"],
+                    "profile_url": _profile(pid), "note": r["note"], "flagged_at": r["flagged_at"],
+                    "updated_at": r["updated_at"], **{k: v for k, v in summ.items() if k != "latest_name"}})
+    return out
+
+
+def _monitored_player_id(raw):
+    s_ = str(raw if raw is not None else "").strip()
+    if not re.fullmatch(r"[0-9]{1,10}", s_) or int(s_) <= 0:
+        return None
+    return str(int(s_))
+
+
+
 def init_db():
     """Create tables, and migrate an existing od_insurance_v2.db in place (keeps old rows)."""
     d = os.path.dirname(DB_PATH)
@@ -627,6 +716,7 @@ def init_db():
         init_hj_refund_schema(conn)   # t368u
         backfill_paid_claim_prices(conn)   # t446u: unpriced paid claims -> configured Xanax price
         migrate_claim_1_ecstasy(conn)   # t465u: one-time fix, Claim #1 was an Ecstasy OD (not Xanax)
+        init_monitored_customers(conn)   # OIB-140: claim-history monitoring flags (JerBearsky [4389958] seeded once)
         ensure_snapshot_guards(conn)
         expire_due_policies(conn, int(time.time()))   # t202u: persist anything that lapsed while the app was down
         expire_unpaid(conn, int(time.time()))        # t204u: sunset registrations left unpaid for 24h while down
@@ -3088,7 +3178,7 @@ def list_claims(conn, which="open", limit=200):
     where = "c.status IN ('pending', 'needs_review')" if which == "open" else "1=1"
     rows = conn.execute(f"{_CLAIM_SELECT} WHERE {where} ORDER BY CASE c.status WHEN 'needs_review' THEN 0 "
                         f"WHEN 'pending' THEN 1 ELSE 2 END, c.id DESC LIMIT ?", (limit,)).fetchall()
-    return [claim_dict(r) for r in rows]
+    return mark_monitored(conn, [claim_dict(r) for r in rows])   # OIB-140
 
 
 def list_unmatched(conn, which="open", limit=200):
@@ -3329,6 +3419,7 @@ def dashboard(conn, now):
             "forwards": list_forwarded(conn, "open"), "forwards_recent": list_forwarded(conn, "all", 30),   # t276u
             "pending_payments": list_pending_payments(conn, now), "overdoses": list_overdoses(conn, 30),
             "testimonials_pending": testimonials_pending_count(conn),   # OIB-128: reviews waiting for moderation
+            "monitored_customers": list_monitored_customers(conn),   # OIB-140
             "generated_at": now}
 
 
@@ -3627,7 +3718,7 @@ def query_policies(conn, now, flt, owner_list=False):
         f"SELECT * FROM policies p WHERE {where} ORDER BY {tier} ASC, {expired_end} DESC, {expired_id} DESC, "
         f"p.id DESC LIMIT ? OFFSET ?",
         (params if count_params is None else count_params) + [now, now, now, limit, offset]).fetchall()
-    return _paged_result([policy_dict(r, now) for r in rows], total, flt)
+    return _paged_result(mark_monitored(conn, [policy_dict(r, now) for r in rows]), total, flt)   # OIB-140
 
 
 def query_claims(conn, now, flt, which=None):
@@ -3640,7 +3731,7 @@ def query_claims(conn, now, flt, which=None):
         f"{_CLAIM_SELECT} WHERE {where} ORDER BY CASE c.status WHEN 'needs_review' THEN 0 "
         f"WHEN 'pending' THEN 1 ELSE 2 END, c.id DESC LIMIT ? OFFSET ?",
         params + [limit, offset]).fetchall()
-    return _paged_result([claim_dict(r) for r in rows], total, flt)
+    return _paged_result(mark_monitored(conn, [claim_dict(r) for r in rows]), total, flt)   # OIB-140
 
 
 def query_payments(conn, now, flt):
@@ -7668,7 +7759,7 @@ def manual_claim():
             if row["paid_at"] is None or row["status"] not in ("active", "expired", "claimed"):
                 return err("This policy is not active for this player.", 409)
             if row["end_time"] and now > row["end_time"] + CLAIM_GRACE:
-                return err("Manual claims must be filed within 24 hours of coverage ending.", 409)
+                return err("This policy is no longer open for manual claims.", 409)   # OIB-140: no customer-facing 24h post-expiration wording
             if conn.execute("SELECT 1 FROM claims WHERE policy_id = ? AND status = 'needs_review' LIMIT 1",
                             (policy_id,)).fetchone():
                 return err("A claim on this policy is already waiting for review.", 409)
@@ -7912,8 +8003,8 @@ def list_forwarded(conn, which="open", limit=200):
     where = "1=1" if which == "all" else FORWARD_OPEN_WHERE
     rows = conn.execute(f"SELECT * FROM forwarded_events WHERE {where} ORDER BY event_time DESC, id DESC LIMIT ?",
                         (limit,)).fetchall()
-    return [{**dict(r), "profile_url": _profile(r["sender_id"]) if r["sender_id"] else None,
-             "open": forward_is_open(r)} for r in rows]
+    return mark_monitored(conn, [{**dict(r), "profile_url": _profile(r["sender_id"]) if r["sender_id"] else None,
+             "open": forward_is_open(r)} for r in rows], "sender_id")   # OIB-140
 
 
 # OIB-138: owner review of forwarded events needing attention (duplicate / dismissed / filed by hand / merged).
@@ -11238,3 +11329,63 @@ if __name__ == "__main__":
     port = int(os.environ.get("PORT", "5000"))
     print(f"OD Insurance running at http://localhost:{port}")
     app.run(host="0.0.0.0", port=port, debug=False, threaded=True)
+@app.route("/api/admin/monitored", methods=["GET", "POST"])
+def admin_monitored():
+    """Owner only. GET lists monitored customers with claim-history summaries. POST flags a customer or updates
+    the note / name of one already flagged: {player_id, note?, player_name?}."""
+    problem = require_owner()
+    if problem:
+        return problem
+    conn = db()
+    try:
+        if request.method == "GET":
+            return jsonify({"customers": list_monitored_customers(conn)})
+        data = json_body() or {}
+        pid = _monitored_player_id(data.get("player_id"))
+        if pid is None:
+            return err("Enter a valid Torn player ID (numbers only).")
+        note = data.get("note")
+        note = str(note).strip()[:MONITORED_NOTE_MAX] if note is not None else None
+        name = data.get("player_name")
+        name = str(name).strip()[:60] if name is not None else None
+        now = int(time.time())
+        with conn:
+            existing = conn.execute("SELECT * FROM monitored_customers WHERE player_id = ?", (pid,)).fetchone()
+            if existing is None:
+                if not name:
+                    name = _monitored_summary(conn, int(pid))["latest_name"]
+                conn.execute("""INSERT INTO monitored_customers (player_id, player_name, note, flagged_at, updated_at)
+                                VALUES (?, ?, ?, ?, ?)""", (pid, name or None, note or "Monitor claim history", now, now))
+                msg = f"Player [{pid}] flagged for claim-history monitoring."
+            else:
+                conn.execute("UPDATE monitored_customers SET note = COALESCE(?, note), player_name = COALESCE(?, player_name), "
+                             "updated_at = ? WHERE player_id = ?", (note if note else None, name or None, now, pid))
+                msg = f"Monitoring note for player [{pid}] updated."
+        row = [c for c in list_monitored_customers(conn) if c["player_id"] == pid]
+        return jsonify({"success": True, "message": msg, "customer": row[0] if row else None,
+                        "customers": list_monitored_customers(conn)})
+    finally:
+        conn.close()
+
+
+@app.route("/api/admin/monitored/<player_id>", methods=["DELETE", "POST"])
+def admin_monitored_remove(player_id):
+    """Owner only. Unflag a customer (DELETE, or POST with {action: 'remove'})."""
+    problem = require_owner()
+    if problem:
+        return problem
+    if request.method == "POST" and str((json_body() or {}).get("action") or "remove") != "remove":
+        return err("Unknown action.")
+    pid = _monitored_player_id(player_id)
+    if pid is None:
+        return err("Enter a valid Torn player ID (numbers only).")
+    conn = db()
+    try:
+        with conn:
+            cur = conn.execute("DELETE FROM monitored_customers WHERE player_id = ?", (pid,))
+        if not cur.rowcount:
+            return err(f"Player [{pid}] is not flagged for monitoring.", 404)
+        return jsonify({"success": True, "message": f"Player [{pid}] removed from monitored customers.",
+                        "customers": list_monitored_customers(conn)})
+    finally:
+        conn.close()
