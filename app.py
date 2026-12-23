@@ -10658,6 +10658,7 @@ def init_hj_refund_schema(conn):
             note         TEXT
         )""")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_policy_refunds_status ON policy_refunds(status, created_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_policy_refunds_player ON policy_refunds(player_id)")   # t471u
     conn.execute("""
         CREATE TABLE IF NOT EXISTS policy_refund_audit (
             id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -10811,15 +10812,81 @@ def list_hj_refunds(conn, status="eligible"):
         counts[r["status"]] = r["n"]
     owed = conn.execute("SELECT COALESCE(SUM(amount_xanax), 0) FROM policy_refunds WHERE status = 'eligible'").fetchone()[0]
     cfg = hj_refund_settings(conn)
-    return {"status": status, "refunds": [hj_refund_row(conn, r) for r in rows],
+    out_rows = []
+    for r in rows:
+        d = hj_refund_row(conn, r)
+        d["limit_note"] = None
+        if r["status"] == "eligible":   # t471u
+            paid = conn.execute("""SELECT id, policy_id FROM policy_refunds WHERE CAST(player_id AS TEXT) = CAST(? AS TEXT)
+                                    AND policy_type = 'fulljump' AND status = 'paid' AND id != ? ORDER BY id LIMIT 1""",
+                                (str(r["player_id"]), r["id"])).fetchone()
+            if paid is not None:
+                d["limit_note"] = (f"Customer already received Happy Jump refund #{paid['id']} (policy #{paid['policy_id']}). "
+                                   "Each customer can get this refund only once.")
+            else:
+                other = conn.execute("""SELECT id, policy_id FROM policy_refunds
+                                      WHERE CAST(player_id AS TEXT) = CAST(? AS TEXT) AND policy_type = 'fulljump' AND status = 'eligible' AND id != ?
+                                      ORDER BY id LIMIT 1""", (str(r["player_id"]), r["id"])).fetchone()
+                if other is not None:
+                    d["limit_note"] = (f"Customer also has eligible Happy Jump refund #{other['id']} (policy #{other['policy_id']}). "
+                                       "Each customer can get this refund only once; marking one paid voids the other.")
+        out_rows.append(d)
+    return {"status": status, "refunds": out_rows,
             "counts": counts, "eligible_xanax_owed": int(owed or 0),
-            "settings": cfg}
+            "settings": cfg, "duplicate_customers": _hj_duplicate_customers(conn)}
 
 
 def _hj_has_blocking_claim(conn, policy_id):
     """t388u: True when the policy has any claim that is not denied (pending / needs_review / paid ...)."""
     return conn.execute("SELECT 1 FROM claims WHERE policy_id = ? AND status != 'rejected' LIMIT 1",
                         (policy_id,)).fetchone() is not None
+
+
+# t471u: each customer (player_id) can qualify for and receive only ONE Happy Jump refund under the special.
+# A refund counts as the customer's one refund while it is 'eligible' (queued, waiting for the owner to send it) or
+# 'paid'. A 'voided' refund (auto-voided because a claim was filed, or voided by the owner) does not count, so a
+# customer whose only earlier refund was voided can qualify again on a later Happy Jump policy.
+HJ_REFUND_COUNTED_STATUSES = ("eligible", "paid")
+HJ_LIMIT_VOID_NOTE = "Auto-voided: customer already received a Happy Jump refund (one per customer)"
+HJ_LIMIT_SKIP_NOTE = "Not queued: customer already has a Happy Jump refund (one per customer)"
+
+
+def customer_happy_jump_refund(conn, player_id, exclude_refund_id=None):
+    """t471u: the customer's one counted Happy Jump refund (paid first, then the oldest eligible), or None.
+    policy_refunds.player_id is TEXT while policies.player_id is INTEGER, so both are compared as text."""
+    sql = """SELECT id, policy_id, status, player_id FROM policy_refunds
+              WHERE CAST(player_id AS TEXT) = CAST(? AS TEXT) AND policy_type = 'fulljump' AND status IN ('eligible', 'paid')"""
+    args = [str(player_id)]
+    if exclude_refund_id is not None:
+        sql += " AND id != ?"
+        args.append(exclude_refund_id)
+    sql += " ORDER BY CASE status WHEN 'paid' THEN 0 ELSE 1 END, id LIMIT 1"
+    return conn.execute(sql, args).fetchone()
+
+
+def _hj_limit_void_other_eligible(conn, paid_row, now, by):
+    """t471u: once a customer has a paid Happy Jump refund, any other still-eligible refund for the same customer
+    (only possible from rows queued before the one-per-customer limit) is auto-voided so it cannot be paid too."""
+    others = conn.execute("""SELECT id, policy_id FROM policy_refunds WHERE CAST(player_id AS TEXT) = CAST(? AS TEXT)
+                              AND policy_type = 'fulljump' AND status = 'eligible' AND id != ? ORDER BY id""",
+                          (str(paid_row["player_id"]), paid_row["id"])).fetchall()
+    for o in others:
+        note = HJ_LIMIT_VOID_NOTE + f" (refund #{paid_row['id']})"
+        cur = conn.execute("""UPDATE policy_refunds SET status = 'voided', resolved_at = ?, resolved_by = 'system', note = ?
+                               WHERE id = ? AND status = 'eligible'""", (now, note, o["id"]))
+        if cur.rowcount == 1:
+            _hj_refund_audit(conn, o["id"], o["policy_id"], "voided", by, note, now)
+    return len(others)
+
+
+def _hj_duplicate_customers(conn):
+    """t471u: customers holding more than one counted (eligible/paid) Happy Jump refund, e.g. queued before the
+    one-per-customer limit. Read-only; nothing is changed automatically."""
+    rows = conn.execute("""SELECT CAST(player_id AS TEXT) AS player_id, COUNT(*) AS n, GROUP_CONCAT(id) AS refund_ids
+                             FROM policy_refunds WHERE policy_type = 'fulljump' AND status IN ('eligible', 'paid')
+                            GROUP BY CAST(player_id AS TEXT) HAVING COUNT(*) > 1 ORDER BY MIN(id)""").fetchall()
+    return [{"player_id": r["player_id"], "counted_refunds": r["n"],
+             "refund_ids": [int(x) for x in str(r["refund_ids"]).split(",")]} for r in rows]
 
 
 HJ_AUTO_VOID_NOTE = "Auto-voided: claim filed on policy"
@@ -10838,7 +10905,9 @@ def _hj_sync_claim_voids(conn, now):
             changed += 1
     for r in conn.execute("""SELECT * FROM policy_refunds WHERE status = 'voided' AND resolved_by = 'system'
                              AND note = ?""", (HJ_AUTO_VOID_NOTE,)).fetchall():
-        if not _hj_has_blocking_claim(conn, r["policy_id"]):
+        # t471u: never restore a refund if the customer already has another eligible/paid Happy Jump refund.
+        if not _hj_has_blocking_claim(conn, r["policy_id"]) and \
+                customer_happy_jump_refund(conn, r["player_id"], exclude_refund_id=r["id"]) is None:
             conn.execute("""UPDATE policy_refunds SET status = 'eligible', resolved_at = NULL, resolved_by = NULL, note = ?
                              WHERE id = ? AND status = 'voided'""", (HJ_RESTORE_NOTE, r["id"]))
             _hj_refund_audit(conn, r["id"], r["policy_id"], "restored", "system", HJ_RESTORE_NOTE, now)
@@ -10849,12 +10918,17 @@ def _hj_sync_claim_voids(conn, now):
 def sweep_happy_jump_refunds(now=None, actor="sweep"):
     """t388u: queue one 'eligible' refund for every paid Happy Jump policy with no overdose claim whose coverage ended
     on/after the cutoff and that has no refund row yet. Also auto-voids eligible refunds that got a claim later.
-    Idempotent. Returns the number newly queued."""
+    Idempotent. Returns the number newly queued.
+    t471u: at most one counted (eligible/paid) Happy Jump refund per customer; the write lock (BEGIN IMMEDIATE) makes
+    the check and the insert atomic against concurrent sweeps."""
     now = int(now if now is not None else time.time())
     conn = db()
     queued = []
+    skipped = 0
     try:
         with conn:
+            if not conn.in_transaction:
+                conn.execute("BEGIN IMMEDIATE")
             cfg = hj_refund_settings(conn)
             _hj_sync_claim_voids(conn, now)   # t388u: runs even when the special is switched off
             if not cfg["enabled"] or cfg["cutoff_ts"] is None:
@@ -10869,6 +10943,15 @@ def sweep_happy_jump_refunds(now=None, actor="sweep"):
                    AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.policy_id = p.id AND c.status != 'rejected')
                  ORDER BY p.id""", (now, cfg["cutoff_ts"])).fetchall()
             for p in rows:
+                prior = customer_happy_jump_refund(conn, p["player_id"])   # t471u
+                if prior is not None:
+                    skipped += 1
+                    if conn.execute("""SELECT 1 FROM policy_refund_audit WHERE policy_id = ? AND action = 'skipped_limit'
+                                       LIMIT 1""", (p["id"],)).fetchone() is None:
+                        _hj_refund_audit(conn, None, p["id"], "skipped_limit", actor,
+                                       HJ_LIMIT_SKIP_NOTE + f" (refund #{prior['id']}, policy #{prior['policy_id']}, "
+                                       f"{prior['status']})", now)
+                    continue
                 info = _hj_claim_info(conn, p["id"])
                 ended_how = "Happy Jump coverage ended manually" if _policy_field(p, "end_reason") == "manual_end" else "Happy Jump coverage ended"
                 reason = ended_how + (
@@ -10886,8 +10969,8 @@ def sweep_happy_jump_refunds(now=None, actor="sweep"):
                 notify_hj_refund(conn, rid)
     finally:
         conn.close()
-    if queued:
-        log.info("Happy Jump refunds: %d newly queued", len(queued))
+    if queued or skipped:
+        log.info("Happy Jump refunds: %d newly queued, %d skipped (one refund per customer)", len(queued), skipped)
     return len(queued)
 
 
@@ -10920,6 +11003,8 @@ def resolve_hj_refund(refund_id, action, note=None, by="owner", now=None):
     """action 'pay' -> paid, 'void' -> voided. Only an 'eligible' refund can be resolved (never paid twice).
     t388u: a refund is first synced with claims, so paying is refused (and the refund auto-voided) if a non-denied
     claim was filed on the policy after it was queued.
+    t471u: paying is refused if the customer already has another PAID Happy Jump refund (one per customer); after a
+    refund is paid, any other still-eligible refund for the same customer is auto-voided.
     Returns (ok, message, row or None)."""
     now = int(now if now is not None else time.time())
     new_status = {"pay": "paid", "void": "voided"}[action]
@@ -10929,6 +11014,8 @@ def resolve_hj_refund(refund_id, action, note=None, by="owner", now=None):
     conn = db()
     try:
         with conn:
+            if not conn.in_transaction:
+                conn.execute("BEGIN IMMEDIATE")   # t471u
             _hj_sync_claim_voids(conn, now)
             r = conn.execute("SELECT * FROM policy_refunds WHERE id = ?", (refund_id,)).fetchone()
             if r is None:
@@ -10940,6 +11027,14 @@ def resolve_hj_refund(refund_id, action, note=None, by="owner", now=None):
                 return False, (f"Happy Jump refund #{refund_id} is already {r['status']}; only an eligible refund "
                                "can be marked paid or voided."), hj_refund_row(conn, r)
             if action == "pay":
+                prior = conn.execute("""SELECT id, policy_id FROM policy_refunds
+                                         WHERE CAST(player_id AS TEXT) = CAST(? AS TEXT) AND policy_type = 'fulljump' AND status = 'paid' AND id != ?
+                                         ORDER BY id LIMIT 1""", (str(r["player_id"]), refund_id)).fetchone()
+                if prior is not None:
+                    return False, (f"Happy Jump refund #{refund_id} cannot be marked paid: "
+                                   f"{r['player_name'] or 'customer'} [{r['player_id']}] already received Happy Jump "
+                                   f"refund #{prior['id']} (policy #{prior['policy_id']}). Each customer can get this "
+                                   "refund only once. Void this refund instead."), hj_refund_row(conn, r)
                 amt = int(r["amount_xanax"] or 0)
                 usd = amt * price if price is not None else None
                 cur = conn.execute(
@@ -10956,6 +11051,8 @@ def resolve_hj_refund(refund_id, action, note=None, by="owner", now=None):
             if cur.rowcount != 1:
                 return False, f"Happy Jump refund #{refund_id} was changed by another request.", None
             _hj_refund_audit(conn, refund_id, r["policy_id"], new_status, by, note, now)
+            if action == "pay":
+                _hj_limit_void_other_eligible(conn, r, now, by)   # t471u
             r = conn.execute("SELECT * FROM policy_refunds WHERE id = ?", (refund_id,)).fetchone()
             return True, f"Happy Jump refund #{refund_id} marked {new_status}.", hj_refund_row(conn, r)
     finally:

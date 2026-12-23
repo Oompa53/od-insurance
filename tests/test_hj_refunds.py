@@ -153,7 +153,7 @@ def test_owner_voided_refund_not_restored():
 def test_dashboard_text_says_no_overdose_only():
     html = open(os.path.join(os.path.dirname(A.__file__), "index.html"), encoding="utf-8").read()
     assert ("Temporary customer acquisition special: paid Happy Jump policies with no overdose/claim get a 2 Xanax refund "
-            "once coverage ends. Nothing is sent automatically: send the Xanax in Torn yourself, then click <b>Mark Paid</b>.") in html
+            "once coverage ends. Each customer can get this refund only once. Nothing is sent automatically: send the Xanax in Torn yourself, then click <b>Mark Paid</b>.") in html
     assert "whether or not a claim was filed" not in html
     src = open(A.__file__, encoding="utf-8").read()
     assert "whether or not a claim was filed" not in src

@@ -2288,7 +2288,7 @@
             "<td class=\"od-r od-num od-strong\">" + esc(r.amount_xanax) + "</td>" +
             "<td class=\"od-nowrap\">" + fmtCentral(r.created_at) + "</td>" +
             "<td>" + (r.has_claim ? esc((r.claim_statuses || []).map(claimLabel).join(", ")) : "No claim") + "</td>" +
-            "<td>" + esc(r.status) + (r.note ? "<div class=\"od-sub\">" + esc(r.note) + "</div>" : "") + "</td>" +
+            "<td>" + esc(r.status) + (r.note ? "<div class=\"od-sub\">" + esc(r.note) + "</div>" : "") + (r.limit_note ? "<div class=\"od-sub\">" + esc(r.limit_note) + "</div>" : "") + "</td>" +
             "<td><div class=\"od-actions\">" + (r.status === "eligible" ? actBtn("Mark Paid", ["hjRefundAction", r.id, "pay"], "bg-green-700 hover:bg-green-600") + actBtn("Void", ["hjRefundAction", r.id, "void"], "bg-slate-600 hover:bg-slate-500") : "") + "</div></td>" +
           "</tr>"), "No Happy Jump refunds in this view.");
       } catch (e) {
