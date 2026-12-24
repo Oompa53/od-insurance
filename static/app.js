@@ -2023,6 +2023,18 @@
           <td class="od-note">${esc(o.note || "")}</td>
         </tr>`), "No overdoses detected yet.");
 
+      // OIB-142: Owner Dashboard Policies "Doses" column. Happy Jump covers 4 Xanax + 1 Ecstasy, so show both drugs.
+      const policyDosesCell = p => {
+        if (p.policy_type === "fulljump") {
+          const part = (used, cap, drug) => {
+            const c = Number(cap) > 0 ? Number(cap) : (drug === "Xanax" ? 4 : 1);
+            const left = used == null ? "—" : esc(Math.max(0, c - Number(used)));
+            return `${used == null ? "—" : esc(used)} / ${esc(c)} ${drug} used (${left} left)`;
+          };
+          return `${part(p.hj_xanax_used, p.hj_xanax_cap, "Xanax")} · ${part(p.hj_ecstasy_used, p.hj_ecstasy_cap, "Ecstasy")}`;
+        }
+        return p.dose_cap ? `${p.doses_used == null ? "—" : esc(p.doses_used)} / ${esc(p.dose_cap)} used (${p.doses_remaining == null ? "—" : esc(p.doses_remaining)} left)` : "—";
+      };
       const pols = (d.policiesPage && d.policiesPage.items) || [];
       document.getElementById("dash-policies").innerHTML = dashTable(
         ["Policy", "Player", "Type", { label: "Premium", right: true }, "Status", "Created", "Activated", "Claims", "Doses", "ODX"],
@@ -2035,7 +2047,7 @@
           <td class="od-nowrap">${fmtPolicyTs(p.created_at)}</td>
           <td class="od-nowrap">${fmtPolicyTs(p.paid_at)}</td>
           <td class="od-num od-nowrap">${esc(p.claims_used)} / ${esc(p.max_claims)}</td>
-          <td class="od-nowrap">${p.dose_cap ? `${p.doses_used == null ? "—" : esc(p.doses_used)} / ${esc(p.dose_cap)} used (${p.doses_remaining == null ? "—" : esc(p.doses_remaining)} left)` : "—"}</td>
+          <td class="od-nowrap">${policyDosesCell(p)}</td>
           <td>${p.has_overdose_x ? odBadge(p.odx_source === "declared" ? "Declared" : "Detected", p.odx_source === "declared" ? "warn" : "info") : `<span class="od-sub">No</span>`}</td>
         </tr>`), "No policies match.");
       renderPager("dash-claims-page", d.claimsPage || { items: d.claims || [], total: (d.claims || []).length, limit: DASH_PAGE, offset: 0 }, "claims");

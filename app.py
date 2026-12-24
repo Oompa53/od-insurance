@@ -3650,7 +3650,23 @@ def policy_dict(r, now=None):
         "note": rename_policy_display(_policy_field(r, "note")), "refund_status": _policy_field(r, "refund_status"),
         "refunded_at": _policy_field(r, "refunded_at"),
         **_dose_fields(r, now if now is not None else int(time.time())),
+        **_happy_jump_dose_display(r),
     }
+
+
+def _happy_jump_dose_display(r):
+    """OIB-142: Owner Dashboard Policies list only. Happy Jump covers 4 Xanax + 1 Ecstasy, so the owner Doses column
+    shows both drugs. Rows registered before the back-end caps (dose_cap / ecstasy_dose_cap 0) fall back to the Happy
+    Jump policy config. Customer endpoints do not use policy_dict, so Happy Jump caps stay hidden from customers."""
+    if r["policy_type"] != "fulljump":
+        return {}
+    cfg = POLICIES["fulljump"]
+    xcap = int(_policy_field(r, "dose_cap", 0) or 0) or int(cfg.get("dose_cap", 4))
+    ecap = int(_policy_field(r, "ecstasy_dose_cap", 0) or 0) or int(cfg.get("ecstasy_dose_cap", 1))
+    xused = _policy_field(r, "doses_used")
+    eused = _policy_field(r, "ecstasy_doses_used")
+    return {"hj_xanax_cap": xcap, "hj_xanax_used": None if xused is None else int(xused),
+            "hj_ecstasy_cap": ecap, "hj_ecstasy_used": None if eused is None else int(eused)}
 
 
 def _dose_fields(r, now):
