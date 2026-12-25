@@ -2281,6 +2281,18 @@
     }
     async function markUnmatchedSeen() { await dashAct("/api/admin/unmatched/seen", {}); }
 
+    // t478u: first-time free Happy Jump refunds vs repeat-customer Happy Jump policies (owner dashboard only)
+    function hjCustomerTrackingText(t) {
+      if (!t) return "";
+      const f = t.first_time_refunds || {};
+      const rc = t.repeat_customers || {};
+      const lg = rc.legacy_refund_rows || {};
+      return " · First-time customer free Happy Jump refunds: " + (f.eligible || 0) + " eligible (" + (f.eligible_xanax || 0) + " Xanax) · " +
+        (f.paid || 0) + " paid (" + (f.paid_xanax || 0) + " Xanax)" +
+        " · Repeat-customer Happy Jump policies (not eligible for the refund): " + (rc.happy_jump_policies || 0) +
+        ((lg.total || 0) ? " · Repeat-customer refund rows from before this rule: " + lg.total + " (" + (lg.eligible || 0) + " eligible, " + (lg.paid || 0) + " paid, " + (lg.voided || 0) + " voided)" : "");
+    }
+
     // t368u: Happy Jump Refunds (owner dashboard only)
     async function loadHjRefunds() {
       if (!adminToken) return;
@@ -2295,13 +2307,13 @@
         const cnt = document.getElementById("dash-hj-refunds-count"); if (cnt) cnt.textContent = String(rows.length);
         const c = d.counts || {};
         document.getElementById("dash-hj-refunds-summary").textContent =
-          "Eligible: " + (c.eligible || 0) + " (" + (d.eligible_xanax_owed || 0) + " Xanax owed) · Paid: " + (c.paid || 0) + " · Voided: " + (c.voided || 0);
+          "Eligible: " + (c.eligible || 0) + " (" + (d.eligible_xanax_owed || 0) + " Xanax owed) · Paid: " + (c.paid || 0) + " · Voided: " + (c.voided || 0) + hjCustomerTrackingText(d.customer_tracking);
         const claimLabel = s => s === "rejected" ? "denied" : s === "pending" ? "to pay" : s === "needs_review" ? "needs review" : s;
         box.innerHTML = dashTable(
           ["Refund", "Player", "Policy", { label: "Xanax", right: true }, "Eligible since", "Claim", "Status", ""],
           rows.map(r => "<tr>" +
             "<td>#" + esc(r.id) + "</td>" +
-            "<td>" + playerLink(r.player_id, r.player_name) + "</td>" +
+            "<td>" + playerLink(r.player_id, r.player_name) + (r.customer_type ? " <span class=\"od-badge od-b-" + (r.first_time_customer ? "ok" : "warn") + "\" title=\"" + esc(r.first_time_customer ? "First-time customer" : "Repeat customer: " + (r.prior_policy_count || 0) + " earlier paid " + ((r.prior_policy_count || 0) === 1 ? "policy" : "policies")) + "\">" + esc(r.customer_type_label || (r.first_time_customer ? "First-time" : "Repeat customer")) + "</span>" : "") + "</td>" +
             "<td>ID " + esc(r.policy_id) + "</td>" +
             "<td class=\"od-r od-num od-strong\">" + esc(r.amount_xanax) + "</td>" +
             "<td class=\"od-nowrap\">" + fmtCentral(r.created_at) + "</td>" +

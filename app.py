@@ -10901,7 +10901,90 @@ def hj_refund_row(conn, r):
     d["policy_status"] = p["status"] if p else None
     d["policy_end_time"] = p["end_time"] if p else None
     d["profile_url"] = _profile(r["player_id"])
+    d.update(hj_customer_type_fields(conn, r["policy_id"]))   # t478u
     return d
+
+
+# t478u: the free Happy Jump (no-OD) refund is for FIRST-TIME customers only. A customer is a first-time customer for a
+# Happy Jump policy P when they have no earlier genuine paid policy of ANY type. "Earlier" is ordered by
+# (paid_at, id) strictly before (P.paid_at, P.id). A genuine paid policy is one that was paid and activated:
+# paid_at set, not an owner test purchase, premium not refunded, and status active / expired / replaced (replaced =
+# bought again, premium kept). Unpaid or abandoned registrations (pending / unpaid, paid_at NULL), owner test
+# purchases, and paid-but-rejected policies (never activated; premium owed back or refunded) do NOT make a customer
+# a repeat customer. Later purchases never disqualify the customer's first policy.
+HJ_FIRST_TIME_CATEGORY = "free_happy_jump_first_time"
+HJ_REPEAT_SKIP_NOTE = "Not queued: repeat customer; only first-time customers qualify for the free Happy Jump refund"
+HJ_REPEAT_LIMIT_NOTE = "Repeat customer: only first-time customers qualify for the free Happy Jump refund"
+HJ_GENUINE_PAID_STATUSES = ("active", "expired", "replaced", "claimed")
+
+
+def prior_paid_policies_for_customer(conn, policy_id):
+    """t478u: genuine paid policies of any type bought by the same customer strictly before policy_id, oldest first."""
+    p = conn.execute("SELECT id, player_id, paid_at FROM policies WHERE id = ?", (policy_id,)).fetchone()
+    if p is None:
+        return []
+    anchor = p["paid_at"] if p["paid_at"] is not None else 0
+    marks = ",".join("?" * len(HJ_GENUINE_PAID_STATUSES))
+    return conn.execute(f"""SELECT q.id, q.policy_type, q.paid_at, q.status FROM policies q
+                             WHERE CAST(q.player_id AS TEXT) = CAST(? AS TEXT) AND q.id != ?
+                               AND q.paid_at IS NOT NULL AND COALESCE(q.test_mode, 0) = 0
+                               AND q.refund_status IS NULL AND q.status IN ({marks})
+                               AND (q.paid_at < ? OR (q.paid_at = ? AND q.id < ?))
+                             ORDER BY q.paid_at, q.id""",
+                        (str(p["player_id"]), p["id"], *HJ_GENUINE_PAID_STATUSES, anchor, anchor, p["id"])).fetchall()
+
+
+def is_first_time_customer_for_policy(conn, player_id, policy_id):
+    """t478u: True when the customer had no genuine paid policy before policy_id."""
+    return not prior_paid_policies_for_customer(conn, policy_id)
+
+
+def hj_customer_type_fields(conn, policy_id):
+    prior = prior_paid_policies_for_customer(conn, policy_id)
+    first = not prior
+    return {"first_time_customer": first,
+            "customer_type": "first_time" if first else "repeat",
+            "customer_type_label": "First-time" if first else "Repeat customer",
+            "refund_category": HJ_FIRST_TIME_CATEGORY if first else "happy_jump_repeat_customer",
+            "prior_policy_count": len(prior),
+            "prior_policy_id": prior[0]["id"] if prior else None,
+            "prior_policy_type": prior[0]["policy_type"] if prior else None,
+            "prior_policy_name": policy_display_name(prior[0]["policy_type"]) if prior else None}
+
+
+def _hj_prior_text(fields):
+    return f"earlier policy #{fields['prior_policy_id']}, {fields['prior_policy_name']}"
+
+
+def hj_refund_customer_tracking(conn):
+    """t478u: Owner Dashboard tracking that separates first-time free Happy Jump refunds from repeat-customer
+    Happy Jump policies. Read-only."""
+    ft = {"eligible": 0, "eligible_xanax": 0, "paid": 0, "paid_xanax": 0, "voided": 0, "voided_xanax": 0}
+    legacy = {"total": 0, "eligible": 0, "paid": 0, "voided": 0}
+    for r in conn.execute("SELECT id, policy_id, status, amount_xanax FROM policy_refunds WHERE policy_type = 'fulljump'"):
+        amt = int(r["amount_xanax"] or 0)
+        if is_first_time_customer_for_policy(conn, None, r["policy_id"]):
+            if r["status"] in HJ_REFUND_STATUSES:
+                ft[r["status"]] = ft.get(r["status"], 0) + 1
+                ft[r["status"] + "_xanax"] = ft.get(r["status"] + "_xanax", 0) + amt
+        else:
+            legacy["total"] += 1
+            if r["status"] in legacy:
+                legacy[r["status"]] += 1
+    marks = ",".join("?" * len(HJ_GENUINE_PAID_STATUSES))
+    repeat_policies = 0
+    repeat_customers = set()
+    for p in conn.execute(f"""SELECT id, player_id FROM policies p
+                               WHERE p.policy_type = 'fulljump' AND p.paid_at IS NOT NULL
+                                 AND COALESCE(p.test_mode, 0) = 0 AND p.refund_status IS NULL
+                                 AND p.status IN ({marks})""", HJ_GENUINE_PAID_STATUSES):
+        if not is_first_time_customer_for_policy(conn, p["player_id"], p["id"]):
+            repeat_policies += 1
+            repeat_customers.add(str(p["player_id"]))
+    return {"first_time_refunds": ft,
+            "repeat_customers": {"happy_jump_policies": repeat_policies,
+                                 "customers": len(repeat_customers),
+                                 "legacy_refund_rows": legacy}}
 
 
 def list_hj_refunds(conn, status="eligible"):
@@ -10923,7 +11006,9 @@ def list_hj_refunds(conn, status="eligible"):
     for r in rows:
         d = hj_refund_row(conn, r)
         d["limit_note"] = None
-        if r["status"] == "eligible":   # t471u
+        if r["status"] == "eligible" and not d["first_time_customer"]:   # t478u
+            d["limit_note"] = (f"{HJ_REPEAT_LIMIT_NOTE} ({_hj_prior_text(d)}). Void this refund instead.")
+        elif r["status"] == "eligible":   # t471u
             paid = conn.execute("""SELECT id, policy_id FROM policy_refunds WHERE CAST(player_id AS TEXT) = CAST(? AS TEXT)
                                     AND policy_type = 'fulljump' AND status = 'paid' AND id != ? ORDER BY id LIMIT 1""",
                                 (str(r["player_id"]), r["id"])).fetchone()
@@ -10940,7 +11025,8 @@ def list_hj_refunds(conn, status="eligible"):
         out_rows.append(d)
     return {"status": status, "refunds": out_rows,
             "counts": counts, "eligible_xanax_owed": int(owed or 0),
-            "settings": cfg, "duplicate_customers": _hj_duplicate_customers(conn)}
+            "settings": cfg, "duplicate_customers": _hj_duplicate_customers(conn),
+            "customer_tracking": hj_refund_customer_tracking(conn)}
 
 
 def _hj_has_blocking_claim(conn, policy_id):
@@ -11013,8 +11099,10 @@ def _hj_sync_claim_voids(conn, now):
     for r in conn.execute("""SELECT * FROM policy_refunds WHERE status = 'voided' AND resolved_by = 'system'
                              AND note = ?""", (HJ_AUTO_VOID_NOTE,)).fetchall():
         # t471u: never restore a refund if the customer already has another eligible/paid Happy Jump refund.
+        # t478u: never restore a refund on a repeat customer's policy (first-time customers only).
         if not _hj_has_blocking_claim(conn, r["policy_id"]) and \
-                customer_happy_jump_refund(conn, r["player_id"], exclude_refund_id=r["id"]) is None:
+                customer_happy_jump_refund(conn, r["player_id"], exclude_refund_id=r["id"]) is None and \
+                is_first_time_customer_for_policy(conn, r["player_id"], r["policy_id"]):
             conn.execute("""UPDATE policy_refunds SET status = 'eligible', resolved_at = NULL, resolved_by = NULL, note = ?
                              WHERE id = ? AND status = 'voided'""", (HJ_RESTORE_NOTE, r["id"]))
             _hj_refund_audit(conn, r["id"], r["policy_id"], "restored", "system", HJ_RESTORE_NOTE, now)
@@ -11027,7 +11115,9 @@ def sweep_happy_jump_refunds(now=None, actor="sweep"):
     on/after the cutoff and that has no refund row yet. Also auto-voids eligible refunds that got a claim later.
     Idempotent. Returns the number newly queued.
     t471u: at most one counted (eligible/paid) Happy Jump refund per customer; the write lock (BEGIN IMMEDIATE) makes
-    the check and the insert atomic against concurrent sweeps."""
+    the check and the insert atomic against concurrent sweeps.
+    t478u: only first-time customers qualify; a Happy Jump policy bought by a repeat customer is skipped and the skip
+    is recorded once in policy_refund_audit (action 'skipped_repeat')."""
     now = int(now if now is not None else time.time())
     conn = db()
     queued = []
@@ -11050,6 +11140,15 @@ def sweep_happy_jump_refunds(now=None, actor="sweep"):
                    AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.policy_id = p.id AND c.status != 'rejected')
                  ORDER BY p.id""", (now, cfg["cutoff_ts"])).fetchall()
             for p in rows:
+                earlier = prior_paid_policies_for_customer(conn, p["id"])   # t478u: first-time customers only
+                if earlier:
+                    skipped += 1
+                    if conn.execute("""SELECT 1 FROM policy_refund_audit WHERE policy_id = ? AND action = 'skipped_repeat'
+                                       LIMIT 1""", (p["id"],)).fetchone() is None:
+                        _hj_refund_audit(conn, None, p["id"], "skipped_repeat", actor,
+                                         HJ_REPEAT_SKIP_NOTE + f" (earlier policy #{earlier[0]['id']}, "
+                                         f"{policy_display_name(earlier[0]['policy_type'])})", now)
+                    continue
                 prior = customer_happy_jump_refund(conn, p["player_id"])   # t471u
                 if prior is not None:
                     skipped += 1
@@ -11112,6 +11211,7 @@ def resolve_hj_refund(refund_id, action, note=None, by="owner", now=None):
     claim was filed on the policy after it was queued.
     t471u: paying is refused if the customer already has another PAID Happy Jump refund (one per customer); after a
     refund is paid, any other still-eligible refund for the same customer is auto-voided.
+    t478u: paying is refused if the refund's policy was bought by a repeat customer (first-time customers only).
     Returns (ok, message, row or None)."""
     now = int(now if now is not None else time.time())
     new_status = {"pay": "paid", "void": "voided"}[action]
@@ -11142,6 +11242,12 @@ def resolve_hj_refund(refund_id, action, note=None, by="owner", now=None):
                                    f"{r['player_name'] or 'customer'} [{r['player_id']}] already received Happy Jump "
                                    f"refund #{prior['id']} (policy #{prior['policy_id']}). Each customer can get this "
                                    "refund only once. Void this refund instead."), hj_refund_row(conn, r)
+                fields = hj_customer_type_fields(conn, r["policy_id"])   # t478u
+                if not fields["first_time_customer"]:
+                    return False, (f"Happy Jump refund #{refund_id} cannot be marked paid: "
+                                   f"{r['player_name'] or 'customer'} [{r['player_id']}] is a repeat customer "
+                                   f"({_hj_prior_text(fields)}). Only first-time customers qualify for the free Happy "
+                                   "Jump refund. Void this refund instead."), hj_refund_row(conn, r)
                 amt = int(r["amount_xanax"] or 0)
                 usd = amt * price if price is not None else None
                 cur = conn.execute(

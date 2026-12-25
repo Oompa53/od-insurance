@@ -115,7 +115,8 @@ def test_second_policy_not_queued_while_first_eligible():
     A.sweep_happy_jump_refunds()
     assert _refunds(p2) == []
     assert len(_counted(pl)) == 1
-    assert _audit(p2) == ["skipped_limit"]   # recorded once, not on every sweep
+    # t478u: the second Happy Jump policy is a repeat purchase, so it is skipped as a repeat customer (recorded once)
+    assert _audit(p2) == ["skipped_repeat"]
 
 
 def test_second_policy_not_queued_after_first_paid(client, owner_headers):
@@ -154,10 +155,18 @@ def test_voided_refund_does_not_use_up_the_customers_one_refund():
     A.sweep_happy_jump_refunds()
     rid = _refunds(p1)[0]["id"]
     assert A.resolve_hj_refund(rid, "void", "owner choice")[0]
+    conn = A.db()
+    try:
+        # a voided refund still does not count toward the one-per-customer limit
+        assert A.customer_happy_jump_refund(conn, pl) is None
+    finally:
+        conn.close()
+    # t478u: but a later Happy Jump policy is a repeat purchase, and only first-time customers qualify
     p2 = _policy(pl)
     A.sweep_happy_jump_refunds()
-    assert len(_refunds(p2)) == 1 and _refunds(p2)[0]["status"] == "eligible"
-    assert len(_counted(pl)) == 1
+    assert _refunds(p2) == []
+    assert _counted(pl) == []
+    assert _audit(p2) == ["skipped_repeat"]
 
 
 def test_auto_voided_refund_does_not_use_up_the_refund_but_restore_respects_limit():
@@ -168,15 +177,20 @@ def test_auto_voided_refund_does_not_use_up_the_refund_but_restore_respects_limi
     _claim(p1, pl, "needs_review")
     A.sweep_happy_jump_refunds()
     assert _refunds(p1)[0]["status"] == "voided"
-    # the auto-voided refund does not count, so a later policy can qualify
+    conn = A.db()
+    try:
+        assert A.customer_happy_jump_refund(conn, pl) is None   # the auto-voided refund does not count
+    finally:
+        conn.close()
+    # t478u: a later policy is a repeat purchase, so it does not qualify (first-time customers only)
     p2 = _policy(pl)
     A.sweep_happy_jump_refunds()
-    assert len(_refunds(p2)) == 1
-    # if the claim on p1 is later denied, p1's refund is NOT restored (customer already has p2's refund)
+    assert _refunds(p2) == []
+    # if the claim on p1 is later denied, p1's refund IS restored (first-time policy, no other counted refund)
     _set_claim_status(p1, "rejected")
     A.sweep_happy_jump_refunds()
-    assert _refunds(p1)[0]["status"] == "voided"
-    assert len(_counted(pl)) == 1 and _counted(pl)[0]["id"] != r1
+    assert _refunds(p1)[0]["status"] == "eligible"
+    assert len(_counted(pl)) == 1 and _counted(pl)[0]["id"] == r1
 
 
 def test_restore_still_works_when_customer_has_no_other_refund():
@@ -234,8 +248,10 @@ def test_list_flags_eligible_refund_for_customer_already_paid(client, owner_head
     r2 = _insert_legacy_refund(p2, pl, "eligible")
     d = client.get("/api/admin/refunds?status=all", headers=owner_headers).get_json()
     rows = {x["id"]: x for x in d["refunds"]}
-    assert rows[r2]["limit_note"] == ("Customer already received Happy Jump refund #%d (policy #%d). "
-                                      "Each customer can get this refund only once." % (r1, p1))
+    # t478u: p2 is a repeat purchase, so the repeat-customer note is shown on the eligible row
+    assert rows[r2]["limit_note"] == ("Repeat customer: only first-time customers qualify for the free Happy Jump refund "
+                                      "(earlier policy #%d, Happy Jump Protection). Void this refund instead." % p1)
+    assert rows[r2]["first_time_customer"] is False and rows[r1]["first_time_customer"] is True
     assert rows[r1]["limit_note"] is None
 
 
@@ -302,6 +318,6 @@ def test_concurrent_sweeps_queue_only_one(tmp_path):
 def test_dashboard_text_mentions_one_refund_per_customer():
     import os
     html = open(os.path.join(os.path.dirname(A.__file__), "index.html"), encoding="utf-8").read()
-    assert "once coverage ends. Each customer can get this refund only once. Nothing is sent automatically" in html
+    assert "once coverage ends. Only first-time customers qualify, and each customer can get this refund only once. Nothing is sent automatically" in html
     js = open(os.path.join(os.path.dirname(A.__file__), "static", "app.js"), encoding="utf-8").read()
     assert "r.limit_note" in js
