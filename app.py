@@ -717,6 +717,7 @@ def init_db():
         backfill_paid_claim_prices(conn)   # t446u: unpriced paid claims -> configured Xanax price
         migrate_claim_1_ecstasy(conn)   # t465u: one-time fix, Claim #1 was an Ecstasy OD (not Xanax)
         init_monitored_customers(conn)   # OIB-140: claim-history monitoring flags (JerBearsky [4389958] seeded once)
+        recheck_open_manual_claim_loyalty(conn)   # OIB-146: open manual/forwarded claims filed before loyalty used claim time
         ensure_snapshot_guards(conn)
         expire_due_policies(conn, int(time.time()))   # t202u: persist anything that lapsed while the app was down
         expire_unpaid(conn, int(time.time()))        # t204u: sunset registrations left unpaid for 24h while down
@@ -1305,7 +1306,8 @@ def calc_payout(conn, policy, drug, at, odx=None, tier=None):
         "faction_id_at_purchase": _policy_field(policy, "faction_id"),
         "faction_name_at_purchase": _policy_field(policy, "faction_name"),
         "tiered": bool(tiers), "tier": tier, "tier_label": tier_label(tier) if tiers else None,
-        "formula": (f"{tier_label(tier)}: {per}{' (Overdose X)' if use_odx else ''} + {bonus} loyalty = {total}"
+        "formula": (f"{tier_label(tier)}: {per}{' (Overdose X)' if use_odx else ''}"
+                               f"{' x ' + str(mult) if mult != 1 else ''} + {bonus} loyalty = {total}"
                     if tiers and tier_ok else
                     "Tier unknown: owner sets tier 1-4 (or a payout) on approve = 0" if tiers else
                     f"{per} x {mult}{' (Happy Jump Protection Ecstasy)' if fulljump_ecstasy else ''}"
@@ -7576,7 +7578,9 @@ def file_manual_claim(conn, policy, event_text, now, stats=None, fetch_error=Non
         note = f"{label}: overdose on {display} (no time in the pasted event)."
         if policy["end_time"] and policy["end_time"] <= now:
             note += " Filed after coverage ended."
-    at = parsed.get("od_time") or now
+    # Loyalty is judged at claim time (when the claim is filed), the same moment automatic detection and owner
+    # approval use, so a manual / forwarded / Claim Bot claim gets the same loyalty bonus as an automatic one.
+    at = now
     payout, breakdown = calc_payout(conn, policy, drug, at)
     # Confirm only when counters support the claim AND the event has a time inside coverage.
     # No timestamp: still saved, but as needs_review (the time cannot be verified).
@@ -10628,6 +10632,53 @@ def cli_visitors(args):
     print("  Excluded IPs: %d configured" % n_ips)
     return 0
 
+
+
+OPEN_MANUAL_LOYALTY_KEY = "migration_open_manual_claim_loyalty_claim_time_v1"
+
+
+def recheck_open_manual_claim_loyalty(conn):
+    """One-time startup fix (OIB-146): manual, forwarded and Claim Bot claims used to judge the loyalty bonus at the
+    overdose time instead of the claim time. Re-price still-open (not yet paid or denied) claims from those paths at
+    their filing time (created_at), keeping the stored drug, tier and any Overdose X decision. Claims whose payout the
+    owner overrode, and paid / denied claims, are never changed. Runs once (settings flag)."""
+    key = OPEN_MANUAL_LOYALTY_KEY
+    if get_setting(conn, key):
+        return None
+    changed = []
+    rows = conn.execute("""SELECT * FROM claims WHERE status IN ('pending', 'needs_review')
+                           AND source IN ('manual', 'forward') AND payout IS NOT NULL""").fetchall()
+    for c in rows:
+        try:
+            bd = json.loads(c["payout_json"]) if c["payout_json"] else None
+        except (TypeError, ValueError):
+            bd = None
+        if not isinstance(bd, dict) or bd.get("override") is not None:
+            continue
+        pol = conn.execute("SELECT * FROM policies WHERE id = ?", (c["policy_id"],)).fetchone()
+        if pol is None or not c["drug"]:
+            continue
+        odx = bd.get("odx_override")
+        tier = bd.get("tier") if pol["policy_type"] in PAYOUT_TIERS else None
+        if pol["policy_type"] in PAYOUT_TIERS and tier is None and c["status"] == "pending":
+            continue   # approved with a payout but no tier: leave the owner's decision alone
+        try:
+            total, new_bd = calc_payout(conn, pol, c["drug"], c["created_at"], odx=odx, tier=tier)
+        except Exception:
+            continue
+        if "odx_check" in bd:
+            new_bd["odx_check"] = bd["odx_check"]
+        if int(total) == int(c["payout"]) and new_bd.get("loyalty_bonus") == bd.get("loyalty_bonus"):
+            continue
+        conn.execute("UPDATE claims SET payout = ?, payout_json = ? WHERE id = ? AND status IN ('pending', 'needs_review')",
+                     (total, json.dumps(new_bd), c["id"]))
+        stamp_claim(conn, c["id"])
+        changed.append((c["id"], c["payout"], total))
+    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, str(int(time.time()))))
+    if changed:
+        log.info("Loyalty at claim time: re-priced %d open manual/forwarded claim(s): %s", len(changed),
+                 ", ".join("#%d %s -> %s" % x for x in changed))
+    return changed
 
 
 # ----------------------------------------------------------------------------- t368u/t388u: Happy Jump refunds
