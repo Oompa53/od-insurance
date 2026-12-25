@@ -118,7 +118,7 @@ def test_name_rules(client, owner_headers):
 
 
 def test_text_rules_still_apply(client):
-    for i, bad in enumerate(("short", "x" * 301, "see https://example.com now", 12345)):
+    for i, bad in enumerate(("short", "x" * 701, "see https://example.com now", 12345)):
         assert post(client, text=bad, ip="10.1.0.%d" % i).status_code == 400
 
 

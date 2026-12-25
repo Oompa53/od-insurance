@@ -9840,7 +9840,7 @@ def cli_faction_report(args):
 # testimonial at a time. Only the player id, the Torn name (from Torn, not from the form) and the show-name choice are
 # stored, never the key. Nothing is public until the owner approves it. Public text is HTML-escaped by the server.
 TESTIMONIAL_MIN_CHARS = 10
-TESTIMONIAL_MAX_CHARS = 300
+TESTIMONIAL_MAX_CHARS = 700
 TESTIMONIAL_PUBLIC_LIMIT = 12
 TESTIMONIAL_STATUSES = ("pending", "approved", "rejected")
 TESTIMONIAL_NEEDS_KEY = "Validate your Public or Custom API Key to send a testimonial."
@@ -10091,7 +10091,7 @@ def testimonial_submit():
 
 
 def testimonial_submit_open(data):
-    """t347u: unverified submission (simple mode). No key, no player ID. Anti-spam: honeypot, 10-300 characters, no
+    """t347u: unverified submission (simple mode). No key, no player ID. Anti-spam: honeypot, 10-700 characters, no
     links, 3 per IP per day (hashed, no IP stored), at most TESTIMONIAL_PENDING_CAP waiting. Always 'pending'."""
     if str(data.get("website") or "").strip():
         log.info("Testimonial honeypot filled: ignored")

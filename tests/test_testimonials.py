@@ -50,7 +50,7 @@ def test_needs_a_key_and_a_paid_policy(client):
 
 def test_text_rules(client):
     make_policy(7900003)
-    for bad in ("short", "x" * 301, "Great, see https://example.com", "visit www.example.com now", 12345):
+    for bad in ("short", "x" * 701, "Great, see https://example.com", "visit www.example.com now", 12345):
         r = submit(client, 7900003, text=bad)
         assert r.status_code == 400, bad
     assert public(client) == [] or all("example" not in t["text"] for t in public(client))
@@ -134,7 +134,7 @@ def test_cli_list_and_review():
 
 def test_page_markup():
     assert 'id="testimonials" class="hidden ' in HTML               # hidden until the server returns approved ones
-    assert 'data-submit="submitTestimonial"' in HTML and 'maxlength="300"' in HTML
+    assert 'data-submit="submitTestimonial"' in HTML and 'maxlength="700"' in HTML
     for label in ("Public: Display my Torn username and player ID.", "Limited: Display my Torn username only.",
                   "Anonymous: Display as a verified customer without identifying me."):
         assert label in HTML                                           # t440u attribution choices
