@@ -2037,7 +2037,7 @@
       };
       const pols = (d.policiesPage && d.policiesPage.items) || [];
       document.getElementById("dash-policies").innerHTML = dashTable(
-        ["Policy", "Player", "Type", { label: "Premium", right: true }, "Status", "Created", "Activated", "Claims", "Doses", "ODX"],
+        ["Policy", "Player", "Type", { label: "Premium", right: true }, "Status", "Created", "Expiration", "Claims", "Doses", "ODX"],
         pols.map(p => `<tr>
           <td><span class="od-id">#${esc(p.id)}</span></td>
           <td>${playerLink(p.player_id, p.player_name)}${monitoredBadge(p)}</td>
@@ -2045,7 +2045,7 @@
           <td class="od-r od-num">${esc(p.premium)}</td>
           <td>${odBadge(p.status_label || p.status, OD_POLICY_TONE[p.status] || "mute")}${p.end_reason_label ? `<div class="od-sub">${esc(p.end_reason_label)}</div>` : ""}${p.manual_end_reason ? `<div class="od-sub">${esc(p.manual_end_reason)}</div>` : ""}${p.status === "active" && !p.refund_status ? `<div>${actBtn("End Coverage", ["endCoverage", Number(p.id)], "amber", "od-btn-xxs")}</div>` : ""}</td>
           <td class="od-nowrap">${fmtPolicyTs(p.created_at)}</td>
-          <td class="od-nowrap">${fmtPolicyTs(p.paid_at)}</td>
+          <td class="od-nowrap">${fmtPolicyTs(p.expiration_at)}</td>
           <td class="od-num od-nowrap">${esc(p.claims_used)} / ${esc(p.max_claims)}</td>
           <td class="od-nowrap">${policyDosesCell(p)}</td>
           <td>${p.has_overdose_x ? odBadge(p.odx_source === "declared" ? "Declared" : "Detected", p.odx_source === "declared" ? "warn" : "info") : `<span class="od-sub">No</span>`}</td>

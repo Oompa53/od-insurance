@@ -3705,6 +3705,30 @@ def _customer_dose_fields(r, now):
     return d
 
 
+def policy_expiration_at(r):
+    """OIB-148: scheduled coverage expiration for the Owner Dashboard Policies list.
+
+    Activation stores end_time = paid_at + the row's own duration_hours. A dose-cap or manual end later
+    overwrites end_time with the moment coverage actually stopped, so for those rows the scheduled
+    expiration is rebuilt from paid_at + duration_hours (the end-reason labels stay in the Status column).
+    Policies that were never activated (pending, unpaid, or paid but rejected) have no expiration: None.
+    """
+    paid = r["paid_at"]
+    end = int(r["end_time"] or 0)
+    status = r["status"]
+    if paid is None or (status in ("pending", "unpaid", "rejected") and end <= 0):
+        return None
+    if status not in ("active", "expired", "replaced", "claimed") and end <= 0:
+        return None
+    hours = _policy_field(r, "duration_hours") or (POLICIES.get(r["policy_type"]) or {}).get("hours") or 0
+    scheduled = int(paid) + int(round(float(hours) * 3600)) if hours else None
+    if _policy_field(r, "end_reason") in ("dose_cap", "manual_end"):
+        return scheduled or (end or None)
+    if end > 0:
+        return end
+    return scheduled
+
+
 def query_policies(conn, now, flt, owner_list=False):
     params = []
     where = _policy_where(flt, params)
@@ -3736,7 +3760,10 @@ def query_policies(conn, now, flt, owner_list=False):
         f"SELECT * FROM policies p WHERE {where} ORDER BY {tier} ASC, {expired_end} DESC, {expired_id} DESC, "
         f"p.id DESC LIMIT ? OFFSET ?",
         (params if count_params is None else count_params) + [now, now, now, limit, offset]).fetchall()
-    return _paged_result(mark_monitored(conn, [policy_dict(r, now) for r in rows]), total, flt)   # OIB-140
+    items = mark_monitored(conn, [policy_dict(r, now) for r in rows])   # OIB-140
+    for d, r in zip(items, rows):   # OIB-148: Owner Dashboard Policies "Expiration" column
+        d["expiration_at"] = policy_expiration_at(r)
+    return _paged_result(items, total, flt)
 
 
 def query_claims(conn, now, flt, which=None):

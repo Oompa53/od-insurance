@@ -59,16 +59,16 @@ def test_dst_transitions_midnight_and_empty():
                    "20/12/26 06:00 TCT / 00:00 CST", "21/12/26 00:00 TCT / 20/12/26 18:00 CST", "—", "—"]
 
 
-def test_policies_table_uses_dual_time_for_created_and_activated():
+def test_policies_table_uses_dual_time_for_created_and_expiration():
     block = _policies_block(_src("static/app.js"))
-    assert '"Created", "Activated"' in block
-    assert "${fmtPolicyTs(p.created_at)" in block and "${fmtPolicyTs(p.paid_at)}" in block
+    assert '"Created", "Expiration"' in block
+    assert "${fmtPolicyTs(p.created_at)" in block and "${fmtPolicyTs(p.expiration_at)}" in block
     assert "fmtCentral(" not in block and "fmtTime(" not in block
 
 
 def test_other_dashboard_sections_unchanged():
     js = _src("static/app.js")
-    assert js.count("fmtPolicyTs(") == 2 and "const fmtPolicyTs = fmtCentral;" in js   # Created + Activated; same format as the rest of the dashboard (t422u)
+    assert js.count("fmtPolicyTs(") == 2 and "const fmtPolicyTs = fmtCentral;" in js   # Created + Expiration; same format as the rest of the dashboard (t422u)
     for needle in ["fmtCentral(c.od_time)", "fmtCentral(p.expires_at)", "fmtCentral(r.created_at)", "fmtCentral(u.event_time)"]:
         assert needle in js, needle
 

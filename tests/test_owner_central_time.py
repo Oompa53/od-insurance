@@ -56,7 +56,7 @@ def test_dashboard_uses_central_and_customer_keeps_tct():
     assert "ends ${fmtTime(p.end_time)}" in js
     assert "Expired on ${fmtTime(p.end_time)}." in js
     assert js.count("fmtTime(") == 9  # definition + fmtCentral + two customer reminders + t423u coverage lookup (5)
-    for needle in ["fmtCentral(c.od_time)", "fmtPolicyTs(p.created_at)", "fmtPolicyTs(p.paid_at)",   # t420u: Policies shows TCT then Central
+    for needle in ["fmtCentral(c.od_time)", "fmtPolicyTs(p.created_at)", "fmtPolicyTs(p.expiration_at)",   # t420u: Policies shows TCT then Central; OIB-148 Expiration column
                    "fmtCentral(r.created_at)", "fmtCentral(t.created_at)", "fmtCentral(u.event_time)",
                    'uwText("uw-asof", "As of " + fmtCentral(d.generated_at))',
                    "odTct(ts) { return fmtCentral(ts, \"never\"); }"]:
