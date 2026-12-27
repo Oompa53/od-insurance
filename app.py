@@ -140,6 +140,11 @@ RETIRED_MESSAGES = {cfg["message"].upper(): pid for pid, cfg in POLICIES.items()
 # Old payment messages still accepted as aliases (Happy Jump Protection was "OD FULL" before "OD Happy Jump").
 MESSAGE_ALIASES = {"OD FULL": "fulljump"}
 MESSAGE_TO_TYPE.update(MESSAGE_ALIASES)
+# Common misspellings of Ecstasy accepted for Single Ecstasy. The whole message must still match after normalize_message();
+# the amount of Xanax sent (not the message) decides the 1x / 2x / 3x multiplier.
+ECSTASY_MISSPELLINGS = ("ecstacy", "extasy", "extacy", "exstasy", "exstacy", "ecstazy", "ectasy", "ectacy", "ecstsy")
+ECSTASY_MISSPELLED_MESSAGES = {"OD " + w.upper() for w in ECSTASY_MISSPELLINGS}
+MESSAGE_TO_TYPE.update({m: "ecstasy" for m in sorted(ECSTASY_MISSPELLED_MESSAGES)})
 
 
 def message_matches_policy(msg, policy_type):
@@ -211,6 +216,7 @@ DRUG_ALIASES = {
     "cannabis": "other", "ketamine": "other", "opium": "other", "shrooms": "other",
     "speed": "other", "pcp": "other",
 }
+DRUG_ALIASES.update({w: "ecstasy" for w in ECSTASY_MISSPELLINGS})
 DRUG_DISPLAY = {"xanax": "Xanax", "ecstasy": "Ecstasy", "lsd": "LSD", "vicodin": "Vicodin"}
 NOT_AN_OD_EVENT = ("That doesn't look like a Torn overdose event. Paste the event from your Events page "
                    "(for example: 'You overdosed on some Xanax going to the hospital...' or "
@@ -722,6 +728,7 @@ def init_db():
         expire_due_policies(conn, int(time.time()))   # t202u: persist anything that lapsed while the app was down
         expire_unpaid(conn, int(time.time()))        # t204u: sunset registrations left unpaid for 24h while down
         recheck_unmatched_payments(conn, int(time.time()))   # t236u: re-read open unmatched rows with the current parser
+        recover_misspelled_ecstasy_payments(conn, int(time.time()))
         conn.execute("ANALYZE")
     conn.close()
 
@@ -2444,6 +2451,78 @@ def recheck_unmatched_payments(conn, now):
                      "reason = ? WHERE id = ?",
                      (p["qty"], sid, p["sender_name"], p["item"], p["message"], reason, u["id"]))
         log.info("Unmatched payment %s re-checked: %s", u["id"], reason)
+    return activated
+
+
+ECSTASY_RECOVERY_KEY = "migration_ecstasy_misspelled_payments_v1"
+
+
+def recover_misspelled_ecstasy_payments(conn, now):
+    """One-time startup recovery of open unmatched payments whose only problem was a misspelled Ecstasy message.
+    Resolved payments and already processed events are never credited again. Ambiguous payments stay open for the owner.
+    Like an owner credit from the unmatched queue, recovered coverage starts now (not back-dated to the payment)."""
+    activated = []
+    if get_setting(conn, ECSTASY_RECOVERY_KEY):
+        return activated
+    simple = bool(daily_setting(conn, "simple_mode"))
+    since = int(get_setting(conn, "unmatched_since", "0") or 0)
+    rows = conn.execute("SELECT * FROM unmatched_payments WHERE status = 'open' ORDER BY event_time, id").fetchall()
+    for u in rows:
+        u = conn.execute("SELECT * FROM unmatched_payments WHERE id = ?", (u["id"],)).fetchone()
+        if u is None or u["status"] != "open" or u["policy_id"] is not None:
+            continue
+        msg = normalize_message(u["message"])
+        if msg not in ECSTASY_MISSPELLED_MESSAGES:
+            continue
+        eid = str(u["event_id"])
+        if conn.execute("SELECT 1 FROM processed_events WHERE event_id = ?", (eid,)).fetchone():
+            continue
+        ts = int(u["event_time"] or 0)
+        if (u["item"] or "").lower() != "xanax" or not u["qty"] or ts < since or ts <= 0:
+            continue
+        if u["raw_text"]:
+            parsed = parse_receive_event(u["raw_text"])
+            if not parsed or parsed["message"] != msg or parsed["qty"] != u["qty"] \
+                    or parsed["item"].lower() != "xanax" \
+                    or (parsed["sender_id"] and parsed["sender_id"] != u["sender_id"]):
+                continue
+        p = {"sender_id": u["sender_id"], "sender_name": u["sender_name"] or ""}
+        who, arg = _sender_clause(p)
+        # Do not replace another Ecstasy policy or credit a payment the owner may already have handled by confirming a policy.
+        prior = conn.execute(
+            f"""SELECT * FROM policies WHERE {who} AND policy_type IN ('ecstasy', 'fulljump') AND paid_at IS NOT NULL""",
+            (arg,)).fetchall()
+        if any(r["paid_at"] >= ts or (r["policy_type"] == "ecstasy" and r["status"] == "active" and r["end_time"] > now)
+               for r in prior):
+            continue
+        matched = conn.execute(
+            f"""SELECT * FROM policies WHERE status IN ('pending', 'unpaid') AND paid_at IS NULL AND test_mode = 0
+                AND policy_type = 'ecstasy' AND premium = ? AND created_at <= ? AND created_at >= ? AND {who}
+                ORDER BY id LIMIT 1""",
+            (u["qty"], ts + EVENT_SLACK, ts - PENDING_TTL, arg)).fetchone()
+        if matched is not None:
+            if check_rules(conn, matched["player_id"], "ecstasy", now, exclude_id=matched["id"]):
+                continue
+            res = credit_unmatched(conn, u["id"], now, policy_id=matched["id"], via="auto re-check")
+        else:
+            if not simple or not u["sender_id"]:
+                continue
+            if u["qty"] not in [pr for _, pr in premium_options(POLICIES["ecstasy"])]:
+                continue
+            if conn.execute("SELECT 1 FROM policies WHERE player_id = ? AND status IN ('pending', 'unpaid') "
+                            "AND paid_at IS NULL LIMIT 1", (u["sender_id"],)).fetchone():
+                continue
+            if check_rules(conn, u["sender_id"], "ecstasy", now):
+                continue
+            res = credit_unmatched(conn, u["id"], now, create=True, confirm=True, via="auto re-check")
+        if res["ok"]:
+            pid = res["policy_id"]
+            conn.execute("INSERT INTO processed_events (event_id, policy_id, event_time, event_text, processed_at) "
+                         "VALUES (?, ?, ?, ?, ?)", (eid, pid, ts, (u["raw_text"] or "")[:1000], now))
+            activated.append(pid)
+            _RECHECK_ACTIVATED.append(pid)
+            log.info("Misspelled Ecstasy payment %s credited to policy %s", u["id"], pid)
+    _set_setting(conn, ECSTASY_RECOVERY_KEY, str(now))
     return activated
 
 
