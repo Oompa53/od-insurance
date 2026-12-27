@@ -6747,6 +6747,146 @@ def admin_liability():
         conn.close()
 
 
+# ----------------------------------------------------------------------------- owner Profit & Loss
+def compute_owner_pnl(conn, now=None):
+    """Read-only cash-basis P&L in TCT (UTC). Every amount is counted when it was received or paid.
+    Premiums include every paid non-test policy, including rejected ones, as in the Revenue vs payouts report.
+    Rejected-policy refunds are deducted once, when the refund is marked paid, together with paid Happy Jump refunds.
+    Unmatched payments and their refunds are not policy premiums and are excluded on both sides.
+    Referral credits are not deducted until the resulting referral reward is paid."""
+    now = int(time.time()) if now is None else int(now)
+    utc = datetime.timezone.utc
+    today = datetime.datetime.fromtimestamp(now, utc).date()
+    price = configured_xanax_price(conn)
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+
+    def start_of(day, kind):
+        if kind == "daily":
+            return day
+        if kind == "weekly":
+            return day - datetime.timedelta(days=day.weekday())
+        if kind == "monthly":
+            return day.replace(day=1)
+        return day.replace(month=1, day=1)
+
+    def shift(day, kind, n):
+        if kind == "daily":
+            return day + datetime.timedelta(days=n)
+        if kind == "weekly":
+            return day + datetime.timedelta(weeks=n)
+        if kind == "monthly":
+            m = day.year * 12 + day.month - 1 + n
+            return datetime.date(m // 12, m % 12 + 1, 1)
+        return datetime.date(day.year + n, 1, 1)
+
+    def stamp(day):
+        return int(datetime.datetime(day.year, day.month, day.day, tzinfo=utc).timestamp())
+
+    def blank(kind, start):
+        end = shift(start, kind, 1)
+        last = end - datetime.timedelta(days=1)
+        label = start.isoformat() if kind == "daily" else f"{start.isoformat()} – {last.isoformat()}"
+        return {
+            "start": stamp(start), "end": stamp(end),
+            "start_date": start.isoformat(), "end_date": last.isoformat(), "label": label,
+            "current": start == start_of(today, kind),
+            "premiums_xanax": 0, "premiums_usd": 0, "policies_count": 0,
+            "claims_xanax": 0, "claims_usd": 0, "claims_count": 0,
+            "refunds_xanax": 0, "refunds_usd": 0, "refunds_count": 0,
+            "happy_jump_refunds_xanax": 0, "happy_jump_refunds_usd": 0, "happy_jump_refunds_count": 0,
+            "rejected_refunds_xanax": 0, "rejected_refunds_usd": 0, "rejected_refunds_count": 0,
+            "referrals_xanax": 0, "referrals_usd": 0, "referrals_count": 0,
+        }
+
+    entries = []
+
+    def add(category, ts, amount, usd=None):
+        if ts is None:
+            return
+        day = datetime.datetime.fromtimestamp(int(ts), utc).date()
+        if day > today:
+            return
+        amount = int(amount or 0)
+        usd = amount * price if usd is None else usd
+        entries.append((category, day, amount, usd))
+
+    own_tx = not conn.in_transaction
+    if own_tx:
+        conn.execute("BEGIN")
+    try:
+        for r in conn.execute("""SELECT p.paid_at, p.premium FROM policies p
+                                 WHERE p.paid_at IS NOT NULL AND COALESCE(p.test_mode, 0) = 0
+                                   AND COALESCE(p.status, '') NOT IN ('pending', 'unpaid')"""):
+            add("premiums", r[0], r[1])
+        for r in conn.execute("""SELECT COALESCE(c.paid_at, c.reviewed_at, c.created_at), c.payout, c.usd_value
+                                 FROM claims c JOIN policies p ON p.id = c.policy_id
+                                 WHERE c.status = 'paid' AND COALESCE(p.test_mode, 0) = 0"""):
+            add("claims", r[0], r[1], r[2])
+        if "policy_refunds" in tables:
+            for r in conn.execute("""SELECT COALESCE(r.resolved_at, r.created_at), r.amount_xanax, r.usd_value
+                                     FROM policy_refunds r JOIN policies p ON p.id = r.policy_id
+                                     WHERE r.status = 'paid' AND COALESCE(p.test_mode, 0) = 0
+                                       AND p.paid_at IS NOT NULL"""):
+                add("happy_jump_refunds", r[0], r[1], r[2])
+        for r in conn.execute("""SELECT COALESCE(p.refunded_at, p.paid_at), p.premium FROM policies p
+                                 WHERE p.refund_status = 'refunded' AND p.paid_at IS NOT NULL
+                                   AND COALESCE(p.test_mode, 0) = 0
+                                   AND COALESCE(p.status, '') NOT IN ('pending', 'unpaid')"""):
+            add("rejected_refunds", r[0], r[1])
+        if "referral_rewards" in tables:
+            for r in conn.execute("""SELECT COALESCE(paid_at, created_at), amount_xanax, usd_value
+                                     FROM referral_rewards WHERE status = 'paid'"""):
+                add("referrals", r[0], r[1], r[2])
+        owed = conn.execute("""SELECT COUNT(*), COALESCE(SUM(premium), 0) FROM policies
+                               WHERE status = 'rejected' AND refund_status IS NULL AND paid_at IS NOT NULL
+                                 AND COALESCE(test_mode, 0) = 0""").fetchone()
+    finally:
+        if own_tx:
+            conn.rollback()
+
+    counts = {"premiums": "policies_count", "claims": "claims_count", "refunds": "refunds_count",
+              "happy_jump_refunds": "happy_jump_refunds_count", "rejected_refunds": "rejected_refunds_count",
+              "referrals": "referrals_count"}
+    years = sorted({e[1].year for e in entries} | {today.year}, reverse=True)
+    current, history = {}, {}
+    for kind, n in (("daily", 7), ("weekly", 8), ("monthly", 12), ("annual", 0)):
+        first = start_of(today, kind)
+        starts = [datetime.date(y, 1, 1) for y in years] if kind == "annual" else [shift(first, kind, -i) for i in range(n)]
+        buckets = {s: blank(kind, s) for s in starts}
+        for category, day, amount, usd in entries:
+            b = buckets.get(start_of(day, kind))
+            if b is None:
+                continue
+            for cat in ((category, "refunds") if category in ("happy_jump_refunds", "rejected_refunds") else (category,)):
+                b[cat + "_xanax"] += amount
+                b[cat + "_usd"] += usd
+                b[counts[cat]] += 1
+        for b in buckets.values():
+            for unit in ("xanax", "usd"):
+                b["net_" + unit] = (b["premiums_" + unit] - b["claims_" + unit]
+                                    - b["refunds_" + unit] - b["referrals_" + unit])
+            b["margin_pct"] = round(b["net_xanax"] / b["premiums_xanax"] * 100, 2) if b["premiums_xanax"] > 0 else None
+        current[kind] = buckets[first]
+        history[kind] = [buckets[s] for s in starts]
+
+    return {"timezone": "TCT (UTC)", "generated_at": now, "xanax_price_usd": price,
+            "current": current, "history": history,
+            "refunds_owed": {"count": int(owed[0]), "xanax": int(owed[1])}}
+
+
+@app.route("/api/admin/pnl", methods=["GET"])
+def admin_pnl():
+    """Owner-only daily, weekly, monthly and annual Profit & Loss."""
+    problem = require_owner()
+    if problem:
+        return problem
+    conn = db()
+    try:
+        return jsonify(compute_owner_pnl(conn, int(time.time())))
+    finally:
+        conn.close()
+
+
 @app.route("/api/admin/dashboard", methods=["GET", "POST"])
 def admin_dashboard():
     problem = require_owner()

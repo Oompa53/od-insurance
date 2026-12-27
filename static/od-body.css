@@ -145,3 +145,31 @@ html.od-simple #optional-odx > div > p:not(#odx-simple-note) { display: none !im
 /* t400u: owner session expired: dashboard data stays visible but clearly dimmed/greyed until the owner signs in again */
 #owner-dashboard.od-dash-stale > *:not(.od-head):not(#dash-message),
 #owner-controls.od-dash-stale { opacity: 0.3; filter: grayscale(1); }
+
+/* Owner Dashboard: Profit & Loss */
+#od-pnl .od-pnl-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.75rem; margin: 0.85rem 0 1.25rem; }
+#od-pnl .od-pnl-tile { background: #111a2b; border: 1px solid #2b3a52; border-radius: 0.7rem; padding: 0.9rem 1rem; min-width: 0; }
+#od-pnl .od-pnl-name { font-size: 1rem; font-weight: 800; color: #f1f5f9; margin: 0; }
+#od-pnl .od-pnl-date { font-size: 0.75rem; color: #94a3b8; margin: 0.2rem 0 0.75rem; }
+#od-pnl .od-pnl-result { font-size: 0.78rem; color: #cbd5e1; margin: 0; }
+#od-pnl .od-pnl-net { font-size: 1.5rem; line-height: 1.25; font-weight: 800; margin: 0.1rem 0; overflow-wrap: anywhere; }
+#od-pnl .od-pnl-usd { font-size: 0.85rem; color: #cbd5e1; margin: 0 0 0.75rem; }
+#od-pnl .od-pnl-profit { color: #86efac; }
+#od-pnl .od-pnl-loss { color: #fca5a5; }
+#od-pnl .od-pnl-zero { color: #e2e8f0; }
+#od-pnl .od-pnl-value { font-weight: 700; }
+#od-pnl .od-pnl-lines { border-top: 1px solid #2b3a52; padding-top: 0.5rem; margin: 0; font-size: 0.82rem; }
+#od-pnl .od-pnl-line { display: flex; justify-content: space-between; gap: 0.5rem; padding: 0.15rem 0; }
+#od-pnl .od-pnl-line dt { color: #94a3b8; }
+#od-pnl .od-pnl-line dd { margin: 0; color: #e2e8f0; font-variant-numeric: tabular-nums; }
+#od-pnl .od-pnl-breakdown { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
+#od-pnl .od-pnl-breakdown h4 { font-size: 0.95rem; font-weight: 700; color: #f1f5f9; margin: 0; }
+#od-pnl .od-pnl-tabs { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+#od-pnl .od-pnl-tabs button { cursor: pointer; }
+#od-pnl .od-pnl-tabs button:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; }
+#od-pnl .od-pnl-table td { font-variant-numeric: tabular-nums; }
+#od-pnl .od-pnl-details { margin-top: 0.85rem; }
+#od-pnl .od-pnl-details summary { cursor: pointer; color: #cbd5e1; font-size: 0.82rem; }
+#od-pnl .od-pnl-details p { margin-top: 0.4rem; }
+@media (max-width: 1100px) { #od-pnl .od-pnl-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { #od-pnl .od-pnl-tiles { grid-template-columns: minmax(0, 1fr); } }

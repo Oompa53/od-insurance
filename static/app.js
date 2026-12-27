@@ -1508,6 +1508,7 @@
     }
     function hideDashboard() {
       adminToken = null;
+      if (typeof clearOwnerPnl === "function") clearOwnerPnl();
       if (typeof stopVisitorTiles === "function") stopVisitorTiles();   // t343u
       document.getElementById("owner-dashboard").classList.add("hidden");
       const oc = document.getElementById("owner-controls"); if (oc) oc.classList.add("hidden");
@@ -1605,6 +1606,7 @@
     async function loadDashboard() {
       if (!adminToken) return;
       if (typeof loadVisitorTiles === "function") loadVisitorTiles();
+      if (typeof loadOwnerPnl === "function") loadOwnerPnl();
       if (typeof loadHjRefunds === "function") loadHjRefunds();
       if (typeof renderMonitored === "function") renderMonitored();   // OIB-140   // t368u   // t343u: Overview (re)load refreshes the visitor counter
       if (typeof loadSalesStatus === "function") loadSalesStatus();   // t305u: Refresh also re-reads the sales switch
@@ -1641,6 +1643,142 @@
         document.getElementById("dash-message").textContent = "Could not reach the server.";
       }
     }
+
+    // Owner-only Profit & Loss. textContent only; data comes from /api/admin/pnl.
+    var odPnlData = null;
+    var odPnlPeriod = "daily";
+    var odPnlRequest = 0;
+
+    function clearOwnerPnl() {
+      odPnlData = null;
+      odPnlRequest = (odPnlRequest || 0) + 1;
+      ["od-pnl-tiles", "od-pnl-table", "od-pnl-status", "od-pnl-range", "od-pnl-owed"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = "";
+      });
+    }
+
+    function renderOwnerPnl() {
+      const tiles = document.getElementById("od-pnl-tiles");
+      const tableBox = document.getElementById("od-pnl-table");
+      if (!tiles || !tableBox) return;
+      const periods = [
+        ["daily", "Daily", "Last 7 days (TCT / UTC)"],
+        ["weekly", "Weekly", "Last 8 weeks, Monday–Sunday (TCT / UTC)"],
+        ["monthly", "Monthly", "Last 12 months (TCT / UTC)"],
+        ["annual", "Annual", "All years with recorded activity (TCT / UTC)"]
+      ];
+      document.querySelectorAll("#od-pnl [data-pnl-period]").forEach(btn => {
+        const selected = btn.getAttribute("data-pnl-period") === odPnlPeriod;
+        btn.classList.toggle("od-tab-on", selected);
+        btn.setAttribute("aria-pressed", String(selected));
+        if (!btn.hasAttribute("data-pnl-bound")) {
+          btn.setAttribute("data-pnl-bound", "1");
+          btn.addEventListener("click", () => {
+            odPnlPeriod = btn.getAttribute("data-pnl-period");
+            renderOwnerPnl();
+          });
+        }
+      });
+      const d = odPnlData;
+      if (!d) return;
+      const el = (tag, cls, text) => {
+        const e = document.createElement(tag);
+        if (cls) e.className = cls;
+        if (text !== undefined) e.textContent = text;
+        return e;
+      };
+      const n = v => Number(v || 0).toLocaleString("en-US", { maximumFractionDigits: 2 });
+      const x = v => n(v) + " Xanax";
+      const usd = v => (Number(v || 0) < 0 ? "-$" : "$") + n(Math.abs(Number(v || 0)));
+      const tone = v => Number(v) > 0 ? "od-pnl-profit" : Number(v) < 0 ? "od-pnl-loss" : "od-pnl-zero";
+      const margin = v => v === null || v === undefined ? "—" : n(v) + "%";
+      tiles.textContent = "";
+      periods.forEach(([key, name]) => {
+        const p = d.current[key];
+        const tile = el("div", "od-pnl-tile");
+        tile.setAttribute("data-pnl-tile", key);
+        tile.appendChild(el("h4", "od-pnl-name", name));
+        tile.appendChild(el("p", "od-pnl-date", p.label));
+        const result = p.net_xanax > 0 ? "Net Profit" : p.net_xanax < 0 ? "Net Loss" : "Break-even";
+        tile.appendChild(el("p", "od-pnl-result", result));
+        tile.appendChild(el("p", "od-pnl-net " + tone(p.net_xanax), x(p.net_xanax)));
+        tile.appendChild(el("p", "od-pnl-usd", "Estimated " + usd(p.net_usd)));
+        const list = el("dl", "od-pnl-lines");
+        const lines = [["Premiums", p.premiums_xanax], ["Claims", p.claims_xanax], ["Refunds", p.refunds_xanax]];
+        if (p.referrals_xanax > 0) lines.push(["Referrals", p.referrals_xanax]);
+        lines.forEach(([label, value]) => {
+          const row = el("div", "od-pnl-line");
+          row.append(el("dt", "", label), el("dd", "", x(value)));
+          list.appendChild(row);
+        });
+        const m = el("div", "od-pnl-line");
+        m.append(el("dt", "", "Margin"), el("dd", "", margin(p.margin_pct)));
+        list.appendChild(m);
+        tile.appendChild(list);
+        tiles.appendChild(tile);
+      });
+
+      const chosen = periods.find(p => p[0] === odPnlPeriod) || periods[0];
+      document.getElementById("od-pnl-range").textContent = chosen[2];
+      const table = el("table", "od-table od-pnl-table");
+      const head = el("thead", "");
+      const hr = el("tr", "");
+      ["Period", "Policies", "Premiums", "Claims Paid", "Refunds", "Referrals", "Net P&L (Xanax)", "Net P&L (USD)", "Margin"].forEach((label, i) => {
+        const th = el("th", i ? "od-r" : "", label);
+        th.setAttribute("scope", "col");
+        hr.appendChild(th);
+      });
+      head.appendChild(hr);
+      table.appendChild(head);
+      const body = el("tbody", "");
+      (d.history[chosen[0]] || []).forEach(p => {
+        const tr = el("tr", "");
+        const cells = [
+          [p.label, "od-nowrap"],
+          [n(p.policies_count), "od-r"],
+          [n(p.premiums_xanax), "od-r"],
+          [n(p.claims_xanax), "od-r"],
+          [n(p.refunds_xanax), "od-r"],
+          [n(p.referrals_xanax), "od-r"],
+          [n(p.net_xanax), "od-r od-pnl-value " + tone(p.net_xanax)],
+          [usd(p.net_usd), "od-r od-nowrap od-pnl-value " + tone(p.net_usd)],
+          [margin(p.margin_pct), "od-r"]
+        ];
+        cells.forEach(([text, cls]) => tr.appendChild(el("td", cls, text)));
+        body.appendChild(tr);
+      });
+      table.appendChild(body);
+      tableBox.textContent = "";
+      tableBox.appendChild(table);
+      const owed = d.refunds_owed || { count: 0, xanax: 0 };
+      document.getElementById("od-pnl-owed").textContent = owed.count > 0
+        ? "Refunds still owed on rejected policies: " + x(owed.xanax) + " (" + n(owed.count) + "). These are deducted when marked refunded."
+        : "";
+    }
+
+    async function loadOwnerPnl() {
+      if (!adminToken || !document.getElementById("od-pnl")) return;
+      const token = adminToken;
+      const seq = ++odPnlRequest;
+      try {
+        const d = await adminFetch("/api/admin/pnl");
+        if (seq !== odPnlRequest || token !== adminToken) return;
+        if (!d || d.error || !d.current || !d.history) throw new Error("P&L unavailable");
+        odPnlData = d;
+        renderOwnerPnl();
+        document.getElementById("od-pnl-status").textContent = "Updated " + fmtCentral(d.generated_at);
+      } catch (e) {
+        if (seq !== odPnlRequest) return;
+        const status = document.getElementById("od-pnl-status");
+        if (status) status.textContent = "Profit & Loss could not be loaded.";
+      }
+    }
+
+    document.addEventListener("DOMContentLoaded", () => {
+      // Bind the period buttons even before the first dashboard request completes.
+      if (document.getElementById("od-pnl")) renderOwnerPnl();
+    });
 
     // Owner stats panel (t157u): built with textContent only; the numbers come from /api/admin/dashboard (owner auth).
     function renderOwnerStats(st) {

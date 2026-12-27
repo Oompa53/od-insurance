@@ -558,6 +558,35 @@
         </form>
       </div>
     </div>
+    <div id="od-pnl" class="od-card" role="region" aria-labelledby="od-pnl-title">
+      <div class="od-card-head">
+        <svg class="od-ico" aria-hidden="true"><use href="#od-i-dollar"/></svg><h3 id="od-pnl-title">Profit &amp; Loss</h3><span class="od-card-note">TCT (UTC) · excludes test purchases</span>
+      </div>
+      <div class="od-card-body">
+        <p class="od-help">Net P&amp;L = Premiums − Claims Paid − Refunds − Referrals. Each amount counts on the date it was received or paid.</p>
+        <p id="od-pnl-status" class="od-help" role="status" aria-live="polite"></p>
+        <div id="od-pnl-tiles" class="od-pnl-tiles"></div>
+        <div class="od-pnl-breakdown">
+          <h4 id="od-pnl-breakdown-title">Period breakdown</h4>
+          <div class="od-pnl-tabs" role="group" aria-label="Profit &amp; Loss period">
+            <button type="button" class="od-tab od-tab-on" data-pnl-period="daily" aria-pressed="true" aria-controls="od-pnl-table">Daily</button>
+            <button type="button" class="od-tab" data-pnl-period="weekly" aria-pressed="false" aria-controls="od-pnl-table">Weekly</button>
+            <button type="button" class="od-tab" data-pnl-period="monthly" aria-pressed="false" aria-controls="od-pnl-table">Monthly</button>
+            <button type="button" class="od-tab" data-pnl-period="annual" aria-pressed="false" aria-controls="od-pnl-table">Annual</button>
+          </div>
+        </div>
+        <p id="od-pnl-range" class="od-help"></p>
+        <div id="od-pnl-table" class="od-table-wrap"></div>
+        <details class="od-pnl-details">
+          <summary>How Profit &amp; Loss is calculated</summary>
+          <p class="od-help">Premiums include all paid policies, including rejected policies. Refunds include paid Happy Jump refunds and paid refunds of rejected policies. Unmatched payments and their refunds are excluded.</p>
+          <p class="od-help">Claims include loyalty bonuses. Referrals include paid commission payouts and welcome rewards. Unpaid claims, refunds and referral payouts are not deducted.</p>
+          <p class="od-help">USD values are estimates: recorded USD values are used for payouts when available; otherwise amounts use the configured Xanax price. Margin = Net P&amp;L ÷ Premiums, in Xanax.</p>
+          <p class="od-help">Weeks run Monday through Sunday. All periods are calendar periods in TCT (UTC) and are not affected by dashboard filters.</p>
+        </details>
+        <p id="od-pnl-owed" class="od-help"></p>
+      </div>
+    </div>
     <div id="od-sec-policies" class="ods-c63744bf od-card">
       <div class="od-card-head">
         <svg class="od-ico" aria-hidden="true"><use href="#od-i-users"/></svg><h3>Policies</h3><span id="dash-policies-count" class="od-count" title="rows shown"></span>
