@@ -1,4 +1,4 @@
-"""t442u: configured default Xanax price ($820,000 per Xanax until further notice) recorded automatically on
+"""t442u: configured default Xanax price ($860,000 per Xanax until further notice) recorded automatically on
 paid claims and paid Happy Jump refunds, with manual per-claim override, easy reconfiguration, and idempotent
 backfill of unpriced paid refunds that never overwrites recorded prices."""
 import time
@@ -99,12 +99,12 @@ def _set_setting(value):
     conn.close()
 
 
-def test_default_constant_is_820000():
-    assert A.DEFAULT_XANAX_PRICE_USD == 820000
-    assert A.configured_xanax_price() == 820000
+def test_default_constant_is_860000():
+    assert A.DEFAULT_XANAX_PRICE_USD == 860000
+    assert A.configured_xanax_price() == 860000
 
 
-def test_claim_paid_gets_820000_automatically_without_market_lookup(monkeypatch):
+def test_claim_paid_gets_860000_automatically_without_market_lookup(monkeypatch):
     monkeypatch.setattr(A, "fetch_xanax_price", lambda *a, **k: None)
     pol, pid = _policy("xanax1")
     cid = _pending_claim(pol, pid, payout=10)
@@ -112,7 +112,7 @@ def test_claim_paid_gets_820000_automatically_without_market_lookup(monkeypatch)
     assert ok, msg
     r = _claim(cid)
     assert r["status"] == "paid"
-    assert r["xanax_price_usd"] == 820000 and r["usd_value"] == 10 * 820000
+    assert r["xanax_price_usd"] == 860000 and r["usd_value"] == 10 * 860000
     assert r["price_source"] == "default" and r["price_recorded_at"]
 
 
@@ -122,23 +122,23 @@ def test_claim_paid_uses_configured_price_even_when_market_differs(monkeypatch):
     cid = _pending_claim(pol, pid, payout=3)
     assert _pay(cid)[0]
     r = _claim(cid)
-    assert r["xanax_price_usd"] == 820000 and r["usd_value"] == 3 * 820000
+    assert r["xanax_price_usd"] == 860000 and r["usd_value"] == 3 * 860000
 
 
-def test_refund_paid_gets_820000_automatically(monkeypatch):
+def test_refund_paid_gets_860000_automatically(monkeypatch):
     monkeypatch.setattr(A, "fetch_xanax_price", lambda *a, **k: None)
     pol, pid = _policy()
     rid = _refund(pol, pid, amount=2)
     ok, msg, row = A.resolve_hj_refund(rid, "pay", now=NOW - 10)
     assert ok, msg
-    assert row["xanax_price_usd"] == 820000 and row["usd_value"] == 2 * 820000 and row["price_source"] == "default"
+    assert row["xanax_price_usd"] == 860000 and row["usd_value"] == 2 * 860000 and row["price_source"] == "default"
 
 
 def test_manual_per_claim_override_still_honored(client, owner_headers):
     pol, pid = _policy("xanax1")
     cid = _pending_claim(pol, pid, payout=4)
     assert _pay(cid)[0]
-    assert _claim(cid)["xanax_price_usd"] == 820000
+    assert _claim(cid)["xanax_price_usd"] == 860000
     rr = client.post(f"/api/admin/claims/{cid}/price", json={"price": 900000}, headers=owner_headers)
     assert rr.status_code == 200, rr.get_json()
     r = _claim(cid)
@@ -185,7 +185,7 @@ def test_reconfigure_via_setting_and_constant(monkeypatch):
 @pytest.mark.parametrize("bad", ["", "abc", "0", "-5", "999999999", None])
 def test_invalid_setting_falls_back_to_default(bad):
     _set_setting(bad)
-    assert A.configured_xanax_price() == 820000
+    assert A.configured_xanax_price() == 860000
 
 
 def test_backfill_unpriced_paid_refund_without_priced_claim_uses_default_idempotently():
@@ -203,7 +203,7 @@ def test_backfill_unpriced_paid_refund_without_priced_claim_uses_default_idempot
     try:
         A.init_db()
         r = _refund_row(rid)
-        assert r["xanax_price_usd"] == 820000 and r["usd_value"] == 2 * 820000 and r["price_source"] == "backfill"
+        assert r["xanax_price_usd"] == 860000 and r["usd_value"] == 2 * 860000 and r["price_source"] == "backfill"
         k = _refund_row(rid_keep)
         assert k["xanax_price_usd"] == 910000 and k["usd_value"] == 2 * 910000 and k["price_source"] == "manual"
         A.init_db()
@@ -232,7 +232,7 @@ def test_owner_stats_counts_default_priced_refund_in_tracker_only():
     daily = A.daily_summary_data(conn, NOW)
     conn.close()
     assert st["refunds_paid_count"] == base["refunds_paid_count"] + 1
-    assert st["usd_paid_priced"] == base["usd_paid_priced"] + 2 * 820000
+    assert st["usd_paid_priced"] == base["usd_paid_priced"] + 2 * 860000
     # t457u: paid Happy Jump refunds are also counted as claim payments in underwriting and daily summary
     assert uw["paid_count"] == base_uw["paid_count"] + 1 and uw["paid_xanax"] == base_uw["paid_xanax"] + 2
     assert daily["claims_paid"] == base_daily["claims_paid"] + 1
@@ -240,7 +240,7 @@ def test_owner_stats_counts_default_priced_refund_in_tracker_only():
 
 def test_init_db_backfills_three_unpriced_paid_rows_totalling_six_xanax(client, owner_headers):
     """t446u: live dashboard showed "$ equivalent $0 - 3 claims unpriced (6 Xanax)"; after init_db the $ equivalent
-    must be 6 x $820,000 = $4,920,000 with nothing left unpriced."""
+    must be 6 x $860,000 = $5,160,000 with nothing left unpriced."""
     conn = A.db()
     with conn:
         # start from a clean slate for the whole stats population so the totals are exact
@@ -275,13 +275,13 @@ def test_init_db_backfills_three_unpriced_paid_rows_totalling_six_xanax(client, 
     rr = client.get("/api/admin/stats", headers=owner_headers)
     assert rr.status_code == 200
     st = rr.get_json()
-    assert st["usd_paid_priced"] == 4_920_000
+    assert st["usd_paid_priced"] == 5_160_000
     assert st["paid_claims_unpriced"] == 0 and st["xanax_paid_unpriced"] == 0
     for cid in ids:
         c = _claim(cid)
-        assert c["xanax_price_usd"] == 820000 and c["usd_value"] == 2 * 820000 and c["price_source"] == "backfill"
+        assert c["xanax_price_usd"] == 860000 and c["usd_value"] == 2 * 860000 and c["price_source"] == "backfill"
     rf = _refund_row(rid)
-    assert rf["xanax_price_usd"] == 820000 and rf["usd_value"] == 2 * 820000 and rf["price_source"] == "backfill"
+    assert rf["xanax_price_usd"] == 860000 and rf["usd_value"] == 2 * 860000 and rf["price_source"] == "backfill"
 
     # idempotent
     snapshot = [_claim(c) for c in ids] + [_refund_row(rid)]
@@ -304,14 +304,14 @@ def test_init_db_backfills_three_unpriced_paid_rows_totalling_six_xanax(client, 
     rr = client.get("/api/admin/stats", headers=owner_headers)
     assert rr.status_code == 200
     st = rr.get_json()
-    assert st["usd_paid_priced"] == 4_920_000 + 900000
+    assert st["usd_paid_priced"] == 5_160_000 + 900000
     assert st["paid_claims_unpriced"] == 0
     assert st["xanax_paid_unpriced"] == 0
     for cid in ids:
         c = _claim(cid)
-        assert c["xanax_price_usd"] == 820000 and c["usd_value"] == 2 * 820000 and c["price_source"] == "backfill"
+        assert c["xanax_price_usd"] == 860000 and c["usd_value"] == 2 * 860000 and c["price_source"] == "backfill"
     rf = _refund_row(rid)
-    assert rf["xanax_price_usd"] == 820000 and rf["usd_value"] == 2 * 820000 and rf["price_source"] == "backfill"
+    assert rf["xanax_price_usd"] == 860000 and rf["usd_value"] == 2 * 860000 and rf["price_source"] == "backfill"
     m = _claim(manual_id)
     assert m["xanax_price_usd"] == 900000 and m["price_source"] == "manual"
 

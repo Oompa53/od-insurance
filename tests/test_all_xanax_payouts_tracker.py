@@ -144,7 +144,7 @@ def test_all_three_xanax_payout_sources_counted_across_trackers(client, owner_he
     assert st["claims_paid"] == b_stats["claims_paid"] + 4
     assert st["claims_total"] == b_stats["claims_total"] + 4
     assert st["xanax_paid_total"] == b_stats["xanax_paid_total"] + 11
-    assert st["usd_paid_priced"] == b_stats["usd_paid_priced"] + 11 * 820000
+    assert st["usd_paid_priced"] == b_stats["usd_paid_priced"] + 11 * 860000
     assert st["paid_claims_priced"] == b_stats["paid_claims_priced"] + 4
     assert st["paid_claims_unpriced"] == b_stats["paid_claims_unpriced"]
     assert st["refunds_paid_count"] == b_stats["refunds_paid_count"] + 1
