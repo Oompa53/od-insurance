@@ -170,10 +170,10 @@ def test_cash_what_if_adds_to_held_at_configured_price():
     assert V["available_xanax"] == 5.0
 
 
-def test_default_configured_price_is_860000():
+def test_default_configured_price_is_870000():
     _inventory(10)
-    V = _report(cash=1720000)["reserves"]
-    assert V["xanax_price_usd"] == A.DEFAULT_XANAX_PRICE_USD == 860000
+    V = _report(cash=1740000)["reserves"]
+    assert V["xanax_price_usd"] == A.DEFAULT_XANAX_PRICE_USD == 870000
     assert V["cash_in_xanax"] == 2.0
 
 

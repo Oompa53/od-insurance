@@ -93,8 +93,8 @@ def test_paid_refund_counted_in_tracker_only_not_underwriting_or_daily(monkeypat
     rid = _add_refund(pol, amount=2, status="eligible")
     ok, msg, row = A.resolve_hj_refund(rid, "pay", now=NOW - 10)
     assert ok, msg
-    # t442u: paid refunds use the configured $860,000 price per Xanax (not the live market price)
-    assert row["xanax_price_usd"] == 860000 and row["usd_value"] == 1720000 and row["price_source"] == "default"
+    # t442u: paid refunds use the configured $870,000 price per Xanax (not the live market price)
+    assert row["xanax_price_usd"] == 870000 and row["usd_value"] == 1740000 and row["price_source"] == "default"
 
     conn = A.db()
     st = A.owner_stats(conn, NOW)
@@ -108,7 +108,7 @@ def test_paid_refund_counted_in_tracker_only_not_underwriting_or_daily(monkeypat
     assert st["claims_paid"] == base_stats["claims_paid"] + 1
     assert st["claims_total"] == base_stats["claims_total"] + 1
     assert st["xanax_paid_total"] == base_stats["xanax_paid_total"] + 2
-    assert st["usd_paid_priced"] == base_stats["usd_paid_priced"] + 1720000
+    assert st["usd_paid_priced"] == base_stats["usd_paid_priced"] + 1740000
     assert st["paid_claims_priced"] == base_stats["paid_claims_priced"] + 1
     assert st["paid_claims_unpriced"] == base_stats["paid_claims_unpriced"]
     assert st["refunds_paid_count"] == base_stats["refunds_paid_count"] + 1
@@ -132,15 +132,15 @@ def test_paid_refund_priced_at_configured_default_when_market_price_unavailable(
     pol = _add_policy()
     rid = _add_refund(pol, amount=2, status="eligible")
     ok, _, row = A.resolve_hj_refund(rid, "pay", now=NOW - 10)
-    # t442u: when the market price is unavailable the configured $860,000 default is recorded instead of NULL
-    assert ok and row["xanax_price_usd"] == 860000 and row["usd_value"] == 1720000 and row["price_source"] == "default"
+    # t442u: when the market price is unavailable the configured $870,000 default is recorded instead of NULL
+    assert ok and row["xanax_price_usd"] == 870000 and row["usd_value"] == 1740000 and row["price_source"] == "default"
 
     conn = A.db()
     st = A.owner_stats(conn, NOW)
     conn.close()
     assert st["claims_paid"] == base["claims_paid"] + 1
     assert st["xanax_paid_total"] == base["xanax_paid_total"] + 2
-    assert st["usd_paid_priced"] == base["usd_paid_priced"] + 1720000
+    assert st["usd_paid_priced"] == base["usd_paid_priced"] + 1740000
     assert st["paid_claims_priced"] == base["paid_claims_priced"] + 1
     assert st["paid_claims_unpriced"] == base["paid_claims_unpriced"]
     assert st["xanax_paid_unpriced"] == base["xanax_paid_unpriced"]
@@ -167,8 +167,8 @@ def test_backdated_to_first_real_policy_and_idempotent_backfill():
     r_keep = conn.execute("SELECT * FROM policy_refunds WHERE id = ?", (rid_keep,)).fetchone()
     conn.close()
 
-    # t446u: unpriced paid refunds are backfilled at the configured $860,000 price per Xanax
-    assert r_old["xanax_price_usd"] == 860000 and r_old["usd_value"] == 1720000 and r_old["price_source"] == "backfill"
+    # t446u: unpriced paid refunds are backfilled at the configured $870,000 price per Xanax
+    assert r_old["xanax_price_usd"] == 870000 and r_old["usd_value"] == 1740000 and r_old["price_source"] == "backfill"
     assert r_keep["xanax_price_usd"] == 920000 and r_keep["usd_value"] == 1840000 and r_keep["price_source"] == "torn_api"
 
     # Running init_db again is idempotent (no double-counting, no price overwrite)

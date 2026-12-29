@@ -730,6 +730,7 @@ def init_db():
         recheck_unmatched_payments(conn, int(time.time()))   # t236u: re-read open unmatched rows with the current parser
         recover_misspelled_ecstasy_payments(conn, int(time.time()))
         migrate_xanax_price_860k(conn)
+        migrate_xanax_price_870k(conn)
         conn.execute("ANALYZE")
     conn.close()
 
@@ -4685,7 +4686,7 @@ def format_report_text(report):
 # t442u: configured Xanax price ($ per Xanax) used for claims and paid Happy Jump refunds, "until further notice".
 # Change DEFAULT_XANAX_PRICE_USD here, or set the settings row 'xanax_price_usd' (whole $ per Xanax) to override it
 # without a code change. The owner can still set a custom price on any single paid claim (price_source 'manual').
-DEFAULT_XANAX_PRICE_USD = 860_000
+DEFAULT_XANAX_PRICE_USD = 870_000
 XANAX_PRICE_SETTING = "xanax_price_usd"
 
 
@@ -4785,6 +4786,49 @@ def migrate_xanax_price_860k(conn):
     if own_tx:
         conn.commit()
     log.info("Xanax price migration to $860,000 complete: %s", counts)
+
+
+XANAX_PRICE_870K_MIGRATION_KEY = "migration_xanax_price_870k_v1"
+
+
+def migrate_xanax_price_870k(conn):
+    """One-time: set the configured Xanax price to $870,000 and revalue existing USD amounts at that price,
+    including previously recorded manual and market prices. Later owner changes survive restarts.
+    The legacy Torn market lookup (fetch_xanax_price) never writes the configured price."""
+    if get_setting(conn, XANAX_PRICE_870K_MIGRATION_KEY):
+        return
+    price = 870_000
+    now = int(time.time())
+    counts = {}
+    own_tx = not conn.in_transaction
+    if own_tx:
+        conn.execute("BEGIN IMMEDIATE")
+    conn.execute("SAVEPOINT xanax_price_870k")
+    try:
+        if not get_setting(conn, XANAX_PRICE_870K_MIGRATION_KEY):
+            conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (XANAX_PRICE_SETTING, str(price)))
+            for table, amount in (("claims", "payout"), ("policy_refunds", "amount_xanax"),
+                                  ("referral_rewards", "amount_xanax")):
+                cur = conn.execute(
+                    f"""UPDATE {table}
+                        SET xanax_price_usd = ?, usd_value = CAST(COALESCE({amount}, 0) AS INTEGER) * ?,
+                            price_source = 'backfill', price_recorded_at = ?
+                        WHERE (status = 'paid' AND {amount} IS NOT NULL)
+                           OR usd_value IS NOT NULL OR xanax_price_usd IS NOT NULL""",
+                    (price, price, now))
+                counts[table] = cur.rowcount
+            conn.execute("INSERT INTO settings (key, value) VALUES (?, ?)",
+                         (XANAX_PRICE_870K_MIGRATION_KEY, json.dumps({"at": now, "price": price, "updated": counts})))
+        conn.execute("RELEASE SAVEPOINT xanax_price_870k")
+    except Exception:
+        conn.execute("ROLLBACK TO SAVEPOINT xanax_price_870k")
+        conn.execute("RELEASE SAVEPOINT xanax_price_870k")
+        if own_tx:
+            conn.rollback()
+        raise
+    if own_tx:
+        conn.commit()
+    log.info("Xanax price migration to $870,000 complete: %s", counts)
 
 
 MAX_XANAX_PRICE = 100_000_000
@@ -5199,7 +5243,7 @@ def init_referral_schema(conn):
 
 def backfill_referral_reward_prices(conn):
     """t457u: idempotent backfill of Xanax $ price on historical paid referral rewards lacking one. Never overwrites
-    a recorded price; unpriced paid referral rewards get the configured price per Xanax ($860,000 default)."""
+    a recorded price; unpriced paid referral rewards get the configured price per Xanax ($870,000 default)."""
     now = int(time.time())
     rows = conn.execute(
         """SELECT id, amount_xanax, xanax_price_usd, usd_value
@@ -11134,7 +11178,7 @@ def init_hj_refund_schema(conn):
 
 def backfill_paid_claim_prices(conn):
     """t446u: idempotent startup backfill. Paid claims with no recorded Xanax price (or no $ value) get the configured
-    price per Xanax ($860,000 until further notice) so the Owner stats $ equivalent includes them. A row that already
+    price per Xanax ($870,000 until further notice) so the Owner stats $ equivalent includes them. A row that already
     has both xanax_price_usd and usd_value is never touched; a row with a recorded price but no $ value keeps its price."""
     now = int(time.time())
     rows = conn.execute(
@@ -11176,7 +11220,7 @@ def _nearest_xanax_price(conn, ts):
 def backfill_hj_refund_prices(conn):
     """t436u/t437u: idempotent startup backfill for historical paid Happy Jump refunds back to the first real policy.
     Fills missing xanax_price_usd / usd_value (never overwrites a recorded price). t446u: an unpriced refund
-    gets the configured price per Xanax ($860,000 until further notice)."""
+    gets the configured price per Xanax ($870,000 until further notice)."""
     now = int(time.time())
     rows = conn.execute(
         """SELECT r.id, r.amount_xanax, r.xanax_price_usd, r.usd_value
@@ -11192,7 +11236,7 @@ def backfill_hj_refund_prices(conn):
                          (amt * int(r["xanax_price_usd"]), r["id"]))
             n += 1
             continue
-        # t446u: unpriced paid refunds use the configured price per Xanax ($860,000 until further notice)
+        # t446u: unpriced paid refunds use the configured price per Xanax ($870,000 until further notice)
         if default_price is None:
             default_price = configured_xanax_price(conn)
         price = default_price

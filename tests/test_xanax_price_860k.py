@@ -1,4 +1,7 @@
-"""Xanax value of $860,000: default price, one-time historical USD migration, and owner reporting."""
+"""Historical Xanax value of $860,000: the superseded migration, tested on its own.
+
+The later $870,000 migration is disabled in this module so the historical step can still be checked.
+tests/test_xanax_price_870k.py tests the complete startup with both migrations."""
 import datetime
 import os
 import time
@@ -14,6 +17,8 @@ OLD = 820_000
 @pytest.fixture()
 def isolated(tmp_path, monkeypatch):
     """A separate database file, so no test rows remain in the shared test database."""
+    monkeypatch.setattr(A, "migrate_xanax_price_870k", lambda conn: None)
+    monkeypatch.setattr(A, "DEFAULT_XANAX_PRICE_USD", PRICE)
     monkeypatch.setattr(A, "DB_PATH", str(tmp_path / "price860.db"))
     A.init_db()
     return A
@@ -258,7 +263,8 @@ def test_referral_example_matches_current_price():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     with open(os.path.join(root, "index.html"), encoding="utf-8") as f:
         html = f.read()
-    assert "a Xanax market value of $860,000" in html
+    assert "a Xanax market value of $870,000" in html
     assert "$820,000" not in html
-    for text in ("$98.4 million", "$246 million", "$491.9 million"):
+    assert "$860,000" not in html
+    for text in ("$99.5 million", "$248.8 million", "$497.6 million"):
         assert text in html
