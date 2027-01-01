@@ -2179,16 +2179,17 @@
         pols.map(p => `<tr>
           <td><span class="od-id">#${esc(p.id)}</span></td>
           <td>${playerLink(p.player_id, p.player_name)}${monitoredBadge(p)}</td>
-          <td class="od-strong">${esc(policyDisplayName(p.policy_type))}</td>
+          <td class="od-strong">${esc(policyDisplayName(p.policy_type))}${p.owner_manual ? ` <span class="od-badge od-b-orange">Manual</span>${p.multiplier ? ` <span class="od-sub">${esc(p.multiplier)}x</span>` : ""}${p.manual_note ? `<div class="od-sub">${esc(p.manual_note)}</div>` : ""}` : ""}</td>
           <td class="od-r od-num">${esc(p.premium)}</td>
           <td>${odBadge(p.status_label || p.status, OD_POLICY_TONE[p.status] || "mute")}${p.end_reason_label ? `<div class="od-sub">${esc(p.end_reason_label)}</div>` : ""}${p.manual_end_reason ? `<div class="od-sub">${esc(p.manual_end_reason)}</div>` : ""}${p.status === "active" && !p.refund_status ? `<div>${actBtn("End Coverage", ["endCoverage", Number(p.id)], "amber", "od-btn-xxs")}</div>` : ""}</td>
           <td class="od-nowrap">${fmtPolicyTs(p.created_at)}</td>
           <td class="od-nowrap">${fmtPolicyTs(p.expiration_at)}</td>
           <td class="od-num od-nowrap">${esc(p.claims_used)} / ${esc(p.max_claims)}</td>
           <td class="od-nowrap">${policyDosesCell(p)}</td>
-          <td>${p.has_overdose_x ? odBadge(p.odx_source === "declared" ? "Declared" : "Detected", p.odx_source === "declared" ? "warn" : "info") : `<span class="od-sub">No</span>`}</td>
+          <td>${p.has_overdose_x ? odBadge(p.odx_source === "declared" ? "Declared" : (p.odx_source === "owner" ? "Owner set" : "Detected"), p.odx_source === "declared" ? "warn" : "info") : `<span class="od-sub">No</span>`}</td>
         </tr>`), "No policies match.");
       renderPager("dash-claims-page", d.claimsPage || { items: d.claims || [], total: (d.claims || []).length, limit: DASH_PAGE, offset: 0 }, "claims");
+      if (typeof loadManualPolicyTypes === "function") loadManualPolicyTypes();
       renderPager("dash-policies-page", d.policiesPage || { items: [], total: 0, limit: DASH_PAGE, offset: 0 }, "policies");
       if (typeof loadReferralAdmin === "function") loadReferralAdmin();
       if (typeof odRenderAttention === "function") odRenderAttention(d);   // t289u
@@ -3328,6 +3329,62 @@
       if (!p) { per.textContent = ""; return; }
       const f = (label, x) => label + ": " + odNum(x.page_views) + " views, " + odNum(x.daily_unique_visitors) + " daily unique visitors";
       per.textContent = [f("Today", p.today), f("Last 7 days", p.last_7_days), f("Last 30 days", p.last_30_days), f("All time", p.all_time)].join(" · ");
+    }
+
+    // ---- OIB-154: owner manual policy entry (Owner Dashboard only) ------------------------------------
+    var manualPolicyTypes = null;
+    async function loadManualPolicyTypes() {
+      if (!adminToken || !document.getElementById("mp-type")) return;
+      if (!manualPolicyTypes) {
+        try {
+          const d = await adminFetch("/api/admin/manual-policy");
+          if (!d || d.error || !Array.isArray(d.types)) return;
+          manualPolicyTypes = d.types;
+        } catch (e) { return; }
+        const tsel = document.getElementById("mp-type");
+        tsel.innerHTML = manualPolicyTypes.map(t => '<option value="' + esc(t.policy_type) + '">' + esc(t.name) + '</option>').join("");
+        const msel = document.getElementById("mp-mult");
+        msel.innerHTML = Array.from({ length: 10 }, (_, i) => '<option value="' + (i + 1) + '">' + (i + 1) + 'x</option>').join("");
+      }
+      manualPolicyDefaults();
+    }
+    function manualPolicyDefaults() {
+      if (!manualPolicyTypes) return;
+      const t = manualPolicyTypes.find(x => x.policy_type === document.getElementById("mp-type").value) || manualPolicyTypes[0];
+      const m = Number(document.getElementById("mp-mult").value) || 1;
+      const prem = t && t.premiums ? t.premiums[String(m)] : null;
+      const pin = document.getElementById("mp-premium");
+      if (pin && prem != null) pin.placeholder = String(prem);
+      const pv = document.getElementById("mp-preview");
+      if (pv && t) {
+        const dur = t.hours % 24 === 0 ? (t.hours / 24) + (t.hours === 24 ? " day" : " days") : t.hours + " hours";
+        pv.textContent = "Default premium for " + t.name + " " + m + "x: " + prem + " Xanax. Coverage lasts " + dur + ".";
+      }
+    }
+    async function submitManualPolicy() {
+      const msg = document.getElementById("mp-message");
+      const val = id => (document.getElementById(id) || {}).value || "";
+      const body = {
+        player_id: val("mp-player-id").trim(),
+        player_name: val("mp-player-name").trim(),
+        policy_type: val("mp-type"),
+        multiplier: Number(val("mp-mult")) || val("mp-mult"),
+        start: val("mp-start").trim(),
+        premium: val("mp-premium").trim(),
+        overdose_x: !!(document.getElementById("mp-odx") || {}).checked,
+        note: val("mp-note").trim(),
+      };
+      try {
+        const d = await adminFetch("/api/admin/manual-policy", body);
+        if (msg) msg.textContent = d.message || d.error || "";
+        if (d && d.success) {
+          ["mp-player-id", "mp-player-name", "mp-start", "mp-premium", "mp-note"].forEach(id => { const el = document.getElementById(id); if (el) el.value = ""; });
+          const ox = document.getElementById("mp-odx"); if (ox) ox.checked = false;
+          loadDashboard();
+        }
+      } catch (e) {
+        if (msg) msg.textContent = "Could not reach the server.";
+      }
     }
 
     // ---- t327u: strict Content-Security-Policy support ----------------------------------------------------------------

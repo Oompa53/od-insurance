@@ -594,6 +594,23 @@
       </div>
       <div class="od-card-body od-flush">
         <p class="od-help">Active policies first (newest first), then other policies, with expired policies at the bottom, most recent expiry first. Use the Filters above to search by player, type, status or date.</p>
+        <details class="od-manual-policy" id="od-manual-policy">
+          <summary>Enter a policy manually</summary>
+          <p class="od-help">Owner only. Enter a policy of any active type for a player at a multiplier from 1x to 10x. Public purchase options are unchanged. Leave the start blank to start now, or enter a past start in TCT (UTC). Leave the premium blank to use the default premium for the chosen multiplier; enter 0 for a comp.</p>
+          <div id="od-manual-policy-form" class="od-price-form">
+            <label class="od-label">Torn ID <input id="mp-player-id" type="text" inputmode="numeric" autocomplete="off" class="od-input"></label>
+            <label class="od-label">Player name (optional) <input id="mp-player-name" type="text" maxlength="60" autocomplete="off" class="od-input"></label>
+            <label class="od-label">Policy type <select id="mp-type" class="od-input" data-change="manualPolicyDefaults"></select></label>
+            <label class="od-label">Multiplier <select id="mp-mult" class="od-input" data-change="manualPolicyDefaults"></select></label>
+            <label class="od-label">Start (TCT, optional) <input id="mp-start" type="text" placeholder="YYYY-MM-DD HH:MM" autocomplete="off" class="od-input"></label>
+            <label class="od-label">Premium (Xanax, optional) <input id="mp-premium" type="number" min="0" step="1" class="od-input"></label>
+            <label class="od-label"><input id="mp-odx" type="checkbox"> Overdose X</label>
+            <label class="od-label">Note (optional) <input id="mp-note" type="text" maxlength="300" autocomplete="off" class="od-input"></label>
+            <button type="button" class="od-btn od-btn-primary" data-click="submitManualPolicy">Enter policy</button>
+          </div>
+          <p id="mp-preview" class="od-help"></p>
+          <p id="mp-message" class="od-help" aria-live="polite"></p>
+        </details>
         <div id="dash-policies" class="od-table-wrap"></div>
         <div id="dash-policies-page" class="od-pager"></div>
       </div>

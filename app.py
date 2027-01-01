@@ -675,6 +675,10 @@ def init_db():
             # report path already reads. odx_declared = 1 when the buyer ticked "I have Overdose X" (only possible when the key could not
             # show perks); odx_source = 'detected' | 'declared' | 'none'. NULL = row from before t222u (read as detected / none from has_overdose_x).
             ("odx_declared", "INTEGER NOT NULL DEFAULT 0"), ("odx_source", "TEXT")])
+        # OIB-154: owner-entered manual policies (Owner Dashboard). owner_manual = 1 marks them; manual_note is the
+        # owner's optional note (owner only, never shown to customers); manual_entered_at = when it was entered.
+        _add_columns(conn, "policies", [
+            ("owner_manual", "INTEGER NOT NULL DEFAULT 0"), ("manual_note", "TEXT"), ("manual_entered_at", "INTEGER")])
         _add_columns(conn, "claims", [
             ("source", "TEXT"), ("drug", "TEXT"), ("od_count", "INTEGER"), ("window_start", "INTEGER"),
             ("od_time", "INTEGER"), ("payout", "INTEGER"), ("payout_json", "TEXT"), ("note", "TEXT"),
@@ -3732,6 +3736,11 @@ def policy_dict(r, now=None):
         "test_mode": bool(_policy_field(r, "test_mode", 0)),
         "note": rename_policy_display(_policy_field(r, "note")), "refund_status": _policy_field(r, "refund_status"),
         "refunded_at": _policy_field(r, "refunded_at"),
+        # OIB-154: stored multiplier and the owner-entered manual marker / note (policy_dict feeds owner views only).
+        "multiplier": (int(_policy_field(r, "multiplier")) if _policy_field(r, "multiplier") is not None
+                       else policy_multiplier(r["policy_type"], r["premium"])),
+        "owner_manual": bool(_policy_field(r, "owner_manual", 0)),
+        "manual_note": _policy_field(r, "manual_note"), "manual_entered_at": _policy_field(r, "manual_entered_at"),
         **_dose_fields(r, now if now is not None else int(time.time())),
         **_happy_jump_dose_display(r),
     }
@@ -4369,7 +4378,8 @@ def build_report(conn, name, flt, now):
             data = _paged_result(items, total, pf)
         cols = ["id", "player_id", "player_name", "policy_type", "premium", "status", "status_label",
                 "created_at", "paid_at", "end_time", "claims_used", "max_claims", "has_overdose_x", "odx_source",
-                "faction_id", "faction_name", "message"]
+                "faction_id", "faction_name", "message",
+                "multiplier", "owner_manual", "manual_note"]   # OIB-154
         rows = [{k: r.get(k) for k in cols} for r in data["items"]]
         totals = {"count": data["total"], "premium": sum((r["premium"] or 0) for r in rows)}
 
@@ -7302,6 +7312,214 @@ def action_end_coverage(conn, policy_id, reason, now):
     return True, f"Coverage on policy #{policy_id} ended ({reason}).", 200
 
 
+# ----------------------------------------------------------------------------- OIB-154: owner manual policy entry (1x-10x)
+# The owner can enter a policy of any active type for a player by hand, at a multiplier from 1x to 10x. Public purchase
+# paths (registration, payment messages, payment amounts) are unchanged and still only sell each type's public
+# multipliers. A manual row stores its multiplier explicitly (policies.multiplier), is flagged owner_manual = 1, and
+# otherwise behaves like a normally sold policy: claims, payouts, dose tracking, expiration, P&L, reports and
+# underwriting all read the stored multiplier and premium.
+MANUAL_POLICY_MAX_MULT = 10
+MANUAL_POLICY_NOTE_MAX = 300
+MANUAL_POLICY_NAME_MAX = 60
+MANUAL_POLICY_START_SLACK = 60   # a start up to 60 s ahead of now counts as "now" (clock differences)
+# Energy Stack Protection (stackcat) public ladder: 1x = 4, 2x = 7, 3x = 12 Xanax. Beyond 3x the premium continues at the
+# 3x per-multiplier rate (12 / 3 = 4 Xanax per multiplier): 4x = 16, 5x = 20, ... 10x = 40. Public 1x-3x unchanged.
+STACKCAT_MANUAL_RATE = 4
+
+
+def manual_policy_premium(ptype, mult):
+    """Default premium (Xanax) of a manual policy of type ptype at multiplier mult (1..10)."""
+    cfg = POLICIES[ptype]
+    mult = int(mult)
+    table = cfg.get("premiums")
+    if table and mult in table:
+        return int(table[mult])
+    if table and ptype == "stackcat":
+        return STACKCAT_MANUAL_RATE * mult
+    return int(cfg["base"]) * mult
+
+
+def manual_policy_catalog():
+    """Active policy types with their default manual premiums for 1x-10x and the terms a manual row gets."""
+    out = []
+    for ptype in SELLABLE_TYPES:
+        cfg = POLICIES[ptype]
+        out.append({
+            "policy_type": ptype, "name": policy_display_name(ptype), "message": cfg["message"],
+            "public_multipliers": list(cfg["mults"]), "hours": cfg["hours"], "max_claims": cfg["max_claims"],
+            "dose_cap": int(cfg.get("dose_cap", 0)), "ecstasy_dose_cap": int(cfg.get("ecstasy_dose_cap", 0)),
+            "premiums": {str(m): manual_policy_premium(ptype, m) for m in range(1, MANUAL_POLICY_MAX_MULT + 1)},
+        })
+    return out
+
+
+def _manual_whole_number(v):
+    """Whole number from an int, an integral float or a digit string; None otherwise (bools rejected)."""
+    if isinstance(v, bool) or v is None:
+        return None
+    if isinstance(v, int):
+        return v
+    if isinstance(v, float):
+        return int(v) if v.is_integer() else None
+    if isinstance(v, str) and re.fullmatch(r"[+-]?\d{1,12}", v.strip()):
+        return int(v.strip())
+    return None
+
+
+def parse_manual_start(raw):
+    """Start time of a manual policy as unix seconds. None / '' = None (caller uses now). Accepts unix seconds, or
+    'YYYY-MM-DD HH:MM[:SS]' / ISO text; text without an offset is Torn City Time (UTC). Returns (ts, error)."""
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return None, None
+    if isinstance(raw, bool):
+        return None, "Start time must be a date and time (YYYY-MM-DD HH:MM, TCT)."
+    if isinstance(raw, (int, float)):
+        n = _manual_whole_number(raw)
+        if n is None or n <= 0:
+            return None, "Start time must be a date and time (YYYY-MM-DD HH:MM, TCT)."
+        return n, None
+    s = str(raw).strip()
+    if re.fullmatch(r"\d{9,12}", s):
+        return int(s), None
+    txt = s.replace(" ", "T", 1)
+    if txt.endswith(("Z", "z")):
+        txt = txt[:-1] + "+00:00"
+    try:
+        dt = datetime.datetime.fromisoformat(txt)
+    except ValueError:
+        return None, "Start time must be a date and time (YYYY-MM-DD HH:MM, TCT)."
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return int(dt.timestamp()), None
+
+
+def customer_visible_multiplier(r):
+    """OIB-154: multiplier shown on customer endpoints. An owner-entered manual policy above its type's public maximum
+    is returned without a multiplier, so customer views never show a multiplier above the public options."""
+    mult = _policy_field(r, "multiplier")
+    if _policy_field(r, "owner_manual", 0) and mult is not None:
+        public = (POLICIES.get(r["policy_type"]) or {}).get("mults") or [1]
+        if int(mult) > max(public):
+            return None
+    return mult
+
+
+def create_manual_policy(conn, data, now):
+    """Validate and insert an owner-entered policy. Returns (policy_id, error, http_status)."""
+    pid = _monitored_player_id(data.get("player_id"))
+    if pid is None:
+        return None, "Enter the player's Torn ID (numbers only).", 400
+    player_id = int(pid)
+    ptype = str(data.get("policy_type") or "").strip()
+    if ptype not in POLICIES:
+        return None, "Choose a policy type.", 400
+    if POLICIES[ptype].get("retired") or ptype not in SELLABLE_TYPES:
+        return None, f"{policy_display_name(ptype)} is retired and cannot be entered.", 400
+    mult = _manual_whole_number(data.get("multiplier"))
+    if mult is None or not 1 <= mult <= MANUAL_POLICY_MAX_MULT:
+        return None, f"Multiplier must be a whole number from 1 to {MANUAL_POLICY_MAX_MULT}.", 400
+    default_premium = manual_policy_premium(ptype, mult)
+    raw_premium = data.get("premium")
+    if raw_premium is None or (isinstance(raw_premium, str) and not raw_premium.strip()):
+        premium = default_premium
+    else:
+        premium = _manual_whole_number(raw_premium)
+        if premium is None or premium < 0 or premium > 100000:
+            return None, "Premium must be a whole number of Xanax, 0 or more.", 400
+    start, problem = parse_manual_start(data.get("start"))
+    if problem:
+        return None, problem, 400
+    if start is None:
+        start = now
+    if start > now + MANUAL_POLICY_START_SLACK:
+        return None, "Start time cannot be in the future. Leave it blank to start now, or enter a past start.", 400
+    start = min(start, now)
+    if start < 1262304000:   # 2010-01-01
+        return None, "Start time is too far in the past.", 400
+    name = data.get("player_name")
+    if name is not None and not isinstance(name, str):
+        return None, "Player name must be text.", 400
+    name = " ".join((name or "").split())[:MANUAL_POLICY_NAME_MAX]
+    note = data.get("note")
+    if note is not None and not isinstance(note, str):
+        return None, "Note must be text.", 400
+    note = " ".join((note or "").split())[:MANUAL_POLICY_NOTE_MAX] or None
+    odx = data.get("overdose_x")
+    if odx is not None and not isinstance(odx, bool):
+        return None, "Overdose X must be true or false.", 400
+    odx = bool(odx)
+    cfg = POLICIES[ptype]
+    hours = int(cfg["hours"])
+    end = start + hours * 3600
+    # Overlap: another paid policy of the same type covering any part of this coverage window.
+    clash = conn.execute("""SELECT id FROM policies WHERE player_id = ? AND policy_type = ? AND paid_at IS NOT NULL
+                              AND status IN ('active', 'expired', 'replaced', 'claimed') AND COALESCE(end_time, 0) > 0
+                              AND paid_at < ? AND end_time > ? ORDER BY id LIMIT 1""",
+                         (player_id, ptype, end, start)).fetchone()
+    if clash is not None:
+        return None, (f"Player {player_id} already has {policy_display_name(ptype)} policy #{clash['id']} covering part of "
+                      "that period. Choose another start time or end the existing coverage first."), 409
+    if end > now:   # the new policy is in coverage now: apply the normal purchase rules against current coverage
+        problem = check_rules(conn, player_id, ptype, now)
+        if problem:
+            return None, f"Not entered: {problem}", 409
+    if not name:
+        prev = conn.execute("""SELECT player_name FROM policies WHERE player_id = ? AND COALESCE(player_name, '') != ''
+                               ORDER BY id DESC LIMIT 1""", (player_id,)).fetchone()
+        name = prev["player_name"] if prev else f"Player {player_id}"
+    status = "active" if end > now else "expired"
+    cur = conn.execute(
+        """INSERT INTO policies (player_id, player_name, policy_type, message, premium, xanax_sent, created_at, end_time,
+                                 max_claims, has_overdose_x, status, paid_at, duration_hours, test_mode, faction_id, faction_name,
+                                 odx_detected_at, loyalty_disabled, dose_cap, ecstasy_dose_cap, multiplier, tier_ladder,
+                                 payout_version, odx_declared, odx_source, owner_manual, manual_note, manual_entered_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?, 0, ?, 1, ?, ?)""",
+        (player_id, name, ptype, cfg["message"], premium, premium, now, end,
+         cfg["max_claims"], int(odx), status, start, hours,
+         int(not cfg.get("loyalty", True)), int(cfg.get("dose_cap", 0)), int(cfg.get("ecstasy_dose_cap", 0)), mult,
+         STACKCAT_LADDER_CURRENT if ptype in PAYOUT_TIERS else None, PAYOUT_VERSION_CURRENT.get(ptype),
+         "owner" if odx else "none", note, now))
+    policy_id = cur.lastrowid
+    qualifying, _ = loyalty_at(conn, player_id, start, exclude_policy=policy_id)
+    conn.execute("UPDATE policies SET loyalty_tier_at_purchase = ?, qualifying_premium_at_purchase = ? WHERE id = ?",
+                 (loyalty_tier_for(qualifying)[0], qualifying, policy_id))
+    log.info("Owner entered manual policy %s (%s, %sx, %s Xanax) for player %s", policy_id, ptype, mult, premium, player_id)
+    return policy_id, None, 200
+
+
+@app.route("/api/admin/manual-policy", methods=["GET", "POST"])
+def admin_manual_policy():
+    """Owner-only: GET lists the active policy types and default manual premiums (1x-10x); POST enters a policy."""
+    problem = require_owner()
+    if problem:
+        return problem
+    if request.method == "GET":
+        return jsonify({"types": manual_policy_catalog(), "max_multiplier": MANUAL_POLICY_MAX_MULT})
+    data = json_body()
+    if data is None:
+        return err("Request body must be JSON.")
+    now = int(time.time())
+    conn = db()
+    try:
+        with conn:
+            policy_id, problem, code = create_manual_policy(conn, data, now)
+        if problem:
+            return err(problem, code)
+        row = conn.execute("SELECT * FROM policies WHERE id = ?", (policy_id,)).fetchone()
+        d = policy_dict(row, now)
+        d["expiration_at"] = policy_expiration_at(row)
+    finally:
+        conn.close()
+    try:
+        snapshot_after_activation([policy_id])   # official activation baseline for dose tracking and claim checks
+    except Exception:
+        log.exception("Manual policy baseline snapshot failed")
+    return jsonify({"success": True, "policy_id": policy_id, "policy": d,
+                    "message": (f"Manual policy #{policy_id} entered: {policy_display_name(d['policy_type'])} "
+                                f"{d['multiplier']}x for {d['player_name']} [{d['player_id']}], premium {d['premium']} Xanax, "
+                                f"coverage {format_tct(d['paid_at'])} to {format_tct(d['expiration_at'])} TCT.")})
+
+
 @app.post("/api/admin/policies/<int:policy_id>/end-coverage")
 def admin_end_coverage(policy_id):
     problem = require_owner()
@@ -7491,7 +7709,7 @@ def history(player_id=None):
             "status": st, "status_label": _customer_status_label(r, st, now), "note": rename_policy_display(r["note"]),
             "active": int(st == "active"), "claimable": int(bool(claimable(r, now))),
             **_customer_dose_fields(r, now),
-            "multiplier": _policy_field(r, "multiplier"),   # t339u: Renew pre-selects the same coverage (priced today)
+            "multiplier": customer_visible_multiplier(r),   # t339u: Renew pre-selects the same coverage (priced today)
             **renewal_info(r, st, now, rows),
         })
     return jsonify(out)
@@ -7536,7 +7754,9 @@ def coverage_lookup(torn_id):
         for r in rows:
             st = status_of(r, now)
             mult = _policy_field(r, "multiplier") or policy_multiplier(r["policy_type"], r["premium"]) or 1
-            base = {"policy": policy_display_name(r["policy_type"]), "multiplier": int(mult),
+            if _policy_field(r, "owner_manual", 0) and int(mult) > max(POLICIES[r["policy_type"]]["mults"]):
+                mult = None   # OIB-154: customer lookup does not show manual multipliers above the public maximum
+            base = {"policy": policy_display_name(r["policy_type"]), "multiplier": None if mult is None else int(mult),
                     "status": st, "claims_used": int(r["claims_used"] or 0), "max_claims": int(r["max_claims"] or 0)}
             if st == "active" and r["paid_at"]:
                 cap, used, left = dose_info(r)
@@ -11520,6 +11740,7 @@ def sweep_happy_jump_refunds(now=None, actor="sweep"):
                  WHERE p.policy_type = 'fulljump' AND p.paid_at IS NOT NULL
                    AND p.status IN ('active', 'expired') AND COALESCE(p.replaced, 0) = 0
                    AND COALESCE(p.test_mode, 0) = 0 AND p.refund_status IS NULL
+                   AND COALESCE(p.owner_manual, 0) = 0   -- OIB-154: manual entries do not get the free refund
                    AND p.end_time IS NOT NULL AND p.end_time > 0 AND p.end_time <= ? AND p.end_time >= ?
                    AND NOT EXISTS (SELECT 1 FROM policy_refunds r WHERE r.policy_id = p.id)
                    AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.policy_id = p.id AND c.status != 'rejected')
